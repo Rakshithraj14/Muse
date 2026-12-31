@@ -7,7 +7,7 @@ import { PillSelect } from "../components/PillSelect";
 import { SectionTabs } from "../components/SectionTabs";
 import { sortEvents } from "../core/events";
 import { contactLinks } from "../core/lead-actions";
-import { changedFields } from "../core/lead-fields";
+import { changedFields, type LeadFields } from "../core/lead-fields";
 import { filterLeads, missingContact, type LeadFilter } from "../core/lead-filter";
 import { STATUS_LABELS, STATUSES } from "../core/lead-status";
 import { downloadVcard, leadStore, titleOf, useEvents, useLeads } from "../leads";
@@ -56,7 +56,9 @@ export function LeadsView() {
   const event = events.find(({ id }) => id === eventId);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<LeadFilter>("all");
-  const [editingId, setEditingId] = useState<string | null>(null);
+  /** As it was when opened. The form stays open even if the lead is deleted elsewhere. */
+  const [editing, setEditing] = useState<Lead | null>(null);
+  const editingId = editing?.id ?? null;
   const lastEdited = useRef<string | null>(null);
 
   // Opens the form at the top, and returns to the same lead afterwards.
@@ -66,8 +68,9 @@ export function LeadsView() {
     lastEdited.current = editingId;
   }, [editingId]);
 
-  const editing = allLeads.find((lead) => lead.id === editingId);
-  if (editing) return <EditLead key={editing.id} lead={editing} onClose={() => setEditingId(null)} />;
+  if (editing) {
+    return <EditLead key={editing.id} opened={editing} leads={allLeads} onClose={() => setEditing(null)} />;
+  }
   if (allLeads.length === 0) return <NoLeads />;
 
   const leads = event ? allLeads.filter((lead) => lead.eventId === event.id) : allLeads;
@@ -216,7 +219,7 @@ export function LeadsView() {
                 key={lead.id}
                 lead={lead}
                 event={events.find(({ id }) => id === lead.eventId)}
-                onEdit={() => setEditingId(lead.id)}
+                onEdit={() => setEditing(lead)}
               />
             ))}
           </ul>
@@ -245,26 +248,44 @@ function NoLeads() {
   );
 }
 
-function EditLead({ lead, onClose }: { lead: Lead; onClose: () => void }) {
-  // The lead may change while the form is open, in another tab or through sync.
-  const [opened] = useState(lead);
+interface EditLeadProps {
+  /** The lead as it was when the form was opened. */
+  opened: Lead;
+  leads: readonly Lead[];
+  onClose: () => void;
+}
+
+function EditLead({ opened, leads, onClose }: EditLeadProps) {
+  // It may change or go while the form is open, in another tab or through sync.
+  const latest = leads.find(({ id }) => id === opened.id);
+  const { thumbnail } = latest ?? opened;
+
+  function save(fields: LeadFields, into: Lead | null) {
+    const edits = changedFields(opened, fields);
+    const next = { ...(latest ?? opened), ...edits, thumbnail };
+    const combined = into && leadStore.combine(into.id, next, opened.id);
+    if (!combined && latest) leadStore.update(opened.id, edits);
+    else if (!combined) leadStore.add(next);
+    onClose();
+  }
+
   return (
     <div className="fade space-y-5">
-      <h1 className="wrap-anywhere">Edit {titleOf(lead)}</h1>
-      {lead.thumbnail && (
-        <img src={lead.thumbnail} alt={`Photo of ${titleOf(lead)}`} className="photo max-h-56" />
+      <h1 className="wrap-anywhere">Edit {titleOf(opened)}</h1>
+      {!latest && (
+        <p role="status" className="text-[0.9375rem] font-semibold text-warning">
+          This lead was deleted somewhere else in the meantime. Saving adds it again.
+        </p>
+      )}
+      {thumbnail && (
+        <img src={thumbnail} alt={`Photo of ${titleOf(opened)}`} className="photo max-h-56" />
       )}
       <LeadForm
-        initial={lead}
-        editing={lead}
+        initial={opened}
+        editing={opened}
         submitLabel="Save changes"
         cancelLabel="Cancel"
-        onSave={(fields, into) => {
-          const { thumbnail } = lead;
-          const combined = into && leadStore.combine(into.id, { ...fields, thumbnail }, lead.id);
-          if (!combined) leadStore.update(lead.id, changedFields(opened, fields));
-          onClose();
-        }}
+        onSave={save}
         onCancel={onClose}
       />
     </div>
