@@ -128,7 +128,7 @@ export function CompanyProfilePanel() {
             )}
           </div>
           {quota && quota.limit === 0 ? (
-            <a href="#/plans" className="btn btn-primary min-h-10 px-4 text-xs">
+            <a href="#/plans" className="btn btn-primary min-h-11 px-4 text-xs">
               Upgrade
             </a>
           ) : (
@@ -162,7 +162,7 @@ export function CompanyProfilePanel() {
       {phase === "error" && (
         <div role="alert" className="panel space-y-3 border-danger/35 bg-danger/8">
           <p className="text-[0.9375rem] font-semibold text-danger">{loadError}</p>
-          <button type="button" className="btn min-h-10 px-4 text-sm" onClick={() => setAttempt(attempt + 1)}>
+          <button type="button" className="btn min-h-11 px-4 text-sm" onClick={() => setAttempt(attempt + 1)}>
             Try again
           </button>
         </div>

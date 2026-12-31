@@ -162,7 +162,7 @@ export function PlansPanel() {
         {subscription?.status === "active" && (
           <button
             type="button"
-            className="card-button min-h-10 px-4 text-xs"
+            className="card-button min-h-11 px-4 text-xs"
             disabled={busyPlan !== null}
             onClick={() => changeSub("cancel")}
           >
@@ -172,7 +172,7 @@ export function PlansPanel() {
         {subscription?.status === "canceling" && (
           <button
             type="button"
-            className="btn btn-primary min-h-10 px-4 text-xs"
+            className="btn btn-primary min-h-11 px-4 text-xs"
             disabled={busyPlan !== null}
             onClick={() => changeSub("resume")}
           >
@@ -239,8 +239,8 @@ export function PlansPanel() {
                       : `${plan.scansPerMonth.toLocaleString("en-IN")} AI scans / month`}
                   </p>
                 </div>
-                <p className="font-heading text-[1.375rem] font-extrabold text-text">
-                  {plan.id === "free" ? "Free" : formatPaise(plan.pricePaise)}
+                <p className="font-heading text-[1.375rem] font-extrabold text-text tabular-nums">
+                  {plan.id === "free" ? "₹0" : formatPaise(plan.pricePaise)}
                 </p>
               </div>
 

@@ -79,20 +79,26 @@ export function ShareBar({
   }
 
   const buttonClass = onDarkCard
-    ? "card-button min-h-10 px-3.5 text-[0.8125rem]"
+    ? "card-button min-h-11 w-full px-3.5 text-[0.8125rem] sm:w-auto"
     : compact
-      ? "btn min-h-10 px-3.5 text-[0.8125rem]"
-      : "btn min-h-11 px-4 text-[0.875rem]";
+      ? "btn min-h-11 w-full px-3.5 text-[0.8125rem] sm:w-auto"
+      : "btn min-h-11 w-full px-4 text-[0.875rem] sm:w-auto";
 
   const iconClass = compact || onDarkCard ? "size-4" : "size-4.5";
 
   const waColor = onDarkCard ? "text-[#4de082]" : "text-(--brand-whatsapp)";
   const tgColor = onDarkCard ? "text-[#5ec8ff]" : "text-(--brand-telegram)";
   const redditColor = onDarkCard ? "text-[#ff7b47]" : "text-(--brand-reddit)";
+  const buttonCount = 3 + (includeReddit && hasUrl ? 1 : 0) + (supportsNative ? 1 : 0);
+  const lastSpan = buttonCount % 2 === 1 ? "col-span-2 sm:col-span-1" : "";
 
   return (
     <div className="space-y-2">
-      <div role="group" aria-label={ariaLabel} className="flex flex-wrap items-center gap-2">
+      <div
+        role="group"
+        aria-label={ariaLabel}
+        className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center"
+      >
         <a
           href={whatsappShareUrl(message, url)}
           target="_blank"
@@ -125,7 +131,11 @@ export function ShareBar({
           </a>
         )}
 
-        <button type="button" onClick={copy} className={buttonClass}>
+        <button
+          type="button"
+          onClick={copy}
+          className={`${buttonClass} ${!supportsNative ? lastSpan : ""}`}
+        >
           <Icon
             name={status === "copied" ? "check" : "copy"}
             className={`${iconClass} ${
@@ -143,7 +153,7 @@ export function ShareBar({
         </button>
 
         {supportsNative && (
-          <button type="button" onClick={nativeShare} className={buttonClass}>
+          <button type="button" onClick={nativeShare} className={`${buttonClass} ${lastSpan}`}>
             <Icon
               name="share"
               className={`${iconClass} ${onDarkCard ? "text-[#c8f135]" : "text-accent-text"}`}

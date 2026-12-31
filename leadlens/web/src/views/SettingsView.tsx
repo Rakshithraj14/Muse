@@ -60,7 +60,7 @@ export function SettingsView({ initialTab }: { initialTab?: string } = {}) {
         className="-mx-4 flex [scrollbar-width:none] gap-1 overflow-x-auto px-4 sm:mx-0 sm:px-0"
         onKeyDown={moveTab}
       >
-        <div className="flex min-w-full gap-1 rounded-full border border-hairline bg-input p-1.5">
+        <div className="flex w-max min-w-full justify-between gap-1 rounded-full border border-hairline bg-input p-1">
           {TABS.map((tab, index) => (
             <button
               key={tab.id}
@@ -74,7 +74,7 @@ export function SettingsView({ initialTab }: { initialTab?: string } = {}) {
               aria-selected={index === selected}
               tabIndex={index === selected ? 0 : -1}
               onClick={() => setSelected(index)}
-              className="min-h-11 flex-1 shrink-0 cursor-pointer rounded-full px-3.5 text-[0.875rem] font-semibold whitespace-nowrap text-muted transition-[background-color,color,box-shadow] duration-150 hover:text-text aria-selected:bg-thumb aria-selected:font-bold aria-selected:text-text aria-selected:shadow-(--thumb-shadow)"
+              className="min-h-11 min-w-11 shrink-0 cursor-pointer rounded-full px-2.5 text-[0.8125rem] font-semibold whitespace-nowrap text-muted transition-[background-color,color,box-shadow] duration-150 hover:text-text aria-selected:bg-thumb aria-selected:font-bold aria-selected:text-text aria-selected:shadow-(--thumb-shadow) sm:flex-1 sm:px-3.5 sm:text-[0.875rem]"
             >
               {tab.label}
             </button>

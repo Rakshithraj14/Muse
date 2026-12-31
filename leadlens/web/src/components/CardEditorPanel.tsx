@@ -230,7 +230,7 @@ export function CardEditorPanel() {
                 href={shareUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="card-button min-h-9 px-3 text-xs"
+                className="card-button min-h-11 px-3.5 text-xs"
               >
                 <Icon name="externalLink" className="size-3.5" strokeWidth={2} />
                 Open card
@@ -253,7 +253,7 @@ export function CardEditorPanel() {
           <p className="min-w-0 flex-1 text-[0.875rem] font-semibold text-text">
             Creating and editing a visiting card requires Pro or Team.
           </p>
-          <a href="#/plans" className="btn btn-primary min-h-10 px-4 text-xs">
+          <a href="#/plans" className="btn btn-primary min-h-11 px-4 text-xs">
             Upgrade
           </a>
         </div>
@@ -262,7 +262,7 @@ export function CardEditorPanel() {
       {phase === "error" && (
         <div role="alert" className="panel space-y-3 border-danger/35 bg-danger/8">
           <p className="text-[0.9375rem] font-semibold text-danger">{error}</p>
-          <button type="button" className="btn min-h-10 px-4 text-sm" onClick={() => setAttempt(attempt + 1)}>
+          <button type="button" className="btn min-h-11 px-4 text-sm" onClick={() => setAttempt(attempt + 1)}>
             Try again
           </button>
         </div>
@@ -453,10 +453,10 @@ export function CardEditorPanel() {
           <div className="fade flex flex-wrap items-center justify-between gap-2 rounded-[18px] border border-danger/35 bg-danger/10 px-4 py-3 text-sm">
             <p className="font-bold text-text">Delete your public card?</p>
             <div className="flex gap-2">
-              <button type="button" className="btn min-h-9 px-3.5 text-xs" onClick={() => setConfirmDelete(false)}>
+              <button type="button" className="btn min-h-11 px-4 text-xs" onClick={() => setConfirmDelete(false)}>
                 Cancel
               </button>
-              <button type="button" className="btn btn-danger-solid min-h-9 px-3.5 text-xs" onClick={remove}>
+              <button type="button" className="btn btn-danger-solid min-h-11 px-4 text-xs" onClick={remove}>
                 Delete card
               </button>
             </div>
