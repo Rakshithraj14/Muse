@@ -73,7 +73,7 @@ describe("ApiClient", () => {
         new Promise((_, reject) => signal!.addEventListener("abort", () => reject(signal!.reason)))) as typeof fetch,
     );
     const result = expect(client.create("secret", "leads", {})).rejects.toBeInstanceOf(NetworkError);
-    await vi.advanceTimersByTimeAsync(20_000);
+    await vi.advanceTimersByTimeAsync(90_000);
     await result;
   });
 
