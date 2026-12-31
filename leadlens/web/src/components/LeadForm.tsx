@@ -34,6 +34,8 @@ interface LeadFormProps {
   typed?: Partial<LeadFields>;
   /** Told about every change, for a parent that has to outlive the form. */
   onChange?: (fields: LeadFields) => void;
+  /** Optional AI-suggested contact fields and pitch to merge into blank fields without overwriting edits. */
+  aiPatch?: { version: number; contact: ContactFields; pitch?: string } | null;
   /** Animates populated OCR fields into place and tags them until edited. */
   revealScanned?: boolean;
   /**
@@ -51,6 +53,7 @@ export function LeadForm({
   cancelLabel,
   typed = {},
   onChange,
+  aiPatch = null,
   revealScanned = false,
   onSave,
   onCancel,
@@ -72,6 +75,28 @@ export function LeadForm({
   const events = useEvents();
 
   useEffect(() => onChange?.(draft), [draft]);
+
+  useEffect(() => {
+    if (!aiPatch) return;
+    setDraft((current) => {
+      let changed = false;
+      const next: LeadFields = { ...current };
+      for (const { key } of FIELDS) {
+        const candidate = aiPatch.contact[key]?.trim();
+        if (!next[key].trim() && candidate) {
+          next[key] = candidate;
+          changed = true;
+        }
+      }
+      const pitch = aiPatch.pitch?.trim();
+      if (pitch && !next.notes.includes(pitch)) {
+        next.notes = [next.notes.trim(), `AI pitch: ${pitch}`].filter(Boolean).join("\n\n");
+        changed = true;
+      }
+      return changed ? next : current;
+    });
+    setError("");
+  }, [aiPatch?.version]);
 
   function change(edits: Partial<LeadFields>) {
     setDraft((current) => ({ ...current, ...edits }));

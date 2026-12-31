@@ -1,5 +1,5 @@
-import type { ContactFields, Lead } from "@leadlens/shared";
-import { useRef, useState } from "react";
+import type { AiScan, ContactFields, Lead, ScanQuota } from "@leadlens/shared";
+import { useEffect, useRef, useState } from "react";
 import { Brackets } from "../components/Brackets";
 import { CameraCapture } from "../components/CameraCapture";
 import { Icon } from "../components/Icon";
@@ -15,10 +15,14 @@ import {
   hasContactField,
   type LeadFields,
 } from "../core/lead-fields";
+import { createId } from "../core/local-list";
+import { dataUrlToBase64 } from "../core/photo-upload";
 import { fillBlanks, parseQrText, type QrContact } from "../core/qr-contact";
 import type { CardReading } from "../core/read-card";
+import { ApiError } from "../core/sync/api-client";
 import { eventStore, leadStore, titleOf } from "../leads";
 import { createThumbnail, withoutCard, type Photo } from "../photo";
+import { sync, useSyncStatus } from "../sync";
 
 function countFoundFields(fields: LeadFields, typed: Partial<LeadFields>): number {
   return CONTACT_KEYS.filter((key) => fields[key].trim() && !(key in typed)).length;
@@ -51,6 +55,66 @@ export function ScanView() {
   const [pickerError, setPickerError] = useState("");
   const [status, setStatus] = useState("");
   const [hint, setHint] = useState("");
+  const account = useSyncStatus();
+  const user = account?.user ?? null;
+  const [quota, setQuota] = useState<ScanQuota | null>(null);
+  const [aiResult, setAiResult] = useState<AiScan | null>(null);
+  const [aiPatch, setAiPatch] = useState<{ version: number; contact: ContactFields; pitch?: string } | null>(null);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiError, setAiError] = useState("");
+  const aiScanIdRef = useRef<string | null>(null);
+  const aiPatchVersionRef = useRef(0);
+
+  useEffect(() => {
+    if (!user || !sync) {
+      setQuota(null);
+      return;
+    }
+    const token = sync.getToken();
+    if (!token) return;
+    let active = true;
+    sync
+      .getApi()
+      .getScanQuota(token)
+      .then((q) => active && setQuota(q))
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
+
+  async function runAiReview() {
+    if (!photo || !sync) return;
+    const token = sync.getToken();
+    if (!token) {
+      setAiError("Session expired. Sign in again in Settings to run AI review.");
+      return;
+    }
+    // Use the readable card preview (1200px JPEG), not the tiny localStorage thumbnail.
+    const encoded = dataUrlToBase64(photo.previewUrl);
+    if (!encoded) {
+      setAiError("Could not prepare this image for AI review.");
+      return;
+    }
+    const scanId = (aiScanIdRef.current ??= createId());
+    setAiBusy(true);
+    setAiError("");
+    try {
+      const result = await sync.getApi().aiScan(token, scanId, encoded);
+      setAiResult(result);
+      setQuota(result.quota);
+      aiPatchVersionRef.current += 1;
+      setAiPatch({
+        version: aiPatchVersionRef.current,
+        contact: result.contact,
+        pitch: result.score?.pitch,
+      });
+    } catch (error) {
+      setAiError(error instanceof ApiError ? error.message : "AI review could not be reached. Your OCR fields are still safe.");
+    } finally {
+      setAiBusy(false);
+    }
+  }
 
   function openCamera() {
     setStatus("");
@@ -66,6 +130,10 @@ export function ScanView() {
     setStatus("");
     setPickerError("");
     setCameraOpen(false);
+    setAiResult(null);
+    setAiPatch(null);
+    setAiError("");
+    aiScanIdRef.current = null;
     setPhoto(next);
     setAdjustable(next.card ? null : next);
   }
@@ -84,6 +152,10 @@ export function ScanView() {
       setInterrupted({ draft: { ...draft, ...edits }, photo, adjustable });
       setDraft(null);
     }
+    setAiResult(null);
+    setAiPatch(null);
+    setAiError("");
+    aiScanIdRef.current = null;
     setPhoto(next);
   }
 
@@ -120,6 +192,10 @@ export function ScanView() {
     setDraft(null);
     setTyped({});
     setFromScan(false);
+    setAiResult(null);
+    setAiPatch(null);
+    setAiError("");
+    aiScanIdRef.current = null;
     // Going back to the photo would read it again.
     leavePhoto();
   }
@@ -225,12 +301,24 @@ export function ScanView() {
             </div>
           )}
 
+          {photo && (
+            <AiReviewCard
+              hasAccount={Boolean(user)}
+              quota={quota}
+              result={aiResult}
+              busy={aiBusy}
+              error={aiError}
+              onRun={runAiReview}
+            />
+          )}
+
           <LeadForm
             initial={draft}
             typed={typed}
             onChange={(fields) => {
               typing.current = fields;
             }}
+            aiPatch={aiPatch}
             revealScanned={fromScan}
             submitLabel="Save lead"
             cancelLabel="Back"
@@ -276,6 +364,16 @@ export function ScanView() {
             Cards, badges and QR codes are read on this device and never uploaded.
           </p>
         </div>
+        {quota && quota.limit > 0 && (
+          <a
+            href="#/settings?tab=ai"
+            className="chip shrink-0 border-accent/45 bg-accent-soft text-accent-text"
+            title="AI scans left this month"
+          >
+            <Icon name="sparkles" className="size-3.5" strokeWidth={2.2} />
+            {Math.max(0, quota.limit - quota.used)} AI left
+          </a>
+        )}
       </div>
 
       {status && (
@@ -447,6 +545,108 @@ function AdaptiveViewfinder() {
           <p className="text-[0.75rem] text-[#a5ac9a]">Auto-crops landscape or portrait</p>
         </div>
       </div>
+    </div>
+  );
+}
+
+const RATING_STYLE = {
+  hot: "border-danger/45 bg-danger/12 text-danger",
+  warm: "border-warning/45 bg-warning/12 text-warning",
+  cold: "border-border bg-pill text-muted",
+} as const;
+
+function AiReviewCard({
+  hasAccount,
+  quota,
+  result,
+  busy,
+  error,
+  onRun,
+}: {
+  hasAccount: boolean;
+  quota: ScanQuota | null;
+  result: AiScan | null;
+  busy: boolean;
+  error: string;
+  onRun: () => void;
+}) {
+  if (!hasAccount) return null;
+  const remaining = quota ? Math.max(0, quota.limit - quota.used) : 0;
+
+  if (result) {
+    return (
+      <section className="panel fade space-y-3 border-accent/40">
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 text-[0.875rem] font-bold text-text">
+            <Icon name="sparkles" className="size-4 text-accent-text" strokeWidth={2.2} />
+            AI review complete
+          </span>
+          {result.score && (
+            <span className={`chip uppercase ${RATING_STYLE[result.score.rating]}`}>
+              {result.score.rating} · {result.score.points}
+            </span>
+          )}
+        </div>
+        {result.score ? (
+          <div className="space-y-2 text-[0.875rem] leading-relaxed">
+            <p className="text-body">{result.score.why}</p>
+            {result.score.pitch && (
+              <p className="rounded-[16px] border border-hairline bg-panel-subtle px-3.5 py-2.5 text-text">
+                <span className="font-bold">Suggested pitch: </span>
+                {result.score.pitch}
+              </p>
+            )}
+          </div>
+        ) : (
+          <p className="text-[0.875rem] text-muted">
+            Add your company profile in{" "}
+            <a href="#/settings?tab=ai" className="font-semibold text-accent-text hover:underline">
+              Settings
+            </a>{" "}
+            to score future scans and draft pitches.
+          </p>
+        )}
+      </section>
+    );
+  }
+
+  if (quota && quota.limit === 0) {
+    return (
+      <div className="panel flex flex-wrap items-center justify-between gap-3">
+        <p className="min-w-0 flex-1 text-[0.875rem] text-body">
+          Upgrade to review cards with AI and score fit automatically.
+        </p>
+        <a href="#/plans" className="btn min-h-10 px-4 text-xs">
+          View plans
+        </a>
+      </div>
+    );
+  }
+
+  return (
+    <div className="panel space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <p className="text-[0.875rem] font-bold text-text">AI review</p>
+          <p className="text-[0.8125rem] text-muted">
+            {quota ? `${remaining} of ${quota.limit} scans left this month.` : "Score fit and fill missed fields."}
+          </p>
+        </div>
+        <button
+          type="button"
+          className="btn min-h-10 px-4 text-xs"
+          disabled={busy || (quota !== null && remaining === 0)}
+          onClick={onRun}
+        >
+          <Icon name="sparkles" className="size-3.5 text-accent-text" strokeWidth={2.2} />
+          {busy ? "Reviewing..." : "Review with AI"}
+        </button>
+      </div>
+      {error && (
+        <p role="alert" className="text-[0.8125rem] font-semibold text-danger">
+          {error}
+        </p>
+      )}
     </div>
   );
 }
