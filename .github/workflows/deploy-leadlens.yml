@@ -1,0 +1,36 @@
+name: Deploy LeadLens
+
+on:
+  push:
+    branches: [dev, main]
+    paths:
+      - "leadlens/**"
+      - ".github/workflows/deploy-leadlens.yml"
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: leadlens/package-lock.json
+      - name: Install
+        working-directory: leadlens
+        run: npm ci
+      - name: Test
+        working-directory: leadlens
+        run: npm test
+      - name: Build web
+        working-directory: leadlens
+        run: npm run build --workspace web
+      - name: Deploy to Cloudflare Workers
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: 887c723a908ccd64357f45f225d178fa
+          workingDirectory: leadlens/web
+          command: deploy --name leadlens-app --assets ./dist --compatibility-date 2026-12-31
