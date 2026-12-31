@@ -8,7 +8,14 @@ export interface Env {
   GOOGLE_CLIENT_ID?: string;
   SESSION_SECRET?: string;
   ALLOWED_ORIGINS?: string;
-  /** AI scans are off unless both are set. */
+  /** AI scans via GPUNET OpenAI-compatible API. Off unless GPUNET_API_KEY (or legacy Gemini) is set. */
+  GPUNET_API_KEY?: string;
+  GPUNET_BASE_URL?: string;
+  GPUNET_VISION_MODEL?: string;
+  GPUNET_SCORING_MODEL?: string;
+  /** Optional provider selector ("gpunet" | "gemini"). Defaults to GPUNET when GPUNET_API_KEY is set. */
+  AI_PROVIDER?: string;
+  /** Legacy Gemini fallback. Used when AI_PROVIDER="gemini" or GPUNET_API_KEY is unset. */
   GEMINI_API_KEY?: string;
   GEMINI_MODEL?: string;
   /** Payments are off unless both are set. */

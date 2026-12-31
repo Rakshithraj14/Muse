@@ -1,6 +1,12 @@
 import type { CompanyProfile } from "@leadlens/shared";
 import type { Env } from "../router";
 import { geminiReader } from "./gemini";
+import {
+  DEFAULT_GPUNET_BASE_URL,
+  DEFAULT_GPUNET_SCORING_MODEL,
+  DEFAULT_GPUNET_VISION_MODEL,
+  gpunetReader,
+} from "./gpunet";
 
 export interface CardImage {
   mimeType: string;
@@ -14,10 +20,23 @@ export interface CardImage {
  */
 export type CardReader = (image: CardImage, profile: CompanyProfile | null) => Promise<unknown>;
 
+export type ProviderErrorKind =
+  | "unavailable"
+  | "timeout"
+  | "refused"
+  | "auth"
+  | "rate_limited"
+  | "too_large";
+
 export class ProviderError extends Error {
   constructor(
-    /** "refused": the model will not read this image, so trying again does not help. */
-    readonly kind: "unavailable" | "timeout" | "refused",
+    /**
+     * "refused": the model will not read this image, so trying again does not help.
+     * "too_large": the provider rejected the image size.
+     * "auth": credentials were rejected by the provider.
+     * "rate_limited": the provider throttled the request (HTTP 429).
+     */
+    readonly kind: ProviderErrorKind,
     message: string,
     options?: ErrorOptions,
   ) {
@@ -27,6 +46,29 @@ export class ProviderError extends Error {
 
 /** The configured AI, or null. The only place that knows which providers exist. */
 export function cardReader(env: Env): CardReader | null {
-  const { GEMINI_API_KEY: apiKey, GEMINI_MODEL: model } = env;
-  return apiKey && model ? geminiReader({ apiKey, model }) : null;
+  const choice = env.AI_PROVIDER?.trim().toLowerCase();
+  const gpunetKey = env.GPUNET_API_KEY?.trim();
+  const geminiKey = env.GEMINI_API_KEY?.trim();
+  const geminiModel = env.GEMINI_MODEL?.trim();
+
+  const makeGpunet = () =>
+    gpunetKey
+      ? gpunetReader({
+          apiKey: gpunetKey,
+          baseUrl: env.GPUNET_BASE_URL?.trim() || DEFAULT_GPUNET_BASE_URL,
+          visionModel: env.GPUNET_VISION_MODEL?.trim() || DEFAULT_GPUNET_VISION_MODEL,
+          scoringModel: env.GPUNET_SCORING_MODEL?.trim() || DEFAULT_GPUNET_SCORING_MODEL,
+        })
+      : null;
+
+  const makeGemini = () => (geminiKey && geminiModel ? geminiReader({ apiKey: geminiKey, model: geminiModel }) : null);
+
+  if (choice === "gpunet") return makeGpunet();
+  if (choice === "gemini") return makeGemini();
+  if (choice) {
+    console.error(`AI scans are off: unknown AI_PROVIDER "${choice}".`);
+    return null;
+  }
+
+  return makeGpunet() ?? makeGemini();
 }

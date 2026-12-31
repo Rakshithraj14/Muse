@@ -8,10 +8,17 @@ SESSION_SECRET=
 
 ALLOWED_ORIGINS=http://localhost:5173
 
-# AI scans. Off, with a clear message in the app, unless both are set.
-# Key and model names: https://ai.google.dev/gemini-api/docs/models
-GEMINI_API_KEY=
-GEMINI_MODEL=
+# AI scans (GPUNET OpenAI-compatible API). Off, with a clear message in the app, unless GPUNET_API_KEY is set.
+# Defaults: https://ai.gpunet.dev/api/v1, vision z.ai/glm-5v-turbo, scoring z.ai/glm-5.3.
+GPUNET_API_KEY=
+GPUNET_BASE_URL=https://ai.gpunet.dev/api/v1
+GPUNET_VISION_MODEL=z.ai/glm-5v-turbo
+GPUNET_SCORING_MODEL=z.ai/glm-5.3
+# Optional provider override: "gpunet" or "gemini" (defaults to gpunet when GPUNET_API_KEY is set).
+# AI_PROVIDER=gpunet
+# Legacy Gemini fallback (only used when AI_PROVIDER=gemini or GPUNET_API_KEY is unset).
+# GEMINI_API_KEY=
+# GEMINI_MODEL=
 
 # Payments. Use test keys (rzp_test_...) for development.
 RAZORPAY_KEY_ID=

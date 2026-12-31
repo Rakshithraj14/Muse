@@ -16,7 +16,7 @@ export async function scanCard(
 ): Promise<AiScan> {
   const read = cardReader(env);
   if (!read) {
-    console.error("AI scans are off: GEMINI_API_KEY or GEMINI_MODEL is not set.");
+    console.error("AI scans are off: set GPUNET_API_KEY (or GEMINI_API_KEY and GEMINI_MODEL for Gemini).");
     throw new HttpError(503, "ai_unavailable", `AI review is not available. ${FALLBACK}`);
   }
   const profile = await findProfile(env.DB, user.id);
@@ -56,6 +56,12 @@ async function ask(read: CardReader, ...input: Parameters<CardReader>): Promise<
     console.error(`AI scan failed (${error.kind}).`, error);
     if (error.kind === "refused") {
       throw new HttpError(422, "card_refused", `The AI could not read this photo. ${FALLBACK}`);
+    }
+    if (error.kind === "too_large") {
+      throw new HttpError(413, "image_too_large", `This photo is too large for AI review. ${FALLBACK}`);
+    }
+    if (error.kind === "auth") {
+      throw new HttpError(503, "ai_unavailable", `AI review is not available right now. ${FALLBACK}`);
     }
     const [code, message] =
       error.kind === "timeout"

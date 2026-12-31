@@ -4,14 +4,16 @@ import { z } from "@leadlens/shared/schemas";
 const text = (max: number) => z.string().trim().max(max);
 
 /** What the model has to answer. Limits are those of a lead, so a result can always be saved. */
+export const contactSchema = z.object({
+  name: text(500),
+  phone: text(500),
+  email: text(500),
+  company: text(500),
+  website: text(2000),
+});
+
 const answerSchema = z.object({
-  contact: z.object({
-    name: text(500),
-    phone: text(500),
-    email: text(500),
-    company: text(500),
-    website: text(2000),
-  }),
+  contact: contactSchema,
   score: z
     .object({
       points: z.number().min(0).max(100),

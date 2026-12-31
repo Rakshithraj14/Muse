@@ -234,12 +234,12 @@ describe("changing the subscription", () => {
       });
       return body.quota?.limit;
     };
-    Object.assign(api.env, { GEMINI_API_KEY: "k", GEMINI_MODEL: "m" });
+    Object.assign(api.env, { GPUNET_API_KEY: "k" });
     expect(await limit()).toBe(0);
     await buy("pro");
     const contact = { name: "A", phone: "", email: "", company: "", website: "" };
-    const text = JSON.stringify({ contact, score: null });
-    razorpay.mockImplementation(async () => Response.json({ candidates: [{ content: { parts: [{ text }] } }] }));
+    const text = JSON.stringify({ contact });
+    razorpay.mockImplementation(async () => Response.json({ choices: [{ message: { content: text }, finish_reason: "stop" }] }));
     expect(await limit()).toBe(200);
   });
 
