@@ -1,5 +1,5 @@
 import type { ContactFields } from "@leadlens/shared";
-import { confidenceIn, median, type OcrLine } from "./ocr-lines";
+import { confidenceIn, isNoiseLine, median, type OcrLine } from "./ocr-lines";
 
 /** Turns pasted card text into contact fields. */
 export function parseCardText(raw: string): ContactFields {
@@ -285,7 +285,9 @@ function pickName(lines: Line[], email: string, domain: string): number {
   const localPart = email.split("@")[0] ?? "";
   return pickBest(lines, 3, ({ text, hasContact, confidence, size }, index) => {
     if (confidence < MIN_TEXT_CONFIDENCE) return 0;
-    if (!isNameShaped(text) || ROLE.test(text) || looksLikeAddress(text)) return 0;
+    if (!isNameShaped(text) || isNoiseLine(text) || ROLE.test(text) || looksLikeAddress(text)) {
+      return 0;
+    }
 
     const words = text.replace(HONORIFIC, "").toLowerCase().split(/[\s.]+/).filter(Boolean);
     const emailParts = localPart.split(/[^\p{L}]+/u);
@@ -313,10 +315,12 @@ function pickName(lines: Line[], email: string, domain: string): number {
 function pickCompany(lines: Line[], nameIndex: number, name: string, domain: string): string {
   const best = pickBest(lines, 3, ({ text, confidence }, index) => {
     if (index === nameIndex || text === name || confidence < MIN_TEXT_CONFIDENCE) return 0;
+    const onDomain = matchesDomain(text, domain);
+    if (isNoiseLine(text, onDomain)) return 0;
     let score = 0;
     if (LEGAL_SUFFIX.test(text)) score += 5;
     if (COMPANY_WORD.test(text)) score += 3;
-    if (matchesDomain(text, domain)) score += 4;
+    if (onDomain) score += 4;
     if (ROLE.test(text)) score -= 4;
     if (DEPARTMENT.test(text)) score -= 1;
     if (looksLikeAddress(text)) score -= 4;
@@ -335,6 +339,7 @@ function pickCompany(lines: Line[], nameIndex: number, name: string, domain: str
       (firstDetail < 0 || index < firstDetail) &&
       isNameShaped(text) &&
       !isScrap(text) &&
+      !isNoiseLine(text, matchesDomain(text, domain)) &&
       !ROLE.test(text) &&
       !DEPARTMENT.test(text) &&
       !CREDENTIALS.test(text),

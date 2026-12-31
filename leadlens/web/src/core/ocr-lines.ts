@@ -65,15 +65,128 @@ const CONTACT_LIKE = /@|^\(?\+?\d[\d().-]*$|^(?:www|https?)\b|\w\.(?:com|net|org
  */
 const MAYBE_REAL = /^\p{Lu}\p{L}{2,}[.,]?$|\d.*\d/u;
 
+/** Symbols that OCR pulls out of QR codes, borders and texture, never names. */
+const JUNK_SYMBOL = /[#$%^~`=<>[\]{}\\|_@*]/;
+/** Internal ! or ? between word characters is OCR noise (trailing ones are stripped later). */
+const INTERNAL_BANG_QUERY = /[\p{L}\p{N}][!?][\p{L}\p{N}]/u;
+/** Latin vowels including non-decomposing Nordic/ligature letters (after NFD strips marks). */
+const LATIN_VOWEL = /[aeiouyøæœ]/i;
+/** Six or more consecutive Latin consonants (allows Northwind, Schmidt, Schwartz). */
+const CONSONANT_RUN = /[bcdfghjklmnpqrstvwxz]{6,}/i;
+/** Same letter 3+ times in a row (exact III / IEEE are exempted below). */
+const REPEATED_CHAR = /(\p{L})\1{2,}/iu;
+/** Short 2-letter pattern repeated 3+ times, like "ililil" or "mnmnmn". */
+const REPEATED_PAIR = /(\p{L}{2})\1{2,}/iu;
+/** Alternating case soup like "aBcDeF", "AbCdE" or "qWxRtY" (allows DeLaCruz, McGrawHill). */
+const ALTERNATING_CASE = /[a-z][A-Z][a-z][A-Z][a-z]|[A-Z][a-z][A-Z][a-z][A-Z]/;
+/** Alternating digit-letter soup like "A1B2", "1a2b", "X1Y2Z3" (allows 3M, B2B, 24x7). */
+const DIGIT_LETTER_SOUP = /\p{L}\d+\p{L}\d|\d\p{L}+\d\p{L}/u;
+/** Letters absent from common short vowelless acronyms (HDFC, HSBC, KPMG, TCS, HCL). */
+const RARE_ACRONYM_LETTER = /[qxz]/i;
+/** Internal runs of repeated punctuation like "X---Y" or "K..L". */
+const INTERNAL_PUNCT_SOUP = /[.'’-]{2,}/;
+/** Same token repeated 3+ times across the whole line ("Abc Abc Abc"). */
+const REPEATED_WORDS = /^(\S+)(?:\s+\1){2,}$/i;
+/** Abbreviations, suffixes and acronyms that legitimately lack vowels. */
+const VOWELLESS_OK =
+  /^(?:pvt|ltd|llp|llc|plc|gmbh|mr|mrs|ms|dr|smt|sr|jr|st|rd|hr|vp|ph|mbbs|llb|llm|pmp|rn|md|dds|bldg|mgmt|dept|pwc|tcs|hcl|dhl|bmw|bbc|cnn|hdfc|hsbc|kpmg|bsnl|ntpc|cnbc|iii|ieee|s&p|l&t|m&m|p&g|r&d|j&j|h&m|d&b|b&h)$/i;
+
 /** Drops noise from the ends of each line, and lines that are nothing else. */
 export function dropNoise(lines: ReadonlyArray<OcrLine>): OcrLine[] {
   return lines
     .map(({ words }) => {
-      if (!words.some(isReliable)) return { words: [] };
-      const keep = words.map((word) => isReliable(word) || MAYBE_REAL.test(word.text));
-      return { words: words.slice(keep.indexOf(true), keep.lastIndexOf(true) + 1) };
+      if (!words.some((word) => isReliable(word) && !isHardNoiseWord(word.text))) {
+        return { words: [] };
+      }
+      const hasContact = words.some((word) => CONTACT_LIKE.test(word.text));
+      if (!hasContact && isVowellessSoupLine(words.filter(isReliable).map((w) => w.text).join(" "), true)) {
+        return { words: [] };
+      }
+      const keep = words.map(
+        (word) => !isHardNoiseWord(word.text) && (isReliable(word) || MAYBE_REAL.test(word.text)),
+      );
+      const trimmed = words.slice(keep.indexOf(true), keep.lastIndexOf(true) + 1);
+      if (!hasContact) {
+        const text = trimmed.map((word) => word.text).join(" ");
+        const droppedHardNoise = words.some((word) => isHardNoiseWord(word.text));
+        if (isVowellessSoupLine(text, true) || (droppedHardNoise && hasLowLetterRatio(text))) {
+          return { words: [] };
+        }
+      }
+      return { words: trimmed };
     })
     .filter(({ words }) => words.length > 0);
+}
+
+/**
+ * True for a single token that is unmistakably OCR gibberish (QR modules, table texture,
+ * repeated runs, embedded junk symbols, alternating digit/letter or case soup).
+ */
+export function isHardNoiseWord(raw: string): boolean {
+  if (CONTACT_LIKE.test(raw)) return false;
+  const core = raw.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+  if (!core || VOWELLESS_OK.test(core)) return false;
+  if (JUNK_SYMBOL.test(core) || INTERNAL_BANG_QUERY.test(core)) return true;
+  if (DIGIT_LETTER_SOUP.test(core)) return true;
+  if (REPEATED_CHAR.test(core) || REPEATED_PAIR.test(core)) return true;
+  if (ALTERNATING_CASE.test(core)) return true;
+
+  for (const part of core.split(/['’.-]+/)) {
+    const stripped = toLatinBase(part);
+    if (!/^[a-zøæœ]+$/i.test(stripped)) continue;
+    if (CONSONANT_RUN.test(stripped)) return true;
+    if (LATIN_VOWEL.test(stripped)) continue;
+    if (stripped.length >= 5) return true;
+    if (stripped.length === 4) {
+      if (stripped !== stripped.toUpperCase()) return true;
+      if ((stripped.match(/[qxz]/gi) ?? []).length >= 2) return true;
+    }
+    if (stripped.length === 3 && (stripped.match(/[qxz]/gi) ?? []).length >= 2) return true;
+  }
+  return false;
+}
+
+/**
+ * True when a cleaned line looks like OCR noise rather than a person's name or company.
+ * `allowVowelless` exempts short vowelless acronyms when they match the email/website domain.
+ */
+export function isNoiseLine(raw: string, allowVowelless = false): boolean {
+  const text = raw.trim();
+  if (!text) return true;
+  const words = text.split(/\s+/);
+  if (words.some(isHardNoiseWord)) return true;
+  if (hasLowLetterRatio(text)) return true;
+  if (INTERNAL_PUNCT_SOUP.test(text) || REPEATED_WORDS.test(text)) return true;
+  if (!allowVowelless && isVowellessSoupLine(text, false)) return true;
+  return false;
+}
+
+function hasLowLetterRatio(text: string): boolean {
+  const letters = (text.match(/\p{L}/gu) ?? []).length;
+  const content = (text.match(/[\p{L}\p{N}#$%^~`=<>[\]{}\\|_@*]/gu) ?? []).length;
+  return content > 0 && letters / content < 0.6;
+}
+
+function isVowellessSoupLine(text: string, multiOnly: boolean): boolean {
+  const words = text
+    .split(/[\s'’.-]+/)
+    .map((word) => word.replace(/^[^\p{L}]+|[^\p{L}]+$/gu, ""))
+    .filter((word) => word.length >= 3 && !VOWELLESS_OK.test(word))
+    .map(toLatinBase)
+    .filter((word) => /^[a-zøæœ]+$/i.test(word));
+  if (words.length === 0) return false;
+  if (!words.every((word) => !LATIN_VOWEL.test(word))) return false;
+  if (words.length >= 2) return true;
+  if (multiOnly) return false;
+
+  const only = words[0]!;
+  if (only.length >= 5) return true;
+  if (only.length === 4) return only !== only.toUpperCase() || RARE_ACRONYM_LETTER.test(only);
+  return only.length === 3 && (only.match(/[qxz]/gi) ?? []).length >= 2;
+}
+
+function toLatinBase(text: string): string {
+  return text.normalize("NFD").replace(/\p{M}/gu, "").replace(/ß/g, "ss");
 }
 
 function isReliable({ text, confidence }: OcrWord): boolean {

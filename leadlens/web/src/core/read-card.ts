@@ -131,11 +131,12 @@ function prepare(image: GrayImage, size: Size): GrayImage {
  * for each contact detail. Text read sideways gives almost only short, unsure words.
  */
 export function scoreLines(lines: ReadonlyArray<OcrLine>): number {
-  const letters = lines
+  const clean = dropNoise(lines);
+  const letters = clean
     .flatMap(({ words }) => words)
     .filter(({ text, confidence }) => confidence >= 75 && /[\p{L}\p{N}]{3}/u.test(text))
     .reduce((total, { text }) => total + (text.match(/[\p{L}\p{N}]/gu)?.length ?? 0), 0);
-  const { email, phone, website } = parseCardLines(lines);
+  const { email, phone, website } = parseCardLines(clean);
   // Capped so that a contact detail is always needed to skip the other turns.
   return Math.min(letters, CLEAR_SCORE - 1) + 20 * [email, phone, website].filter(Boolean).length;
 }

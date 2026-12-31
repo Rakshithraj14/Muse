@@ -166,4 +166,20 @@ describe("combineReadings", () => {
     expect(combineReadings([contact], [contact]).fields.company).toBe("Orbit");
     expect(combineReadings([contact], [contact, line("Orbit Labs Ltd")]).fields.company).toBe("Orbit Labs Ltd");
   });
+
+  it("does not fill name or company with high-confidence QR/texture noise", () => {
+    const noisy = [line("XKCD QRXZ"), line("Zqxjkvbn"), line("meera@gmail.com")];
+    const reading = combineReadings(noisy, noisy);
+    expect(reading.fields).toMatchObject({
+      name: "",
+      company: "",
+      email: "meera@gmail.com",
+    });
+  });
+});
+
+describe("scoreLines: noise", () => {
+  it("scores high-confidence QR and texture noise at 0", () => {
+    expect(scoreLines([line("XKCD QRXZ"), line("Zqxjkvbn"), line("mmmmmm"), line("12#AB 45CD")])).toBe(0);
+  });
 });

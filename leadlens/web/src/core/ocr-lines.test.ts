@@ -78,6 +78,48 @@ describe("dropNoise", () => {
     const lines = [line(["+971", 2], ["501234567", 2]), line(["meera@orbit.dev", 18], ["=", 60])];
     expect(textOf(dropNoise(lines))).toEqual(["+971 501234567", "meera@orbit.dev"]);
   });
+
+  it("drops confident gibberish lines and trims gibberish tokens from line ends", () => {
+    const lines = [
+      line(["XKCD", 90], ["QRXZ", 88]),
+      line(["Zqxjkvbn", 85]),
+      line(["mmmmmm", 92]),
+      line(["AAAA", 90], ["AAAA", 90]),
+      line(["12#AB", 86], ["45CD", 84]),
+      line(["aBcDeF", 88]),
+      line(["QXR", 85], ["ZKV", 82]),
+      line(["Zqxjkvbn", 90], ["Meera", 95], ["Iyer", 94]),
+      line(["Meera", 95], ["Iyer", 94], ["mmmmmm", 90]),
+    ];
+    expect(textOf(dropNoise(lines))).toEqual(["Meera Iyer", "Meera Iyer"]);
+  });
+
+  it("keeps real acronyms, suffixes, Roman numerals and contact lines in dropNoise", () => {
+    const lines = [
+      line(["HDFC", 95], ["Bank", 95]),
+      line(["TCS", 95]),
+      line(["IBM", 95]),
+      line(["PwC", 95]),
+      line(["KPMG", 95]),
+      line(["Orbit", 95], ["Pvt.", 95], ["Ltd.", 95]),
+      line(["John", 95], ["Smith", 95], ["III", 95]),
+      line(["IEEE", 95], ["India", 95]),
+      line(["meera@xkcd.com", 90]),
+      line(["XKCD", 90], ["meera@xkcd.com", 90]),
+    ];
+    expect(textOf(dropNoise(lines))).toEqual([
+      "HDFC Bank",
+      "TCS",
+      "IBM",
+      "PwC",
+      "KPMG",
+      "Orbit Pvt. Ltd.",
+      "John Smith III",
+      "IEEE India",
+      "meera@xkcd.com",
+      "XKCD meera@xkcd.com",
+    ]);
+  });
 });
 
 describe("confidenceIn", () => {
