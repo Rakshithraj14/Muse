@@ -1,11 +1,13 @@
 import { contactSchema } from "./answer";
 import {
+  COMPANY_PROFILE_INSTRUCTIONS,
+  companyProfileRequestText,
   SCORING_INSTRUCTIONS,
   scoringRequestText,
   VISION_INSTRUCTIONS,
   visionRequestText,
 } from "./prompt";
-import { ProviderError, type CardReader } from "./provider";
+import { ProviderError, type CardReader, type CompanyProfileFetcher } from "./provider";
 
 export const DEFAULT_GPUNET_BASE_URL = "https://ai.gpunet.dev/api/v1";
 export const DEFAULT_GPUNET_VISION_MODEL = "z.ai/glm-5v-turbo";
@@ -15,6 +17,8 @@ export const GPUNET_USER_AGENT =
   "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 const TIMEOUT_MS = 25_000;
+
+type GpunetStage = "vision" | "scoring" | "company_profile";
 
 interface ChatMessageContentPart {
   type?: string;
@@ -38,20 +42,18 @@ export interface GpunetOptions {
   timeoutMs?: number;
 }
 
-export function gpunetReader({
+function makeGpunetClient({
   apiKey,
   baseUrl = DEFAULT_GPUNET_BASE_URL,
-  visionModel = DEFAULT_GPUNET_VISION_MODEL,
-  scoringModel = DEFAULT_GPUNET_SCORING_MODEL,
   timeoutMs = TIMEOUT_MS,
-}: GpunetOptions): CardReader {
+}: Pick<GpunetOptions, "apiKey" | "baseUrl" | "timeoutMs">) {
   const endpoint = `${baseUrl.replace(/\/+$/, "")}/chat/completions`;
 
   async function complete(
     model: string,
     messages: Array<Record<string, unknown>>,
     deadline: number,
-    stage: "vision" | "scoring",
+    stage: GpunetStage,
   ): Promise<unknown> {
     const remainingMs = deadline - Date.now();
     if (remainingMs <= 0) {
@@ -99,6 +101,18 @@ export function gpunetReader({
     return contentOf(answer, stage);
   }
 
+  return { complete, timeoutMs };
+}
+
+export function gpunetReader({
+  apiKey,
+  baseUrl = DEFAULT_GPUNET_BASE_URL,
+  visionModel = DEFAULT_GPUNET_VISION_MODEL,
+  scoringModel = DEFAULT_GPUNET_SCORING_MODEL,
+  timeoutMs = TIMEOUT_MS,
+}: GpunetOptions): CardReader {
+  const { complete } = makeGpunetClient({ apiKey, baseUrl, timeoutMs });
+
   return async (image, profile) => {
     const deadline = Date.now() + timeoutMs;
     const visionAnswer = await complete(
@@ -144,13 +158,33 @@ export function gpunetReader({
   };
 }
 
+export function gpunetCompanyProfiler({
+  apiKey,
+  baseUrl = DEFAULT_GPUNET_BASE_URL,
+  scoringModel = DEFAULT_GPUNET_SCORING_MODEL,
+  timeoutMs = TIMEOUT_MS,
+}: Omit<GpunetOptions, "visionModel">): CompanyProfileFetcher {
+  const { complete } = makeGpunetClient({ apiKey, baseUrl, timeoutMs });
+
+  return async (company) =>
+    complete(
+      scoringModel,
+      [
+        { role: "system", content: COMPANY_PROFILE_INSTRUCTIONS },
+        { role: "user", content: companyProfileRequestText(company) },
+      ],
+      Date.now() + timeoutMs,
+      "company_profile",
+    );
+}
+
 function extractContact(value: unknown): Record<string, string> | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const parsed = contactSchema.safeParse((value as Record<string, unknown>).contact);
   return parsed.success ? parsed.data : null;
 }
 
-function contentOf(answer: ChatCompletionAnswer | null, stage: "vision" | "scoring"): unknown {
+function contentOf(answer: ChatCompletionAnswer | null, stage: GpunetStage): unknown {
   const choice = answer?.choices?.[0];
   const reason = choice?.finish_reason ?? "";
   if (reason === "content_filter") {
@@ -166,7 +200,7 @@ function contentOf(answer: ChatCompletionAnswer | null, stage: "vision" | "scori
   try {
     return JSON.parse(text);
   } catch {
-    // Not logged: it can hold what is on the card.
+    // Not logged: it can hold what is on the card or user-entered company details.
     console.warn(`GPUNET ${stage} answer is not JSON. Finish reason: ${reason || "none"}.`);
     return undefined;
   }

@@ -5,6 +5,7 @@ import {
   DEFAULT_GPUNET_BASE_URL,
   DEFAULT_GPUNET_SCORING_MODEL,
   DEFAULT_GPUNET_VISION_MODEL,
+  gpunetCompanyProfiler,
   gpunetReader,
 } from "./gpunet";
 
@@ -19,6 +20,12 @@ export interface CardImage {
  * be anything: `scan.ts` checks it. Throws a ProviderError if there is no answer.
  */
 export type CardReader = (image: CardImage, profile: CompanyProfile | null) => Promise<unknown>;
+
+/**
+ * Asks the GPUNET scoring model to draft a company profile from a company name.
+ * Returns the model's raw JSON answer, which `company-profile-ai.ts` validates with Zod.
+ */
+export type CompanyProfileFetcher = (company: string) => Promise<unknown>;
 
 export type ProviderErrorKind =
   | "unavailable"
@@ -71,4 +78,20 @@ export function cardReader(env: Env): CardReader | null {
   }
 
   return makeGpunet() ?? makeGemini();
+}
+
+/** GPUNET scoring model fetcher for company profile drafts, or null if not configured. */
+export function companyProfileFetcher(env: Env): CompanyProfileFetcher | null {
+  const choice = env.AI_PROVIDER?.trim().toLowerCase();
+  if (choice && choice !== "gpunet") {
+    console.error(`AI company profile lookup is off: AI_PROVIDER "${choice}" is not "gpunet".`);
+    return null;
+  }
+  const gpunetKey = env.GPUNET_API_KEY?.trim();
+  if (!gpunetKey) return null;
+  return gpunetCompanyProfiler({
+    apiKey: gpunetKey,
+    baseUrl: env.GPUNET_BASE_URL?.trim() || DEFAULT_GPUNET_BASE_URL,
+    scoringModel: env.GPUNET_SCORING_MODEL?.trim() || DEFAULT_GPUNET_SCORING_MODEL,
+  });
 }

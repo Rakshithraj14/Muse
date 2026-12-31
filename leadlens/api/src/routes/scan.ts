@@ -1,5 +1,10 @@
-import { companyProfileSchema, scanSchema } from "@leadlens/shared/schemas";
+import {
+  companyProfileLookupSchema,
+  companyProfileSchema,
+  scanSchema,
+} from "@leadlens/shared/schemas";
 import { findProfile, saveProfile } from "../ai/company-profile";
+import { fetchCompanyProfile } from "../ai/company-profile-ai";
 import { scanCard } from "../ai/scan";
 import { getScanQuota } from "../ai/scan-quota";
 import { signedIn } from "../auth/session";
@@ -21,6 +26,14 @@ export const scanRoutes: Route[] = [
     handler: signedIn(async ({ request, env }, user) =>
       json(await scanCard(env, user, await readBody(request, scanSchema, MAX_SCAN_BYTES))),
     ),
+  },
+  {
+    method: "POST",
+    path: "/ai/company-profile",
+    handler: signedIn(async ({ request, env }, user) => {
+      const { company } = await readBody(request, companyProfileLookupSchema);
+      return json(await fetchCompanyProfile(env, user, company));
+    }),
   },
   {
     method: "GET",
