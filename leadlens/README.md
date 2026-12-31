@@ -10,7 +10,8 @@ LeadLens turns business cards and event badges into leads.
 Early development. The web app photographs a card (or opens an image file), reads
 its text on the device and fills in the contact fields for you to check. Leads are
 saved on the device, can be edited, and export as CSV from Settings. The API has Google
-sign-in and syncs leads and events, but it is not deployed and the web app does not use it yet.
+sign-in and syncs leads and events. The web app can use both, but this is switched off by
+default and the API is not deployed yet.
 
 ## Layout
 
@@ -42,8 +43,8 @@ Check the API:
 curl http://localhost:8787/health
 ```
 
-The web app does not call the API yet, so each runs on its own. Local development
-needs no Cloudflare account.
+The web app only calls the API when accounts are switched on; see [Accounts and sync](#accounts-and-sync).
+Local development needs no Cloudflare account.
 
 The camera needs `localhost` or HTTPS. On a phone over plain HTTP on the LAN,
 use "Choose a photo" instead.
@@ -76,6 +77,27 @@ How syncing behaves:
 - **Send events before their leads.** A lead in an unknown or deleted event gets `422`.
 - Deleting an event keeps its leads and takes them out of the event.
 - Images are not accepted. `photoKey` and `posterKey` stay null until photo upload exists.
+
+## Accounts and sync
+
+Off by default. The app then has no sign-in, sends nothing and stores nothing extra. To switch
+it on, copy `web/.env.example` to `web/.env.local`, fill in all three values and restart. They
+are built into the app, so a deployed site needs them at build time. The site's origin must
+also be in the API's `ALLOWED_ORIGINS` and in the authorised origins of the Google client id.
+
+The code is in `web/src/core/sync/`, wired up in `web/src/sync.ts`:
+
+- **Nothing is queued as such.** What still has to be sent is the difference between the leads on
+  the device and the copies the API last confirmed (`leadlens.sync.v1` in `localStorage`), so it
+  survives being offline or closed at any moment. Deletions are noted separately: lost or damaged
+  local data is restored from the account and never deletes anything there.
+- **Conflicts:** on `409` or `410` the account's copy is used, and the app asks whether to apply
+  the user's version again.
+- **Retries** wait 5 seconds and up to 5 minutes, and start at once when the browser is back online.
+- Photos and posters stay on the device. Signing out keeps all leads there.
+- Leads of one account are only added to another after the user agrees.
+
+`contract.test.ts` runs this against the real API code on an in-memory database.
 
 ## Text recognition
 
