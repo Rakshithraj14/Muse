@@ -47,12 +47,12 @@ export function PhotoReview(props: PhotoReviewProps) {
   }
 
   return (
-    <div className="space-y-4">
-      <h1 className="text-2xl font-semibold">Check the photo</h1>
+    <div className="fade space-y-5">
+      <h1>Check the photo</h1>
       <img
         src={photo.previewUrl}
-        alt="The card to read"
-        className="max-h-[60dvh] w-full rounded-lg border border-border object-contain"
+        alt="The photo to read"
+        className="photo max-h-[55dvh]"
       />
       {error && (
         <p role="alert" className="text-danger">
@@ -63,7 +63,7 @@ export function PhotoReview(props: PhotoReviewProps) {
         <div className="space-y-3">
           <p role="status">{progress.label}</p>
           <progress
-            className="h-2 w-full accent-accent"
+            className="reading"
             aria-label={progress.label}
             value={progress.value ?? undefined}
           />
@@ -73,7 +73,7 @@ export function PhotoReview(props: PhotoReviewProps) {
         </div>
       ) : (
         <>
-          <p className="text-muted">Make sure the text is sharp and upright.</p>
+          <p>Make sure the text is sharp and upright.</p>
           <div className="flex gap-3">
             <button type="button" className="btn btn-primary flex-1" onClick={read}>
               Read card
@@ -87,10 +87,10 @@ export function PhotoReview(props: PhotoReviewProps) {
               Retake
             </button>
             <PhotoPicker label="Choose another" onPick={onPick} />
-            <button type="button" className="btn" onClick={onCancel}>
-              Cancel
-            </button>
           </div>
+          <button type="button" className="btn btn-quiet w-full" onClick={onCancel}>
+            Cancel
+          </button>
         </>
       )}
     </div>

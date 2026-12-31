@@ -5,6 +5,9 @@ import { CropFrame } from "./CropFrame";
 
 interface PhotoCropProps {
   photo: Photo;
+  subject: "card" | "badge";
+  /** Width over height of the frame. */
+  ratio: number;
   onDone: (photo: Photo) => void;
   onCancel: () => void;
 }
@@ -16,11 +19,11 @@ const ARROWS: Record<string, readonly [number, number]> = {
   ArrowDown: [0, 1],
 };
 
-/** Lets the user place a card-shaped frame over a chosen photo. */
-export function PhotoCrop({ photo, onDone, onCancel }: PhotoCropProps) {
+/** Lets the user place a card- or badge-shaped frame over a chosen photo. */
+export function PhotoCrop({ photo, subject, ratio, onDone, onCancel }: PhotoCropProps) {
   const image = photo.canvas;
   const [scale, setScale] = useState(DEFAULT_CROP_SCALE);
-  const [rect, setRect] = useState(() => centredCardRect(image));
+  const [rect, setRect] = useState(() => centredCardRect(image, DEFAULT_CROP_SCALE, ratio));
   const lastPoint = useRef<{ x: number; y: number } | null>(null);
 
   function startDrag(event: PointerEvent<HTMLDivElement>) {
@@ -48,14 +51,14 @@ export function PhotoCrop({ photo, onDone, onCancel }: PhotoCropProps) {
 
   function resize(next: number) {
     setScale(next);
-    setRect((current) => scaleRect(current, next, image));
+    setRect((current) => scaleRect(current, next, image, ratio));
   }
 
   return (
-    <div className="space-y-4">
-      <h1 className="text-2xl font-semibold">Crop to the card</h1>
-      <p id="crop-help" className="text-muted">
-        Drag the frame, or use the arrow keys, until the card fits inside.
+    <div className="fade space-y-5">
+      <h1>Crop to the {subject}</h1>
+      <p id="crop-help">
+        Drag the frame, or use the arrow keys, until the {subject} fits inside.
       </p>
       <CropFrame image={image} rect={rect}>
         <div
@@ -73,7 +76,7 @@ export function PhotoCrop({ photo, onDone, onCancel }: PhotoCropProps) {
           <img src={photo.previewUrl} alt="The chosen photo" className="size-full" draggable={false} />
         </div>
       </CropFrame>
-      <label className="block text-sm font-medium">
+      <label className="label">
         Frame size
         <input
           type="range"

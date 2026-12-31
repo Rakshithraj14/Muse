@@ -1,16 +1,30 @@
 import type { ContactFields } from "@leadlens/shared";
 import { useState } from "react";
+import { Brackets } from "../components/Brackets";
 import { CameraCapture } from "../components/CameraCapture";
+import { Icon } from "../components/Icon";
 import { LeadForm } from "../components/LeadForm";
 import { PhotoCrop } from "../components/PhotoCrop";
 import { PhotoPicker } from "../components/PhotoPicker";
 import { PhotoReview } from "../components/PhotoReview";
+import { Segmented } from "../components/Segmented";
+import { BADGE_RATIO, CARD_RATIO } from "../core/crop";
 import { EMPTY_FIELDS, hasContactField, type LeadFields } from "../core/lead-fields";
 import { parseCardText } from "../core/ocr-parse";
 import { leadStore } from "../leads";
 import { createThumbnail, type Photo } from "../photo";
 
+type Mode = "card" | "badge" | "photo";
+
+const MODES: ReadonlyArray<{ value: Mode; label: string }> = [
+  { value: "card", label: "Card" },
+  { value: "badge", label: "Badge" },
+  { value: "photo", label: "Photo" },
+];
+
 export function ScanView() {
+  const [mode, setMode] = useState<Mode>("card");
+  const [pasting, setPasting] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [photo, setPhoto] = useState<Photo | null>(null);
   const [uncropped, setUncropped] = useState<Photo | null>(null);
@@ -18,6 +32,9 @@ export function ScanView() {
   const [cardText, setCardText] = useState("");
   const [status, setStatus] = useState("");
   const [hint, setHint] = useState("");
+
+  const subject = mode === "badge" ? "badge" : "card";
+  const ratio = mode === "badge" ? BADGE_RATIO : CARD_RATIO;
 
   function openCamera() {
     setStatus("");
@@ -61,6 +78,7 @@ export function ScanView() {
     setDraft(null);
     setPhoto(null);
     setCardText("");
+    setPasting(false);
     setStatus(
       photo && !lead.thumbnail
         ? "Lead saved on this device, but without its photo because photo storage is full."
@@ -70,16 +88,16 @@ export function ScanView() {
 
   if (draft) {
     return (
-      <div className="space-y-4">
-        <h1 className="text-2xl font-semibold">Check the details</h1>
+      <div key="draft" className="fade space-y-5">
+        <h1>Check the details</h1>
         {photo && (
           <img
             src={photo.previewUrl}
             alt="The scanned card"
-            className="max-h-64 w-full rounded-lg border border-border object-contain"
+            className="photo max-h-64"
           />
         )}
-        {hint && <p className="text-muted">{hint}</p>}
+        {hint && <p>{hint}</p>}
         <LeadForm
           initial={draft}
           submitLabel="Save lead"
@@ -94,6 +112,8 @@ export function ScanView() {
   if (cameraOpen) {
     return (
       <CameraCapture
+        subject={subject}
+        ratio={ratio}
         onCapture={showPhoto}
         onPick={startCrop}
         onCancel={() => setCameraOpen(false)}
@@ -103,7 +123,13 @@ export function ScanView() {
 
   if (uncropped) {
     return (
-      <PhotoCrop photo={uncropped} onDone={showPhoto} onCancel={() => setUncropped(null)} />
+      <PhotoCrop
+        photo={uncropped}
+        subject={subject}
+        ratio={ratio}
+        onDone={showPhoto}
+        onCancel={() => setUncropped(null)}
+      />
     );
   }
 
@@ -121,40 +147,90 @@ export function ScanView() {
   }
 
   return (
-    <div className="space-y-4">
-      <h1 className="text-2xl font-semibold">Scan</h1>
-      <p className="text-muted">
-        Photograph a business card or badge, or paste its text below. Photos are read on this device
-        and never uploaded.
-      </p>
-      <div className="flex flex-wrap gap-3">
-        <button type="button" className="btn btn-primary flex-1" onClick={openCamera}>
-          Open camera
-        </button>
-        <PhotoPicker label="Choose a photo" onPick={startCrop} />
+    <div key="start" className="fade space-y-5">
+      <div>
+        <h1>Scan</h1>
+        <p className="mt-1">Photos are read on this device and never uploaded.</p>
       </div>
-      <p role="status">{status}</p>
-      <label className="block text-sm font-medium">
-        Card text
-        <textarea
-          className="field"
-          rows={6}
-          value={cardText}
-          onChange={(event) => setCardText(event.target.value)}
-        />
-      </label>
+      {status && (
+        <p
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-x-4 rounded-xl border border-success/40 bg-success/10 px-4 py-2 font-medium text-text"
+        >
+          {status}
+          <a href="#/leads" className="inline-flex min-h-11 items-center font-bold underline">
+            See your leads
+          </a>
+        </p>
+      )}
+      <Segmented label="What to scan" options={MODES} value={mode} onChange={setMode} />
+      <Viewfinder mode={mode} />
       <div className="flex flex-wrap gap-3">
+        {mode !== "photo" && (
+          <button type="button" className="btn btn-primary flex-1" onClick={openCamera}>
+            <Icon name="camera" />
+            Open camera
+          </button>
+        )}
+        <PhotoPicker label="Choose a photo" primary={mode === "photo"} onPick={startCrop} />
+      </div>
+      <div className="flex flex-wrap justify-center gap-x-2 border-t border-hairline pt-3">
         <button
           type="button"
-          className="btn flex-1"
-          disabled={!cardText.trim()}
-          onClick={() => reviewFields(parseCardText(cardText))}
+          className="btn btn-quiet"
+          aria-expanded={pasting}
+          onClick={() => setPasting(!pasting)}
         >
-          Read card text
+          Paste card text
         </button>
-        <button type="button" className="btn" onClick={enterByHand}>
+        <button type="button" className="btn btn-quiet" onClick={enterByHand}>
           Enter by hand
         </button>
+      </div>
+      {pasting && (
+        <div className="fade space-y-3">
+          <label className="label">
+            Card text
+            <textarea
+              className="field"
+              rows={5}
+              autoFocus
+              value={cardText}
+              onChange={(event) => setCardText(event.target.value)}
+            />
+          </label>
+          <button
+            type="button"
+            className="btn w-full"
+            disabled={!cardText.trim()}
+            onClick={() => reviewFields(parseCardText(cardText))}
+          >
+            Read card text
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const GUIDES: Record<Mode, { shape: string; hint: string }> = {
+  card: { shape: "aspect-[1.6] h-[64%]", hint: "Lay the card flat in good light" },
+  badge: { shape: "aspect-[0.7] h-[78%]", hint: "Hold the badge upright" },
+  photo: { shape: "aspect-[1.6] h-[64%]", hint: "Use a photo you already have" },
+};
+
+/** Shows how to line things up. The live camera view opens on its own screen. */
+function Viewfinder({ mode }: { mode: Mode }) {
+  const { shape, hint } = GUIDES[mode];
+  return (
+    <div className="viewfinder flex aspect-[16/10] items-center justify-center">
+      <Brackets className="inset-4" />
+      <div
+        key={mode}
+        className={`fade flex flex-col items-center justify-center gap-2.5 rounded-xl border border-dashed border-cyan/60 p-3 text-center text-sm text-[#c7d2e4] ${shape}`}
+      >
+        <Icon name={mode === "photo" ? "image" : "aperture"} className="size-7 text-cyan" />
+        {hint}
       </div>
     </div>
   );

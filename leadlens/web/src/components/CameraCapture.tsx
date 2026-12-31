@@ -1,19 +1,24 @@
 import { useEffect, useRef, useState } from "react";
 import { cameraErrorMessage } from "../core/camera-error";
-import { centredCardRect } from "../core/crop";
+import { centredCardRect, DEFAULT_CROP_SCALE } from "../core/crop";
 import type { Size } from "../core/image";
 import { photoFromVideo, type Photo } from "../photo";
 import { CropFrame } from "./CropFrame";
+import { Icon } from "./Icon";
 import { PhotoPicker } from "./PhotoPicker";
 
 interface CameraCaptureProps {
+  subject: "card" | "badge";
+  /** Width over height of the guide. */
+  ratio: number;
   onCapture: (photo: Photo) => void;
   /** A photo opened from a file, which has not been cropped yet. */
   onPick: (photo: Photo) => void;
   onCancel: () => void;
 }
 
-export function CameraCapture({ onCapture, onPick, onCancel }: CameraCaptureProps) {
+export function CameraCapture(props: CameraCaptureProps) {
+  const { subject, ratio, onCapture, onPick, onCancel } = props;
   const videoRef = useRef<HTMLVideoElement>(null);
   const [attempt, setAttempt] = useState(0);
   // Replaced once the video reports its real size, and again when the phone is turned.
@@ -52,7 +57,7 @@ export function CameraCapture({ onCapture, onPick, onCancel }: CameraCaptureProp
   function capture() {
     if (!videoRef.current) return;
     try {
-      onCapture(photoFromVideo(videoRef.current));
+      onCapture(photoFromVideo(videoRef.current, ratio));
     } catch {
       setError("The photo could not be taken. Try again, or choose a photo instead.");
     }
@@ -71,8 +76,8 @@ export function CameraCapture({ onCapture, onPick, onCancel }: CameraCaptureProp
 
   if (error) {
     return (
-      <div className="space-y-4">
-        <h1 className="text-2xl font-semibold">Camera unavailable</h1>
+      <div className="fade space-y-5">
+        <h1>Camera unavailable</h1>
         <p role="alert">{error}</p>
         <div className="flex flex-wrap gap-3">
           <button type="button" className="btn btn-primary flex-1" onClick={retry}>
@@ -88,14 +93,14 @@ export function CameraCapture({ onCapture, onPick, onCancel }: CameraCaptureProp
   }
 
   return (
-    <div className="space-y-4">
-      <h1 className="text-2xl font-semibold">Take a photo</h1>
-      <p role="status" className="text-muted">
+    <div className="fade space-y-5">
+      <h1>Take a photo</h1>
+      <p role="status">
         {ready
-          ? "Fit the card inside the frame and hold steady."
+          ? `Fit the ${subject} inside the frame and hold steady.`
           : "Starting the camera. Allow access if your browser asks."}
       </p>
-      <CropFrame image={frame} rect={centredCardRect(frame)}>
+      <CropFrame image={frame} rect={centredCardRect(frame, DEFAULT_CROP_SCALE, ratio)}>
         <video
           ref={videoRef}
           aria-label="Camera view"
@@ -114,6 +119,7 @@ export function CameraCapture({ onCapture, onPick, onCancel }: CameraCaptureProp
           disabled={!ready}
           onClick={capture}
         >
+          <Icon name="aperture" />
           Capture
         </button>
         <button type="button" className="btn" onClick={onCancel}>

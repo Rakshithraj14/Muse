@@ -1,13 +1,15 @@
 import { useRef, useState, type ChangeEvent } from "react";
 import { photoFromFile, type Photo } from "../photo";
+import { Icon } from "./Icon";
 
 interface PhotoPickerProps {
   label: string;
+  primary?: boolean;
   onPick: (photo: Photo) => void;
 }
 
 /** Button that opens an image file. On phones the browser also offers its own camera app. */
-export function PhotoPicker({ label, onPick }: PhotoPickerProps) {
+export function PhotoPicker({ label, primary = false, onPick }: PhotoPickerProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState("");
 
@@ -30,7 +32,12 @@ export function PhotoPicker({ label, onPick }: PhotoPickerProps) {
 
   return (
     <div className="flex-1">
-      <button type="button" className="btn w-full" onClick={() => inputRef.current?.click()}>
+      <button
+        type="button"
+        className={`btn w-full ${primary ? "btn-primary" : ""}`}
+        onClick={() => inputRef.current?.click()}
+      >
+        <Icon name="image" />
         {label}
       </button>
       <input ref={inputRef} type="file" accept="image/*" hidden onChange={pick} />

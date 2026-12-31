@@ -38,9 +38,9 @@ export function LeadForm({ initial, submitLabel, cancelLabel, onSave, onCancel }
   }
 
   return (
-    <form onSubmit={save} noValidate className="space-y-4">
+    <form onSubmit={save} noValidate className="space-y-5">
       {FIELDS.map(({ key, label, type }) => (
-        <label key={key} className="block text-sm font-medium">
+        <label key={key} className="label">
           {label}
           <input
             className="field"
@@ -51,7 +51,7 @@ export function LeadForm({ initial, submitLabel, cancelLabel, onSave, onCancel }
           />
         </label>
       ))}
-      <label className="block text-sm font-medium">
+      <label className="label">
         Notes
         <textarea
           className="field"
@@ -65,7 +65,7 @@ export function LeadForm({ initial, submitLabel, cancelLabel, onSave, onCancel }
           {error}
         </p>
       )}
-      <div className="flex gap-3">
+      <div className="flex gap-3 pt-1">
         <button type="submit" className="btn btn-primary flex-1">
           {submitLabel}
         </button>
