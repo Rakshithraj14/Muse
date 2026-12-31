@@ -4,7 +4,7 @@ LeadLens turns business cards and event badges into leads.
 
 - **Free tier:** no account and no API key. Leads stay in the browser, with CSV export.
 - **Paid tier (in progress):** accounts, cloud sync, AI card review and an e-visiting card. Follow-up mail
-  and team workspaces are planned.
+  is planned. Team workspaces are built but switched off.
 
 ## Status
 
@@ -125,6 +125,34 @@ the same quota. A score is never renewed, also not when the company profile chan
   `index.html` for that address, as Cloudflare Pages does by default.
 - A card can take 500 leads a day, and 60 an hour from one network.
 - There is no editor in the app yet.
+
+### Teams
+
+Off unless the API has `WORKSPACES_ENABLED=true` and the `0009` migration. The web app asks the API and
+shows the space menu only when teams are on. Only the Team plan can create one; joining is free.
+
+| Route                                               | Who                | What it does                                   |
+| --------------------------------------------------- | ------------------ | ---------------------------------------------- |
+| `GET`, `POST /workspaces`, `GET /workspaces/:id`    | members            | Lists, creates (`{ id, name }`), reads          |
+| `GET`, `POST /workspaces/:id/invites`               | owner, manager     | Open and ended invites, and a new one by email |
+| `DELETE /workspaces/:id/invites/:inviteId`          | owner, manager     | Withdraws an invite                            |
+| `POST`, `DELETE /workspaces/:id/link`               | owner, manager     | New open link (the last one stops), or none    |
+| `GET /workspace-invitations`, `POST /workspaces/:id/join` | invited person | Their invites, and accepting one               |
+| `GET /workspace-links/:code`, `POST .../join`       | anyone with it     | Shows and accepts the open link                |
+| `PATCH /workspaces/:id/members/:userId`             | owner              | `{ role }`                                     |
+| `DELETE /workspaces/:id/members/:userId`            | owner, manager, self | Removes someone, or leaves                   |
+| `GET /workspaces/:id/leads`                         | members            | The shared pool                                |
+| `POST /workspaces/:id/leads/:leadId/share`          | members            | Shares an own lead                             |
+| `DELETE /workspaces/:id/leads/:userId/:leadId`      | scanner, owner, manager | Takes a lead out of the pool              |
+| `POST /workspaces/:id/merge`                        | owner, manager     | Merges duplicates                              |
+
+- Invites and links end after 7 days. Ended invites free their seat. LeadLens sends no invite mail
+  itself; the app offers a prepared mail and a link.
+- Removing someone turns the open link off. Leads they shared stay with the team.
+- A merge needs the current `version` of every lead, or answers `409`. Merged leads leave the pool but
+  stay in the scanner's own list.
+- Scans made while a team is selected are noted in `leadlens.team.v1` and shared after the next sync.
+  Leads of teammates are never stored on the device, so they do not show after a restart without a connection.
 
 ## Accounts and sync
 
