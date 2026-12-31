@@ -31,12 +31,12 @@ export function SettingsView() {
   }
 
   return (
-    <div>
+    <div className="space-y-5">
       <h1>Settings</h1>
       <div
         role="tablist"
         aria-label="Settings sections"
-        className="mt-4 flex gap-6 border-b border-hairline"
+        className="flex gap-1 rounded-full border border-hairline bg-input p-1.5"
         onKeyDown={moveTab}
       >
         {TABS.map((tab, index) => (
@@ -52,7 +52,7 @@ export function SettingsView() {
             aria-selected={index === selected}
             tabIndex={index === selected ? 0 : -1}
             onClick={() => setSelected(index)}
-            className="-mb-px min-h-11 cursor-pointer border-b-2 border-transparent text-[0.9375rem] font-medium text-muted transition-colors hover:text-text aria-selected:border-accent aria-selected:font-bold aria-selected:text-text"
+            className="min-h-11 flex-1 cursor-pointer rounded-full px-4 text-[0.9rem] font-semibold text-muted transition-[background-color,color,box-shadow] duration-150 hover:text-text aria-selected:bg-thumb aria-selected:font-bold aria-selected:text-text aria-selected:shadow-(--thumb-shadow)"
           >
             {tab.label}
           </button>
@@ -63,7 +63,7 @@ export function SettingsView() {
         role="tabpanel"
         id="settings-panel"
         aria-labelledby={`tab-${id}`}
-        className="fade space-y-7 pt-6"
+        className="fade space-y-6 pt-1"
       >
         <Panel />
       </div>
@@ -104,32 +104,37 @@ function GeneralTab() {
       <section className="space-y-3">
         <h2>Storage &amp; export</h2>
         <div className="panel space-y-4">
-          <div className="flex items-center gap-3.5">
-            <span className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-hairline bg-accent-soft text-accent-text">
-              <Icon name="smartphone" className="size-5" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <p className="font-bold text-text">On this device</p>
-              <p className="text-sm text-muted tabular-nums">
-                {leads.length} {leads.length === 1 ? "lead" : "leads"} · {photos}{" "}
-                {photos === 1 ? "photo" : "photos"}
+          <div className="grid grid-cols-2 gap-3">
+            <div className="rounded-[20px] border border-stat-hero-border bg-stat-hero-bg p-4 text-stat-hero-ink">
+              <p className="numeral text-[2.75rem] text-lime-frame">{leads.length}</p>
+              <p className="mt-1 text-[0.8125rem] font-semibold text-stat-hero-muted">
+                {leads.length === 1 ? "Saved lead" : "Saved leads"}
+              </p>
+            </div>
+            <div className="rounded-[20px] border border-hairline bg-panel-subtle p-4">
+              <p className="numeral text-[2.75rem] text-text">{photos}</p>
+              <p className="mt-1 text-[0.8125rem] font-semibold text-muted">
+                {photos === 1 ? "Card photo" : "Card photos"}
               </p>
             </div>
           </div>
-          <p className="text-[0.9375rem] leading-relaxed">
+
+          <p className="text-[0.9375rem] leading-relaxed text-body">
             Leads are stored only in this browser. Clearing site data removes them, so export a CSV
             copy when you need a backup. Card photos are not included in CSV exports.
           </p>
+
           <div className="space-y-2">
             <button
               type="button"
-              className="btn w-full"
+              className="btn btn-primary w-full"
               disabled={leads.length === 0}
               onClick={exportCsv}
             >
               <Icon
                 name={exported ? "check" : "download"}
-                className={`size-4.5 ${exported ? "text-success" : ""}`}
+                className="size-4.5"
+                strokeWidth={2.2}
               />
               {exported ? "CSV downloaded" : "Export CSV"}
             </button>
@@ -145,13 +150,15 @@ function GeneralTab() {
       <section className="space-y-3">
         <h2>Danger zone</h2>
         <div
-          className="panel space-y-3.5 border-danger/25 bg-danger/5"
+          className="panel space-y-4 border-danger/30 bg-danger/6"
           onKeyDown={(event) => {
             if (event.key === "Escape" && confirmClear) setConfirmClear(false);
           }}
         >
           <div className="space-y-1">
-            <p className="font-bold text-text">Delete all leads</p>
+            <p className="font-heading text-[1.0625rem] font-extrabold text-text">
+              Delete all leads
+            </p>
             <p className="text-[0.9375rem] text-body">
               Permanently removes every saved lead and photo from this device.
             </p>
@@ -172,7 +179,7 @@ function GeneralTab() {
               disabled={leads.length === 0}
               onClick={() => setConfirmClear(true)}
             >
-              <Icon name="trash" className="size-4.5" />
+              <Icon name="trash" className="size-4.5" strokeWidth={2} />
               Delete all leads
             </button>
           )}
@@ -182,19 +189,22 @@ function GeneralTab() {
   );
 }
 
-const SCANNING_ITEMS: ReadonlyArray<{ icon: IconName; title: string; body: string }> = [
+const SCANNING_ITEMS: ReadonlyArray<{ icon: IconName; num: string; title: string; body: string }> = [
   {
     icon: "lock",
+    num: "01",
     title: "Your photos stay here",
     body: "Cards and badges are processed right on this device. Images are never uploaded to a server.",
   },
   {
     icon: "wifi",
+    num: "02",
     title: "First scan needs internet",
     body: "LeadLens downloads its text reader engine (about 4 MB) the first time you scan a photo.",
   },
   {
     icon: "eye",
+    num: "03",
     title: "Tips for accurate reads",
     body: "Use sharp, evenly lit, upright photos in English. LeadLens automatically adapts the crop frame for landscape cards and portrait badges.",
   },
@@ -202,15 +212,18 @@ const SCANNING_ITEMS: ReadonlyArray<{ icon: IconName; title: string; body: strin
 
 function ScanningTab() {
   return (
-    <div className="space-y-3">
-      {SCANNING_ITEMS.map(({ icon, title, body }) => (
-        <section key={title} className="panel flex items-start gap-3.5">
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-hairline bg-accent-soft text-accent-text">
-            <Icon name={icon} className="size-5" />
-          </span>
-          <div className="space-y-1">
+    <div className="space-y-3.5">
+      {SCANNING_ITEMS.map(({ icon, num, title, body }) => (
+        <section key={title} className="panel flex items-start gap-4">
+          <div className="flex flex-col items-center gap-1.5">
+            <span className="avatar-tile size-11">
+              <Icon name={icon} className="size-5" strokeWidth={2} />
+            </span>
+            <span className="numeral text-[0.75rem] text-muted">{num}</span>
+          </div>
+          <div className="space-y-1 pt-0.5">
             <h2>{title}</h2>
-            <p className="text-[0.9375rem] leading-relaxed">{body}</p>
+            <p className="text-[0.9375rem] leading-relaxed text-body">{body}</p>
           </div>
         </section>
       ))}

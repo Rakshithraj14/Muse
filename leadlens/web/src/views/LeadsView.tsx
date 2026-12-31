@@ -42,45 +42,70 @@ export function LeadsView() {
   if (leads.length === 0) return <NoLeads />;
 
   const visible = filterLeads(leads, search, filter);
+  const readyCount = leads.filter((lead) => missingContact(lead).length === 0).length;
+  const incompleteCount = leads.length - readyCount;
   const hasActiveFilter = search.trim().length > 0 || filter !== "all";
 
   return (
     <div className="space-y-5">
       <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <h1>Leads</h1>
-          <span className="rounded-full border border-hairline bg-panel px-2.5 py-0.5 text-xs font-bold text-muted tabular-nums">
-            {leads.length}
-          </span>
-        </div>
+        <h1>Leads</h1>
         <button
           type="button"
-          className="btn min-h-10 px-3.5 text-sm"
+          className="btn min-h-10 px-4 text-sm"
           title={`Exports all ${leads.length} leads`}
           onClick={() => downloadCsv(leads)}
         >
-          <Icon name="download" className="size-4" />
+          <Icon name="download" className="size-4" strokeWidth={2.2} />
           Export CSV
         </button>
+      </div>
+
+      {/* Oversized CRM numeral summary */}
+      <div className="grid grid-cols-[1.25fr_1fr_1fr] gap-2.5 sm:gap-3">
+        <div className="stat-hero flex flex-col justify-between p-4 sm:p-5">
+          <span className="inline-flex w-fit items-center gap-1.5 rounded-full bg-white/10 px-2.5 py-0.5 text-[0.6875rem] font-bold tracking-[0.04em] text-[#dfe4d5] uppercase">
+            <span aria-hidden="true" className="size-1.5 rounded-full bg-lime-frame" />
+            Total
+          </span>
+          <p className="numeral mt-3 text-[2.75rem] text-lime-frame sm:text-[3.5rem]">
+            {leads.length}
+          </p>
+        </div>
+        <div className="panel flex flex-col justify-between p-4 sm:p-5">
+          <p className="text-[0.75rem] font-bold tracking-[0.02em] text-muted">Ready</p>
+          <p className="numeral mt-3 text-[2.375rem] text-text sm:text-[3rem]">{readyCount}</p>
+        </div>
+        <div className="panel flex flex-col justify-between p-4 sm:p-5">
+          <p className="text-[0.75rem] font-bold tracking-[0.02em] text-muted">Missing</p>
+          <p
+            className={`numeral mt-3 text-[2.375rem] sm:text-[3rem] ${
+              incompleteCount > 0 ? "text-warning" : "text-text"
+            }`}
+          >
+            {incompleteCount}
+          </p>
+        </div>
       </div>
 
       <div className="relative">
         <Icon
           name="search"
-          className="pointer-events-none absolute top-1/2 left-3.5 size-4.5 -translate-y-1/2 text-muted"
+          className="pointer-events-none absolute top-1/2 left-4 size-4.5 -translate-y-1/2 text-muted"
+          strokeWidth={2}
         />
         <input
           type="search"
           aria-label="Search leads"
           placeholder="Search name, company, email, or phone"
-          className="field pr-11 pl-10.5"
+          className="field field-pill pr-11 pl-11"
           value={search}
           onChange={(event) => setSearch(event.target.value)}
         />
         {search && (
           <button
             type="button"
-            className="icon-btn absolute top-1/2 right-1 size-9 -translate-y-1/2"
+            className="icon-btn absolute top-1/2 right-1.5 size-9 -translate-y-1/2"
             aria-label="Clear search"
             onClick={() => setSearch("")}
           >
@@ -98,10 +123,10 @@ export function LeadsView() {
               type="button"
               aria-pressed={filter === value}
               onClick={() => setFilter(value)}
-              className="group inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-full border border-hairline bg-panel px-3.5 text-[0.875rem] font-medium text-muted transition-[background-color,border-color,color] duration-150 hover:border-border hover:text-text aria-pressed:border-accent aria-pressed:bg-accent aria-pressed:font-bold aria-pressed:text-on-accent"
+              className="group inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-full border border-hairline bg-panel px-4 text-[0.875rem] font-semibold text-muted transition-[background-color,border-color,color,transform] duration-150 hover:border-border hover:text-text active:scale-[0.97] aria-pressed:border-accent aria-pressed:bg-accent aria-pressed:font-extrabold aria-pressed:text-on-accent"
             >
               <span>{label}</span>
-              <span className="rounded-full bg-pill px-1.5 py-0.5 text-[0.75rem] leading-none font-bold text-text tabular-nums group-aria-pressed:bg-chip-count-active group-aria-pressed:text-on-accent">
+              <span className="rounded-full bg-pill px-2 py-0.5 text-[0.75rem] leading-none font-bold text-text tabular-nums group-aria-pressed:bg-chip-count-active group-aria-pressed:text-on-accent">
                 {count}
               </span>
             </button>
@@ -111,8 +136,8 @@ export function LeadsView() {
 
       {visible.length === 0 ? (
         <div role="status" className="panel flex flex-col items-center px-6 py-12 text-center">
-          <span className="flex size-12 items-center justify-center rounded-full border border-hairline bg-panel-subtle text-muted">
-            <Icon name="search" className="size-5" />
+          <span className="flex size-13 items-center justify-center rounded-full border border-hairline bg-panel-subtle text-muted">
+            <Icon name="search" className="size-5.5" />
           </span>
           <h2 className="mt-4">No matching leads</h2>
           <p className="mt-1 max-w-[20rem] text-[0.9375rem] text-muted">
@@ -123,7 +148,7 @@ export function LeadsView() {
           {hasActiveFilter && (
             <button
               type="button"
-              className="btn mt-5 min-h-10 px-4 text-sm"
+              className="btn mt-5 min-h-10 px-5 text-sm"
               onClick={() => {
                 setSearch("");
                 setFilter("all");
@@ -138,7 +163,7 @@ export function LeadsView() {
           <p role="status" className="sr-only">
             {`${visible.length} of ${leads.length} leads shown`}
           </p>
-          <ul className="space-y-3">
+          <ul className="space-y-3.5">
             {visible.map((lead) => (
               <LeadCard key={lead.id} lead={lead} onEdit={() => setEditingId(lead.id)} />
             ))}
@@ -153,16 +178,14 @@ function NoLeads() {
   return (
     <div className="space-y-5">
       <h1>Leads</h1>
-      <div className="panel flex flex-col items-center px-6 py-14 text-center">
-        <span className="flex size-16 items-center justify-center rounded-full border border-hairline bg-accent-soft text-accent-text">
-          <Icon name="aperture" className="size-7" />
-        </span>
-        <h2 className="mt-5">No leads yet</h2>
-        <p className="mt-1.5 max-w-[22rem] text-[0.9375rem]">
+      <div className="stat-hero flex flex-col items-center px-6 py-14 text-center">
+        <p className="numeral text-[4.5rem] text-lime-frame">0</p>
+        <h2 className="mt-3 text-[1.5rem] text-stat-hero-ink">No leads yet</h2>
+        <p className="mt-2 max-w-[21rem] text-[0.9375rem] text-stat-hero-muted">
           Scan a business card or badge and the details will show up here, ready to call or email.
         </p>
-        <a href="#/scan" className="btn btn-primary mt-6 px-6">
-          <Icon name="aperture" className="size-4.5" />
+        <a href="#/scan" className="btn btn-primary mt-7 min-h-13 px-7">
+          <Icon name="aperture" className="size-5" strokeWidth={2.2} />
           Scan your first lead
         </a>
       </div>
@@ -198,7 +221,7 @@ function LeadCard({ lead, onEdit }: { lead: Lead; onEdit: () => void }) {
 
   return (
     <li
-      className="panel panel-interactive space-y-3"
+      className="panel panel-interactive space-y-3.5"
       onKeyDown={(event) => {
         if (event.key === "Escape" && confirmingDelete) setConfirmingDelete(false);
       }}
@@ -208,23 +231,23 @@ function LeadCard({ lead, onEdit }: { lead: Lead; onEdit: () => void }) {
           <img
             src={lead.thumbnail}
             alt={`Card of ${title}`}
-            className="mt-0.5 h-11 w-14 shrink-0 rounded-lg border border-hairline object-cover"
+            className="h-12 w-15 shrink-0 rounded-[14px] border border-hairline object-cover"
           />
         ) : (
           <span
             aria-hidden="true"
-            className="mt-0.5 flex size-11 shrink-0 items-center justify-center rounded-xl border border-hairline bg-panel-subtle font-heading text-sm font-extrabold text-accent-text"
+            className="avatar-tile size-12 text-[0.9375rem]"
           >
             {initialsOf(title)}
           </span>
         )}
         <div className="min-w-0 flex-1 wrap-anywhere">
-          <h2>{title}</h2>
+          <h2 className="text-[1.1875rem]">{title}</h2>
           {lead.company && lead.company !== title && (
-            <p className="mt-0.5 text-[0.9rem] text-muted">{lead.company}</p>
+            <p className="mt-0.5 text-[0.875rem] font-medium text-muted">{lead.company}</p>
           )}
         </div>
-        <div className="-mt-1 -mr-1.5 flex items-center">
+        <div className="-mt-1 -mr-1.5 flex items-center gap-0.5">
           <button
             type="button"
             id={`edit-${lead.id}`}
@@ -233,7 +256,7 @@ function LeadCard({ lead, onEdit }: { lead: Lead; onEdit: () => void }) {
             title="Edit"
             onClick={onEdit}
           >
-            <Icon name="pencil" className="size-4.5" />
+            <Icon name="pencil" className="size-4.5" strokeWidth={2} />
           </button>
           <button
             type="button"
@@ -242,25 +265,25 @@ function LeadCard({ lead, onEdit }: { lead: Lead; onEdit: () => void }) {
             title="Delete"
             onClick={() => setConfirmingDelete(true)}
           >
-            <Icon name="trash" className="size-4.5" />
+            <Icon name="trash" className="size-4.5" strokeWidth={2} />
           </button>
         </div>
       </div>
 
       {confirmingDelete && (
-        <div className="fade flex flex-wrap items-center justify-between gap-2 rounded-xl border border-danger/30 bg-danger/8 px-3.5 py-2.5 text-sm">
-          <p className="font-medium text-text">Delete {title}?</p>
+        <div className="fade flex flex-wrap items-center justify-between gap-2 rounded-[18px] border border-danger/35 bg-danger/10 px-4 py-3 text-sm">
+          <p className="font-bold text-text">Delete {title}?</p>
           <div className="flex items-center gap-2">
             <button
               type="button"
-              className="btn min-h-9 px-3 text-xs"
+              className="btn min-h-9 px-3.5 text-xs"
               onClick={() => setConfirmingDelete(false)}
             >
               Cancel
             </button>
             <button
               type="button"
-              className="btn btn-danger-solid min-h-9 px-3 text-xs"
+              className="btn btn-danger-solid min-h-9 px-3.5 text-xs"
               onClick={() => leadStore.remove(lead.id)}
             >
               Delete
@@ -270,9 +293,13 @@ function LeadCard({ lead, onEdit }: { lead: Lead; onEdit: () => void }) {
       )}
 
       {(lead.phone || lead.email || lead.website) && (
-        <div className="space-y-0.5">
+        <div className="space-y-0.5 rounded-[18px] border border-hairline bg-panel-subtle px-2.5 py-1.5">
           {lead.phone && (
-            <ContactLine icon="phone" href={`tel:${lead.phone.replace(/[^+\d]/g, "")}`} copyValue={lead.phone}>
+            <ContactLine
+              icon="phone"
+              href={`tel:${lead.phone.replace(/[^+\d]/g, "")}`}
+              copyValue={lead.phone}
+            >
               {lead.phone}
             </ContactLine>
           )}
@@ -286,26 +313,26 @@ function LeadCard({ lead, onEdit }: { lead: Lead; onEdit: () => void }) {
       )}
 
       {lead.notes && (
-        <p className="rounded-xl border border-hairline bg-panel-subtle px-3.5 py-2.5 text-[0.9rem] leading-relaxed whitespace-pre-line wrap-anywhere text-body">
+        <p className="rounded-[18px] border border-hairline bg-input px-4 py-3 text-[0.875rem] leading-relaxed whitespace-pre-line wrap-anywhere text-body">
           {lead.notes}
         </p>
       )}
 
-      <div className="flex flex-wrap items-center gap-2 border-t border-hairline pt-3">
+      <div className="flex flex-wrap items-center gap-2 pt-0.5">
         {missing.length === 0 ? (
-          <span className="chip border-success/35 bg-success/10 text-success">
+          <span className="chip border-success/35 bg-success/12 text-success">
             <span aria-hidden="true" className="size-1.5 rounded-full bg-success" />
             Ready to contact
           </span>
         ) : (
           missing.map((label) => (
-            <span key={label} className="chip border-warning/35 bg-warning/10 text-warning">
+            <span key={label} className="chip border-warning/35 bg-warning/12 text-warning">
               <span aria-hidden="true" className="size-1.5 rounded-full bg-warning" />
               {label}
             </span>
           ))
         )}
-        <span className="ml-auto text-[0.8125rem] text-muted tabular-nums">
+        <span className="ml-auto text-[0.8125rem] font-medium text-muted tabular-nums">
           Added {dateFormat.format(new Date(lead.createdAt))}
         </span>
       </div>
@@ -335,18 +362,18 @@ function ContactLine({ icon, href, copyValue, children }: ContactLineProps) {
   }
 
   return (
-    <div className="-mx-1.5 flex items-center gap-1 rounded-lg transition-colors hover:bg-panel-subtle/70">
+    <div className="flex items-center gap-1 rounded-xl">
       {href ? (
         <a
           href={href}
-          className="flex min-h-10 min-w-0 flex-1 items-center gap-2.5 px-1.5 text-[0.9375rem] font-medium wrap-anywhere text-accent-text tabular-nums hover:underline"
+          className="flex min-h-10 min-w-0 flex-1 items-center gap-2.5 px-1.5 text-[0.9rem] font-semibold wrap-anywhere text-text tabular-nums transition-colors hover:text-accent-text hover:underline"
         >
-          <Icon name={icon} className="size-4 text-muted" />
+          <Icon name={icon} className="size-4 text-accent-text" strokeWidth={2.1} />
           <span className="min-w-0">{children}</span>
         </a>
       ) : (
-        <p className="flex min-h-10 min-w-0 flex-1 items-center gap-2.5 px-1.5 text-[0.9375rem] wrap-anywhere text-body">
-          <Icon name={icon} className="size-4 text-muted" />
+        <p className="flex min-h-10 min-w-0 flex-1 items-center gap-2.5 px-1.5 text-[0.9rem] font-medium wrap-anywhere text-body">
+          <Icon name={icon} className="size-4 text-muted" strokeWidth={2} />
           <span className="min-w-0">{children}</span>
         </p>
       )}
@@ -361,6 +388,7 @@ function ContactLine({ icon, href, copyValue, children }: ContactLineProps) {
           <Icon
             name={copied ? "check" : "copy"}
             className={`size-4 ${copied ? "text-success" : ""}`}
+            strokeWidth={2}
           />
         </button>
       )}
