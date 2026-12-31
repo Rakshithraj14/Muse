@@ -1,5 +1,5 @@
 import type { ContactFields, Lead } from "@leadlens/shared";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Brackets } from "../components/Brackets";
 import { CameraCapture } from "../components/CameraCapture";
 import { Icon } from "../components/Icon";
@@ -8,14 +8,20 @@ import { PhotoCrop } from "../components/PhotoCrop";
 import { PhotoPicker } from "../components/PhotoPicker";
 import { PhotoReading } from "../components/PhotoReading";
 import { likelyEventId } from "../core/events";
-import { CONTACT_KEYS, EMPTY_FIELDS, hasContactField, type LeadFields } from "../core/lead-fields";
+import {
+  changedFields,
+  CONTACT_KEYS,
+  EMPTY_FIELDS,
+  hasContactField,
+  type LeadFields,
+} from "../core/lead-fields";
 import { fillBlanks, parseQrText, type QrContact } from "../core/qr-contact";
 import type { CardReading } from "../core/read-card";
 import { eventStore, leadStore, titleOf } from "../leads";
 import { createThumbnail, withoutCard, type Photo } from "../photo";
 
-function countFoundFields(fields: LeadFields): number {
-  return CONTACT_KEYS.filter((key) => fields[key].trim().length > 0).length;
+function countFoundFields(fields: LeadFields, typed: Partial<LeadFields>): number {
+  return CONTACT_KEYS.filter((key) => fields[key].trim() && !(key in typed)).length;
 }
 
 function suggestedEventId(): string | null {
@@ -30,6 +36,16 @@ export function ScanView() {
   const [adjustable, setAdjustable] = useState<Photo | null>(null);
   const [adjusting, setAdjusting] = useState(false);
   const [draft, setDraft] = useState<LeadFields | null>(null);
+  /** What the form holds right now. */
+  const typing = useRef<LeadFields | null>(null);
+  /** What the user typed before reading the same card again, to go on top of the new reading. */
+  const [typed, setTyped] = useState<Partial<LeadFields>>({});
+  /** The form to return to if that reading is cancelled. */
+  const [interrupted, setInterrupted] = useState<{
+    draft: LeadFields;
+    photo: Photo | null;
+    adjustable: Photo | null;
+  } | null>(null);
   const [fromScan, setFromScan] = useState(false);
   const [cardText, setCardText] = useState("");
   const [pickerError, setPickerError] = useState("");
@@ -59,8 +75,24 @@ export function ScanView() {
 
   function readAdjusted(next: Photo) {
     setAdjusting(false);
-    setDraft(null);
+    if (draft) {
+      const edits = { ...typed, ...changedFields(draft, typing.current ?? draft) };
+      setTyped(edits);
+      setInterrupted({ draft: { ...draft, ...edits }, photo, adjustable });
+      setDraft(null);
+    }
     setPhoto(next);
+  }
+
+  /** Leaves the camera or a photo. Goes back to the form if the card was being read again. */
+  function leaveReading() {
+    setCameraOpen(false);
+    leavePhoto();
+    if (!interrupted) return;
+    setDraft(interrupted.draft);
+    setPhoto(interrupted.photo);
+    setAdjustable(interrupted.adjustable);
+    setInterrupted(null);
   }
 
   function reviewReading(reading: CardReading | null, code: QrContact | null) {
@@ -83,6 +115,7 @@ export function ScanView() {
 
   function closeDraft() {
     setDraft(null);
+    setTyped({});
     setFromScan(false);
     // Going back to the photo would read it again.
     leavePhoto();
@@ -97,7 +130,8 @@ export function ScanView() {
   }
 
   function reviewFields(fields: ContactFields, notes = "") {
-    const next = { ...EMPTY_FIELDS, ...fields, notes, eventId: suggestedEventId() };
+    const next = { ...EMPTY_FIELDS, ...fields, notes, eventId: suggestedEventId(), ...typed };
+    setInterrupted(null);
     setStatus("");
     setFromScan(true);
     setHint(
@@ -129,7 +163,7 @@ export function ScanView() {
   );
 
   if (draft) {
-    const found = countFoundFields(draft);
+    const found = countFoundFields(draft, typed);
     // The form stays mounted behind the crop screen, so cancelling keeps what was typed.
     return (
       <>
@@ -189,6 +223,10 @@ export function ScanView() {
 
           <LeadForm
             initial={draft}
+            typed={typed}
+            onChange={(fields) => {
+              typing.current = fields;
+            }}
             revealScanned={fromScan}
             submitLabel="Save lead"
             cancelLabel="Back"
@@ -205,7 +243,7 @@ export function ScanView() {
       <CameraCapture
         onPhoto={showPhoto}
         onQr={reviewCode}
-        onCancel={() => setCameraOpen(false)}
+        onCancel={leaveReading}
       />
     );
   }
@@ -220,7 +258,7 @@ export function ScanView() {
         onAdjust={adjustable ? () => setAdjusting(true) : undefined}
         onRetake={openCamera}
         onPick={showPhoto}
-        onCancel={leavePhoto}
+        onCancel={leaveReading}
       />
     );
   }

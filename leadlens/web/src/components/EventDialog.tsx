@@ -58,7 +58,7 @@ export function EventDialog({ event, onSaved, onCancel }: EventDialogProps) {
     }
     try {
       // An event deleted in another tab meanwhile is saved as a new one.
-      const saved = (event && eventStore.update(event.id, fields)) ?? eventStore.add(fields);
+      const saved = (event && eventStore.update(event.id, onLatest(event, fields))) ?? eventStore.add(fields);
       onSaved(saved, Boolean(fields.poster && !saved.poster));
     } catch {
       setSaveError("This event could not be saved. Browser storage may be full or blocked.");
@@ -177,6 +177,19 @@ export function EventDialog({ event, onSaved, onCancel }: EventDialogProps) {
     </dialog>,
     document.body,
   );
+}
+
+/** Keeps what changed meanwhile, in another tab or through sync, in fields the user left alone. */
+function onLatest(opened: LeadEvent, fields: EventFields): EventFields {
+  const latest = eventStore.list().find(({ id }) => id === opened.id) ?? opened;
+  const pick = <Key extends keyof EventFields>(key: Key) =>
+    fields[key] === opened[key] ? latest[key] : fields[key];
+  return {
+    name: pick("name")!,
+    date: pick("date")!,
+    location: pick("location")!,
+    poster: pick("poster"),
+  };
 }
 
 function FieldError({ id, message }: { id?: string; message: string | undefined }) {

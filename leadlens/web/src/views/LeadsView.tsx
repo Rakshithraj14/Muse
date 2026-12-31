@@ -7,6 +7,7 @@ import { PillSelect } from "../components/PillSelect";
 import { SectionTabs } from "../components/SectionTabs";
 import { sortEvents } from "../core/events";
 import { contactLinks } from "../core/lead-actions";
+import { changedFields } from "../core/lead-fields";
 import { filterLeads, missingContact, type LeadFilter } from "../core/lead-filter";
 import { STATUS_LABELS, STATUSES } from "../core/lead-status";
 import { downloadVcard, leadStore, titleOf, useEvents, useLeads } from "../leads";
@@ -245,6 +246,8 @@ function NoLeads() {
 }
 
 function EditLead({ lead, onClose }: { lead: Lead; onClose: () => void }) {
+  // The lead may change while the form is open, in another tab or through sync.
+  const [opened] = useState(lead);
   return (
     <div className="fade space-y-5">
       <h1 className="wrap-anywhere">Edit {titleOf(lead)}</h1>
@@ -259,7 +262,7 @@ function EditLead({ lead, onClose }: { lead: Lead; onClose: () => void }) {
         onSave={(fields, into) => {
           const { thumbnail } = lead;
           const combined = into && leadStore.combine(into.id, { ...fields, thumbnail }, lead.id);
-          if (!combined) leadStore.update(lead.id, fields);
+          if (!combined) leadStore.update(lead.id, changedFields(opened, fields));
           onClose();
         }}
         onCancel={onClose}

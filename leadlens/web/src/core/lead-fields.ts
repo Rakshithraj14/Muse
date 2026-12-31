@@ -40,6 +40,14 @@ export function hasContactField(fields: ContactFields & { notes?: string }): boo
   return CONTACT_KEYS.some((key) => fields[key].trim());
 }
 
+/** What the user changed in a form, so that saving leaves everything else as it is by then. */
+export function changedFields(before: LeadFields, after: LeadFields): Partial<LeadFields> {
+  const keys = Object.keys(EMPTY_FIELDS) as Array<keyof LeadFields>;
+  return Object.fromEntries(
+    keys.filter((key) => after[key] !== before[key]).map((key) => [key, after[key]]),
+  );
+}
+
 /** Applies edits to a saved lead. Returns the same object when nothing changed. */
 export function mergeLead(lead: Lead, edits: Partial<LeadFields>, now: string): Lead {
   const next = cleanFields({ ...lead, ...edits });

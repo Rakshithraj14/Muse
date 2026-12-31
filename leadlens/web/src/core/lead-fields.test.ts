@@ -1,6 +1,6 @@
 import type { Lead } from "@leadlens/shared";
 import { describe, expect, it } from "vitest";
-import { EMPTY_FIELDS, hasContactField, mergeLead } from "./lead-fields";
+import { changedFields, EMPTY_FIELDS, hasContactField, mergeLead } from "./lead-fields";
 
 const lead: Lead = {
   ...EMPTY_FIELDS,
@@ -41,5 +41,15 @@ describe("mergeLead", () => {
   it("does not let extra properties overwrite the id or photo", () => {
     const edits = { ...EMPTY_FIELDS, name: "New", id: "2", thumbnail: "x" };
     expect(mergeLead(lead, edits, LATER)).toMatchObject({ id: "1", thumbnail: lead.thumbnail });
+  });
+});
+
+describe("changedFields", () => {
+  it("gives only what was changed, also when it was cleared", () => {
+    expect(changedFields(lead, lead)).toEqual({});
+    expect(changedFields(lead, { ...lead, phone: "", notes: "Call Monday" })).toEqual({
+      phone: "",
+      notes: "Call Monday",
+    });
   });
 });

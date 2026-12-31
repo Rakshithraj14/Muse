@@ -1,5 +1,5 @@
 import type { ContactFields, Lead, LeadStatus } from "@leadlens/shared";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { findDuplicates, type Duplicate } from "../core/duplicates";
 import { sortEvents } from "../core/events";
 import { hasContactField, type LeadFields } from "../core/lead-fields";
@@ -30,6 +30,10 @@ interface LeadFormProps {
   editing?: Lead;
   submitLabel: string;
   cancelLabel: string;
+  /** The parts of `initial` that the user typed, which are not tagged as scanned. */
+  typed?: Partial<LeadFields>;
+  /** Told about every change, for a parent that has to outlive the form. */
+  onChange?: (fields: LeadFields) => void;
   /** Animates populated OCR fields into place and tags them until edited. */
   revealScanned?: boolean;
   /**
@@ -45,6 +49,8 @@ export function LeadForm({
   editing,
   submitLabel,
   cancelLabel,
+  typed = {},
+  onChange,
   revealScanned = false,
   onSave,
   onCancel,
@@ -54,7 +60,7 @@ export function LeadForm({
     const found = new Set<keyof ContactFields>();
     if (revealScanned) {
       for (const { key } of FIELDS) {
-        if (initial[key].trim()) found.add(key);
+        if (initial[key].trim() && !(key in typed)) found.add(key);
       }
     }
     return found;
@@ -64,6 +70,8 @@ export function LeadForm({
   const [addingEvent, setAddingEvent] = useState(false);
   const [posterDropped, setPosterDropped] = useState(false);
   const events = useEvents();
+
+  useEffect(() => onChange?.(draft), [draft]);
 
   function change(edits: Partial<LeadFields>) {
     setDraft((current) => ({ ...current, ...edits }));
