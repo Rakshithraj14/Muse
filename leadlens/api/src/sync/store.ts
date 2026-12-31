@@ -11,7 +11,7 @@ export interface SyncRow {
   deleted_at: string | null;
 }
 
-type Fields = Record<string, string | null>;
+type Fields = Record<string, string | number | null>;
 
 export interface SyncTable<Item> {
   /** Table and column names go into the SQL as they are, so they must be constants. */
@@ -162,7 +162,7 @@ export class SyncStore<Item> {
         )
         .first<SyncRow>();
       if (row) return this.table.toItem(row);
-      if (changes.eventId && !(await this.#eventExists(changes.eventId))) throw eventNotFound();
+      if (typeof changes.eventId === "string" && changes.eventId && !(await this.#eventExists(changes.eventId))) throw eventNotFound();
     }
     throw busy();
   }
@@ -230,7 +230,7 @@ export class SyncStore<Item> {
 
   #matches(row: SyncRow, fields: Fields): boolean {
     const saved = this.#fields(row);
-    return Object.keys(fields).every((key) => fields[key] === saved[key]);
+    return Object.keys(fields).every((key) => (fields[key] ?? null) === (saved[key] ?? null));
   }
 
   #conflict(row: SyncRow): HttpError {

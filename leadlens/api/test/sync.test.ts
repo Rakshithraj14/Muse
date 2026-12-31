@@ -21,7 +21,17 @@ describe("leads", () => {
     const created = await asha("POST", "/leads", leadInput(LEAD, { name: "  Asha Rao " }));
     expect(created.status).toBe(201);
     expect(created.body).toEqual({
-      ...leadInput(LEAD), photoKey: null, workspaceId: null, scannedBy: ashaId, version: 1, deletedAt: null,
+      ...leadInput(LEAD),
+      photoKey: null,
+      workspaceId: null,
+      scannedBy: ashaId,
+      scoreRating: null,
+      scorePoints: null,
+      scoreWhy: null,
+      scorePitch: null,
+      scoreProfileHash: null,
+      version: 1,
+      deletedAt: null,
     });
     expect((await asha("GET", `/leads/${LEAD}`)).body).toEqual(created.body);
 
