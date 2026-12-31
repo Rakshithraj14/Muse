@@ -149,6 +149,10 @@ shows the space menu only when teams are on. Only the Team plan can create one; 
 - Invites and links end after 7 days. Ended invites free their seat. LeadLens sends no invite mail
   itself; the app offers a prepared mail and a link.
 - Removing someone turns the open link off. Leads they shared stay with the team.
+- A lead belongs to one team at a time. Someone who has left cannot share it with another team.
+- The kept lead of a merge must be a current member's, as it syncs to who scanned it. If that person
+  withdraws or deletes it, the merged copies of other current members return to the pool. If a manager takes
+  out the lead of somebody else, the contact is gone from the pool as a whole.
 - A merge needs the current `version` of every lead, or answers `409`. Merged leads leave the pool but
   stay in the scanner's own list.
 - Scans made while a team is selected are noted in `leadlens.team.v1` and shared after the next sync.
