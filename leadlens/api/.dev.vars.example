@@ -1,0 +1,9 @@
+# Copy to `.dev.vars` (git-ignored) and fill in. Never commit real values.
+
+# OAuth client id of the web app, ends in .apps.googleusercontent.com
+GOOGLE_CLIENT_ID=
+
+# Signs session tokens. At least 32 characters: openssl rand -base64 48
+SESSION_SECRET=
+
+ALLOWED_ORIGINS=http://localhost:5173

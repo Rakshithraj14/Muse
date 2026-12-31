@@ -6,6 +6,27 @@ send_metrics = false
 [dev]
 port = 8787
 
-# D1 and R2 bindings are added with the DB schema and photo storage tasks.
-# Secrets never go in this file: use `.dev.vars` locally (git-ignored) and
-# `wrangler secret put` for deployed environments.
+# PLACEHOLDERS: replace every REPLACE_WITH_ value before the first deploy.
+# Local development works without that; `.dev.vars` overrides [vars].
+
+[vars]
+# OAuth client id of the web app, from the Google Cloud console. Not a secret.
+GOOGLE_CLIENT_ID = "REPLACE_WITH_GOOGLE_CLIENT_ID"
+# Web origins that may call the API, separated by commas, e.g. "https://app.example.com".
+ALLOWED_ORIGINS = ""
+
+[[d1_databases]]
+binding = "DB"
+database_name = "leadlens"
+# Printed by `wrangler d1 create leadlens`.
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+# Card photos and event posters. Not used by the API yet.
+binding = "PHOTOS"
+# Create it with `wrangler r2 bucket create leadlens-photos`, or put the real name here.
+bucket_name = "leadlens-photos"
+
+# Secrets never go in this file. SESSION_SECRET is set in `.dev.vars` locally (git-ignored)
+# and with `wrangler secret put SESSION_SECRET` when deployed.
