@@ -1,81 +1,186 @@
 @import "tailwindcss";
 
+/* Dark is the default. light-dark() follows color-scheme, so each token is defined once. */
 :root {
-  color-scheme: light;
-  --bg: #f6f7f9;
-  --surface: #ffffff;
-  --text: #16202e;
-  --muted: #556274;
-  --border: #ccd3dc;
-  --accent: #0b6e5f;
-  --on-accent: #ffffff;
-  --danger: #b3261e;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    color-scheme: dark;
-    --bg: #10151c;
-    --surface: #1a212b;
-    --text: #e8edf3;
-    --muted: #9dabbc;
-    --border: #35404e;
-    --accent: #5fd0bb;
-    --on-accent: #06251f;
-    --danger: #ff9a90;
-  }
-}
-
-/* Same values as above, for when dark is chosen in Settings. */
-:root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #10151c;
-  --surface: #1a212b;
-  --text: #e8edf3;
-  --muted: #9dabbc;
-  --border: #35404e;
-  --accent: #5fd0bb;
-  --on-accent: #06251f;
-  --danger: #ff9a90;
+  --bg: light-dark(#f3f6fb, #080d16);
+  --panel: light-dark(#ffffff, #0c1424);
+  --input: light-dark(#ffffff, #0b1322);
+  --pill: light-dark(#dfe8f4, #1b2942);
+  --border: light-dark(#b9c7da, #22314c);
+  --hairline: light-dark(#d9e2ee, #1b2740);
+  --accent: light-dark(#229cff, #229cff);
+  --accent-text: light-dark(#0a62b5, #229cff);
+  --on-accent: light-dark(#04101f, #04101f);
+  --text: light-dark(#0b1626, #f2f6fc);
+  --body: light-dark(#33445c, #c7d2e4);
+  --muted: light-dark(#53667e, #8fa3bd);
+  --success: light-dark(#0b7048, #34d399);
+  --warning: light-dark(#835300, #f5b544);
+  --danger: light-dark(#b02a2a, #f08080);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="system"] {
+  color-scheme: light dark;
 }
 
 @theme inline {
   --color-bg: var(--bg);
-  --color-surface: var(--surface);
-  --color-text: var(--text);
-  --color-muted: var(--muted);
+  --color-panel: var(--panel);
+  --color-input: var(--input);
+  --color-pill: var(--pill);
   --color-border: var(--border);
+  --color-hairline: var(--hairline);
   --color-accent: var(--accent);
+  --color-accent-text: var(--accent-text);
   --color-on-accent: var(--on-accent);
+  --color-text: var(--text);
+  --color-body: var(--body);
+  --color-muted: var(--muted);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
   --color-danger: var(--danger);
+  /* The viewfinder is dark in both themes, so its cyan does not change. */
+  --color-cyan: #35d0e0;
+  --font-sans: "Satoshi", ui-sans-serif, system-ui, sans-serif;
+  --font-heading: "Cabinet Grotesk", "Satoshi", ui-sans-serif, system-ui, sans-serif;
 }
 
 @layer base {
+  html {
+    scroll-padding-top: 5rem;
+  }
+
   body {
     background: var(--bg);
-    color: var(--text);
+    color: var(--body);
+    caret-color: var(--accent);
+  }
+
+  h1,
+  h2 {
+    @apply font-heading font-extrabold text-balance text-text;
+  }
+
+  h1 {
+    @apply text-[1.75rem] leading-tight tracking-tight;
+  }
+
+  h2 {
+    @apply text-lg leading-snug;
+  }
+
+  ::selection {
+    background: var(--accent);
+    color: var(--on-accent);
   }
 
   :focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--accent-text);
     outline-offset: 2px;
   }
 }
 
 @layer components {
   .btn {
-    @apply inline-flex min-h-11 cursor-pointer items-center justify-center rounded-lg border border-border bg-surface px-4 font-medium whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-[10px] border border-border px-4 font-bold whitespace-nowrap text-text transition-colors hover:bg-pill disabled:cursor-not-allowed disabled:opacity-50;
   }
 
   .btn-primary {
-    @apply border-accent bg-accent text-on-accent;
+    @apply border-accent bg-accent text-on-accent hover:border-[#4db0ff] hover:bg-[#4db0ff];
   }
 
   .btn-danger {
     @apply text-danger;
   }
 
+  /* A low-emphasis action that still has a full-size touch target. */
+  .btn-quiet {
+    @apply border-transparent px-3 font-medium text-accent-text;
+  }
+
+  .icon-btn {
+    @apply inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-[10px] text-muted transition-colors hover:bg-pill hover:text-text;
+  }
+
+  .label {
+    @apply block text-sm font-bold text-text;
+  }
+
   .field {
-    @apply mt-1 block min-h-11 w-full rounded-lg border border-border bg-surface px-3 py-2 text-base;
+    @apply block min-h-12 w-full rounded-[10px] border border-border bg-input px-3 py-2.5 text-base font-normal text-text transition-colors placeholder:text-muted hover:border-muted;
+  }
+
+  .label > .field {
+    @apply mt-1.5;
+  }
+
+  .panel {
+    @apply rounded-xl border border-hairline bg-panel p-4 sm:p-5;
+  }
+
+  .chip {
+    @apply inline-flex items-center rounded-full border px-2.5 py-0.5 text-[0.8125rem] font-medium whitespace-nowrap;
+  }
+
+  .photo {
+    @apply w-full rounded-2xl border border-hairline bg-[#050910] object-contain;
+  }
+
+  .reading {
+    @apply block h-1.5 w-full appearance-none overflow-hidden rounded-full border-0 bg-pill;
+
+    &::-webkit-progress-bar {
+      @apply bg-pill;
+    }
+
+    &::-webkit-progress-value {
+      @apply rounded-full bg-accent;
+    }
+
+    &::-moz-progress-bar {
+      @apply rounded-full bg-accent;
+    }
+
+    /* No percentage yet, so pulse instead of showing an empty or full bar. */
+    &:indeterminate {
+      @apply animate-pulse bg-accent;
+    }
+
+    &:indeterminate::-webkit-progress-bar {
+      @apply bg-accent;
+    }
+
+    &:indeterminate::-moz-progress-bar {
+      @apply bg-accent;
+    }
+  }
+
+  .viewfinder {
+    @apply relative overflow-hidden rounded-2xl border border-[#22314c] bg-[#0b1322];
+    background-image: radial-gradient(ellipse at center, rgb(53 208 224 / 0.09), transparent 65%);
+  }
+
+  .fade {
+    animation: fade 220ms ease-out;
+  }
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation: none !important;
+    transition: none !important;
   }
 }

@@ -4,17 +4,26 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="description" content="Turn business cards into leads, stored on your device." />
-    <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#10151c" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#080d16" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/icon-192.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="preconnect" href="https://cdn.fontshare.com" crossorigin />
+    <!-- Fontshare answers with only the first family, so each one needs its own link. -->
+    <link
+      rel="stylesheet"
+      href="https://api.fontshare.com/v2/css?f[]=cabinet-grotesk@800&display=swap"
+    />
+    <link
+      rel="stylesheet"
+      href="https://api.fontshare.com/v2/css?f[]=satoshi@400,500,700,901&display=swap"
+    />
     <title>LeadLens</title>
     <script>
-      // Apply the saved theme before first paint. Key is shared with src/theme.ts.
+      // Apply the saved theme before first paint; dark is the default. Key is shared with src/theme.ts.
       try {
         const theme = localStorage.getItem("leadlens.theme");
-        if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+        if (theme === "light" || theme === "system") document.documentElement.dataset.theme = theme;
       } catch {}
     </script>
   </head>
