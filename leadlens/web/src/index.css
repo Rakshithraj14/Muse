@@ -30,6 +30,9 @@
   --success: light-dark(#0d6e47, #5ee69c);
   --warning: light-dark(#8a5200, #f5b841);
   --danger: light-dark(#b42323, #f87171);
+  --brand-whatsapp: light-dark(#0e7a3a, #4de082);
+  --brand-telegram: light-dark(#0b6fa8, #5ec8ff);
+  --brand-reddit: light-dark(#c43e00, #ff7b47);
   --nav-dock: light-dark(#12140e, #161912);
   --nav-dock-border: light-dark(rgb(255 255 255 / 0.08), #2d3226);
   --nav-dock-ink: light-dark(#b4bba9, #9da492);
