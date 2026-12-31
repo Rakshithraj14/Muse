@@ -16,7 +16,7 @@ import {
   invalidateAccountCache,
 } from "../core/account-cache";
 import { sortEvents } from "../core/events";
-import { contactLinks, introMessage, introSubject } from "../core/lead-actions";
+import { contactLinks, introMessage, introSubject, websiteUrl } from "../core/lead-actions";
 import { changedFields, type LeadFields } from "../core/lead-fields";
 import { filterLeads, missingContact, type LeadFilter } from "../core/lead-filter";
 import { profileHashOf } from "../core/lead-score";
@@ -449,9 +449,15 @@ function LeadCard({ lead, event, ai, onEdit }: LeadCardProps) {
           </span>
         )}
         <div className="min-w-0 flex-1 break-words">
-          <h2 className="text-[1.125rem] leading-snug text-pretty">{breakableText(title)}</h2>
+          <h2 className="text-[1.125rem] leading-snug text-pretty">
+            {breakableText(title)}
+            {lead.company === title && <WebsiteLink lead={lead} />}
+          </h2>
           {lead.company && lead.company !== title && (
-            <p className="mt-0.5 text-[0.875rem] font-medium text-muted">{lead.company}</p>
+            <p className="mt-0.5 text-[0.875rem] font-medium text-muted">
+              {lead.company}
+              <WebsiteLink lead={lead} />
+            </p>
           )}
           {event && (
             <p className="mt-1.5 flex items-start gap-1.5 text-[0.8125rem] leading-snug font-semibold text-accent-text">
@@ -609,6 +615,24 @@ function LeadCard({ lead, event, ai, onEdit }: LeadCardProps) {
         </div>
       </div>
     </li>
+  );
+}
+
+/** An arrow after the company name. The negative margin keeps its 44px target from stretching the line. */
+function WebsiteLink({ lead }: { lead: Lead }) {
+  const href = websiteUrl(lead.website);
+  if (!href) return null;
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="icon-btn -my-3.5 -ml-1.5 align-middle text-accent-text"
+      aria-label={`Open the ${lead.company} website in a new tab`}
+      title="Open website"
+    >
+      <Icon name="externalLink" className="size-4" strokeWidth={2.2} />
+    </a>
   );
 }
 

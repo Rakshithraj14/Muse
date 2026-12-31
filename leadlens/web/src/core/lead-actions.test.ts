@@ -1,6 +1,6 @@
 import type { Lead } from "@leadlens/shared";
 import { describe, expect, it } from "vitest";
-import { contactLinks, introMessage, introSubject } from "./lead-actions";
+import { contactLinks, introMessage, introSubject, websiteUrl } from "./lead-actions";
 
 const lead = { name: "Dr. Meera Nair", phone: "98450 12345", email: "meera@northline.example" } as Lead;
 
@@ -17,6 +17,31 @@ describe("introMessage", () => {
     expect(introMessage("Dr. Meera Nair", "Textile Expo")).toMatch(/^Hi Meera, .* at Textile Expo\./);
     expect(introMessage("A. Kumar")).toMatch(/^Hi A\. Kumar, it was great meeting you\./);
     expect(introMessage("")).toMatch(/^Hi, /);
+  });
+});
+
+describe("websiteUrl", () => {
+  it("adds the scheme that printed cards leave out", () => {
+    expect(websiteUrl(" www.zenith.in ")).toBe("https://www.zenith.in/");
+    expect(websiteUrl("zenith.in:8080/team")).toBe("https://zenith.in:8080/team");
+    expect(websiteUrl("http://zenith.in")).toBe("http://zenith.in/");
+    expect(websiteUrl("HTTPS://Zenith.in")).toBe("https://zenith.in/");
+  });
+
+  it.each([
+    "",
+    "   ",
+    "n/a",
+    "zenith",
+    "javascript:alert(1)",
+    "javascript://zenith.in/%0aalert(1)",
+    "data:text/html,hi",
+    "ftp://zenith.in",
+    "meera@zenith.in",
+    "https://google.com@evil.example",
+    "zenith.in, zenith.com",
+  ])("is null for %j", (text) => {
+    expect(websiteUrl(text)).toBeNull();
   });
 });
 

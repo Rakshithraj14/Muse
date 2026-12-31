@@ -21,6 +21,23 @@ export function introMessage(name: string, eventName?: string): string {
   return `${greeting}, it was great meeting you${where}. I'd love to stay in touch.`;
 }
 
+/**
+ * A lead's website as a link, or null when it is not a web address.
+ * The text may come from a scan or a stranger's QR code, so only http and https pass.
+ */
+export function websiteUrl(website: string): string | null {
+  const text = website.trim();
+  if (!text) return null;
+  try {
+    const url = new URL(/^[a-z][a-z\d+.-]*:\/\//i.test(text) ? text : `https://${text}`);
+    const isWeb = url.protocol === "https:" || url.protocol === "http:";
+    // Text before an "@" is a login, not a site: an email address, or a disguised link.
+    return isWeb && !url.username && !url.password && /[^.]\.[^.]/.test(url.hostname) ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Links that open WhatsApp, the phone app and the mail app. Null when a lead lacks what it takes. */
 export function contactLinks({ name, phone, email }: Pick<Lead, "name" | "phone" | "email">, eventName?: string) {
   const number = whatsappNumber(phone);
