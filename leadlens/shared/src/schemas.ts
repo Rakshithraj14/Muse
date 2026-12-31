@@ -63,8 +63,31 @@ export const companyProfileSchema = z.strictObject({
   idealCustomer: text(2000),
 });
 
+const httpsUrlSchema = z.url({ protocol: /^https$/ });
+
+/** True for a well-formed https:// URL without embedded credentials or custom ports. */
+export function isHttpsWebsiteUrl(value: string): boolean {
+  if (!httpsUrlSchema.safeParse(value).success) return false;
+  if (value.includes("\\")) return false;
+  const match = value.match(/^https:\/\/([^/?#]+)/i);
+  const authority = match?.[1];
+  if (!authority || authority.includes("@")) return false;
+  const portMatch = authority.startsWith("[")
+    ? authority.match(/^\[[^\]]+\](?::(\d+))?$/)
+    : authority.match(/^[^:]+(?::(\d+))?$/);
+  if (!portMatch) return false;
+  if (portMatch[1] && portMatch[1] !== "443") return false;
+  return true;
+}
+
 export const companyProfileLookupSchema = z.strictObject({
   company: text(200).min(1, "Enter a company name"),
+  website: text(500)
+    .refine((value) => value === "" || isHttpsWebsiteUrl(value), {
+      message: "Enter a valid https:// website URL",
+    })
+    .optional()
+    .transform((value) => (value ? value : undefined)),
 });
 
 export const companyProfileDraftSchema = z.object({
