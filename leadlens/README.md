@@ -9,7 +9,7 @@ LeadLens turns business cards and event badges into leads.
 
 Early development. The web app photographs a card (or opens an image file), reads
 its text on the device and fills in the contact fields for you to check. Leads are
-saved on the device, can be edited, and export as CSV. The API answers `GET /health`; its `/auth` and `/leads` routes
+saved on the device, can be edited, and export as CSV from Settings. The API answers `GET /health`; its `/auth` and `/leads` routes
 return `501 Not Implemented`.
 
 ## Layout
@@ -52,11 +52,14 @@ from the jsDelivr CDN the first time a card is read, so the first scan needs an
 internet connection. The service worker does not cache these files, so later
 offline scans are not guaranteed. Hosting them with the app is still to do.
 
-Before reading, the photo is cropped to a card-shaped frame: the on-screen guide in the
-camera, or a frame for a chosen photo that starts on the card if one is found. "Use whole
-photo" skips the crop. The steps after that are in `web/src/core/read-card.ts`:
+The camera opens at its highest resolution. Where the browser has `ImageCapture` (Chrome on
+Android), "Capture" takes a real, focused photo; elsewhere, such as Safari, it keeps the
+sharpest of four video frames. The on-screen guide only helps with aiming. Captured and
+chosen photos then go through the same steps, without a manual crop. "Adjust crop" is
+offered only when no card was found. The steps are in `web/src/core/read-card.ts`:
 
-1. A light card on a darker surface is cut out, so the table is not read as text.
+1. A light card on a darker surface is cut out, so the table is not read as text. If none
+   stands out, the whole photo is read.
 2. Small copies are read upright, then turned 90, 270 and 180 degrees, until one is clear.
 3. The best turn is read again at full size, and the two readings are compared.
 4. An email, phone number or website that is still unsure is left empty, not guessed.

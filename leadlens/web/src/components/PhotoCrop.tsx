@@ -9,8 +9,7 @@ import {
   startingFrame,
   type Orientation,
 } from "../core/crop";
-import { locateCard } from "../core/card-locate";
-import { cropPhoto, grayFromCanvas, type Photo } from "../photo";
+import { cropPhoto, type Photo } from "../photo";
 import { CropFrame } from "./CropFrame";
 import { Icon } from "./Icon";
 
@@ -27,10 +26,10 @@ const ARROWS: Record<string, readonly [number, number]> = {
   ArrowDown: [0, 1],
 };
 
-/** Lets the user place an orientation-aware card or badge frame over a chosen photo. */
+/** Lets the user place the frame on a photo in which no card was found. */
 export function PhotoCrop({ photo, onDone, onCancel }: PhotoCropProps) {
   const image = photo.canvas;
-  const [start] = useState(() => startingFrame(image, locateCard(grayFromCanvas(image))));
+  const [start] = useState(() => startingFrame(image, photo.card));
   const [orientation, setOrientation] = useState<Orientation>(start.orientation);
   const [scale, setScale] = useState(start.scale);
   const ratio = ratioForOrientation(orientation);
@@ -74,7 +73,7 @@ export function PhotoCrop({ photo, onDone, onCancel }: PhotoCropProps) {
   return (
     <div className="fade space-y-5">
       <div>
-        <h1>Frame your scan</h1>
+        <h1>Adjust crop</h1>
         <p id="crop-help" className="mt-1 text-[0.9375rem]">
           Drag the frame, or use arrow keys, until the card or badge fits inside.
         </p>
@@ -140,10 +139,10 @@ export function PhotoCrop({ photo, onDone, onCancel }: PhotoCropProps) {
           className="btn btn-primary flex-1"
           onClick={() => onDone(cropPhoto(photo, rect))}
         >
-          Use crop
+          Read this part
         </button>
         <button type="button" className="btn" onClick={() => onDone(photo)}>
-          Use whole photo
+          Read whole photo
         </button>
       </div>
       <button type="button" className="btn btn-quiet w-full" onClick={onCancel}>

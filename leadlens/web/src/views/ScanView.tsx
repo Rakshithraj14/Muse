@@ -6,11 +6,12 @@ import { Icon } from "../components/Icon";
 import { LeadForm } from "../components/LeadForm";
 import { PhotoCrop } from "../components/PhotoCrop";
 import { PhotoPicker } from "../components/PhotoPicker";
-import { PhotoReview } from "../components/PhotoReview";
+import { PhotoReading } from "../components/PhotoReading";
 import { EMPTY_FIELDS, hasContactField, type LeadFields } from "../core/lead-fields";
 import { parseCardText } from "../core/ocr-parse";
+import type { CardReading } from "../core/read-card";
 import { leadStore } from "../leads";
-import { createThumbnail, type Photo } from "../photo";
+import { createThumbnail, withoutCard, type Photo } from "../photo";
 
 const CONTACT_KEYS: ReadonlyArray<keyof ContactFields> = [
   "name",
@@ -28,7 +29,9 @@ export function ScanView() {
   const [pasting, setPasting] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [photo, setPhoto] = useState<Photo | null>(null);
-  const [uncropped, setUncropped] = useState<Photo | null>(null);
+  /** The whole photo, kept only when no card was found in it, for cropping by hand. */
+  const [adjustable, setAdjustable] = useState<Photo | null>(null);
+  const [adjusting, setAdjusting] = useState(false);
   const [draft, setDraft] = useState<LeadFields | null>(null);
   const [fromScan, setFromScan] = useState(false);
   const [cardText, setCardText] = useState("");
@@ -39,7 +42,7 @@ export function ScanView() {
   function openCamera() {
     setStatus("");
     setPickerError("");
-    setPhoto(null);
+    leavePhoto();
     setCameraOpen(true);
   }
 
@@ -47,15 +50,37 @@ export function ScanView() {
     setStatus("");
     setPickerError("");
     setCameraOpen(false);
-    setUncropped(null);
+    setPhoto(next);
+    setAdjustable(next.card ? null : next);
+  }
+
+  function leavePhoto() {
+    setPhoto(null);
+    setAdjustable(null);
+    setAdjusting(false);
+  }
+
+  function readAdjusted(next: Photo) {
+    setAdjusting(false);
+    setDraft(null);
     setPhoto(next);
   }
 
-  function startCrop(next: Photo) {
-    setStatus("");
-    setPickerError("");
-    setCameraOpen(false);
-    setUncropped(next);
+  function reviewReading({ fields, located }: CardReading) {
+    // The card that was cut out had no text, so the whole photo was read instead.
+    if (photo?.card && !located) {
+      const whole = withoutCard(photo);
+      setPhoto(whole);
+      setAdjustable((current) => current ?? whole);
+    }
+    reviewFields(fields);
+  }
+
+  function closeDraft() {
+    setDraft(null);
+    setFromScan(false);
+    // Going back to the photo would read it again.
+    leavePhoto();
   }
 
   function enterByHand() {
@@ -81,9 +106,7 @@ export function ScanView() {
   function save(fields: LeadFields) {
     const thumbnail = photo ? createThumbnail(photo) : undefined;
     const lead = leadStore.add({ ...fields, thumbnail });
-    setDraft(null);
-    setFromScan(false);
-    setPhoto(null);
+    closeDraft();
     setCardText("");
     setPasting(false);
     setStatus(
@@ -93,101 +116,102 @@ export function ScanView() {
     );
   }
 
+  const crop = adjusting && adjustable && (
+    <PhotoCrop photo={adjustable} onDone={readAdjusted} onCancel={() => setAdjusting(false)} />
+  );
+
   if (draft) {
     const found = countFoundFields(draft);
+    // The form stays mounted behind the crop screen, so cancelling keeps what was typed.
     return (
-      <div key="draft" className="fade space-y-5">
-        <div className="flex items-end justify-between gap-3">
-          <div>
-            <h1>{fromScan ? "Scan captured" : "New lead"}</h1>
-            {hint && <p className="mt-1.5 text-[0.9375rem] text-muted">{hint}</p>}
-          </div>
-        </div>
-
-        {fromScan && (
-          <div className="stat-hero card-lock-flash flex items-center justify-between gap-4">
-            <div className="flex items-center gap-4">
-              <div className="flex items-baseline gap-1">
-                <span className="numeral text-[3rem] text-lime-frame">{found}</span>
-                <span className="numeral text-[1.5rem] text-stat-hero-muted">
-                  /{CONTACT_KEYS.length}
-                </span>
-              </div>
-              <div className="space-y-0.5">
-                <p className="font-heading text-[1.0625rem] font-extrabold text-stat-hero-ink">
-                  {found === 0 ? "No fields found" : found === 1 ? "Field captured" : "Fields captured"}
-                </p>
-                <p className="text-[0.8125rem] text-stat-hero-muted">
-                  {found > 0 ? "Tagged below until you edit" : "Add details manually below"}
-                </p>
-              </div>
+      <>
+        {crop}
+        <div key="draft" hidden={Boolean(crop)} className="fade space-y-5">
+          <div className="flex items-end justify-between gap-3">
+            <div>
+              <h1>{fromScan ? "Scan captured" : "New lead"}</h1>
+              {hint && <p className="mt-1.5 text-[0.9375rem] text-muted">{hint}</p>}
             </div>
-            {photo ? (
-              <img
-                src={photo.previewUrl}
-                alt="The scanned photo"
-                className="h-14 w-18 shrink-0 rounded-[14px] border border-white/15 object-cover"
-              />
-            ) : (
-              <span className="flex size-12 shrink-0 items-center justify-center rounded-2xl bg-lime-frame/15 text-lime-frame">
-                <Icon name="checkCircle" className="size-6" strokeWidth={2} />
-              </span>
-            )}
           </div>
-        )}
 
-        {!fromScan && photo && (
-          <img
-            src={photo.previewUrl}
-            alt="The scanned photo"
-            className="photo max-h-56"
+          {fromScan && (
+            <div className="stat-hero card-lock-flash flex items-center justify-between gap-4">
+              <div className="flex items-center gap-4">
+                <div className="flex items-baseline gap-1">
+                  <span className="numeral text-[3rem] text-lime-frame">{found}</span>
+                  <span className="numeral text-[1.5rem] text-stat-hero-muted">
+                    /{CONTACT_KEYS.length}
+                  </span>
+                </div>
+                <div className="space-y-0.5">
+                  <p className="font-heading text-[1.0625rem] font-extrabold text-stat-hero-ink">
+                    {found === 0 ? "No fields found" : found === 1 ? "Field captured" : "Fields captured"}
+                  </p>
+                  <p className="text-[0.8125rem] text-stat-hero-muted">
+                    {found > 0 ? "Tagged below until you edit" : "Add details manually below"}
+                  </p>
+                </div>
+              </div>
+              {photo ? (
+                <img
+                  src={photo.previewUrl}
+                  alt="The scanned photo"
+                  className="h-14 w-18 shrink-0 rounded-[14px] border border-white/15 object-cover"
+                />
+              ) : (
+                <span className="flex size-12 shrink-0 items-center justify-center rounded-2xl bg-lime-frame/15 text-lime-frame">
+                  <Icon name="checkCircle" className="size-6" strokeWidth={2} />
+                </span>
+              )}
+            </div>
+          )}
+
+          {adjustable && (
+            <div className="flex items-center justify-between gap-3 text-[0.875rem] text-muted">
+              <p>The card edges were not clear.</p>
+              <button
+                type="button"
+                className="btn btn-quiet min-h-11 shrink-0 px-3 text-sm"
+                onClick={() => setAdjusting(true)}
+              >
+                Adjust crop
+              </button>
+            </div>
+          )}
+
+          <LeadForm
+            initial={draft}
+            revealScanned={fromScan}
+            submitLabel="Save lead"
+            cancelLabel="Back"
+            onSave={save}
+            onCancel={closeDraft}
           />
-        )}
-
-        <LeadForm
-          initial={draft}
-          revealScanned={fromScan}
-          submitLabel="Save lead"
-          cancelLabel="Back"
-          onSave={save}
-          onCancel={() => {
-            setDraft(null);
-            setFromScan(false);
-          }}
-        />
-      </div>
+        </div>
+      </>
     );
   }
 
   if (cameraOpen) {
     return (
       <CameraCapture
-        onCapture={showPhoto}
-        onPick={startCrop}
+        onPhoto={showPhoto}
         onCancel={() => setCameraOpen(false)}
       />
     );
   }
 
-  if (uncropped) {
-    return (
-      <PhotoCrop
-        photo={uncropped}
-        onDone={showPhoto}
-        onCancel={() => setUncropped(null)}
-      />
-    );
-  }
+  if (crop) return crop;
 
   if (photo) {
     return (
-      <PhotoReview
+      <PhotoReading
         photo={photo}
-        onRead={reviewFields}
-        onEnterByHand={enterByHand}
+        onRead={reviewReading}
+        onAdjust={adjustable ? () => setAdjusting(true) : undefined}
         onRetake={openCamera}
-        onPick={startCrop}
-        onCancel={() => setPhoto(null)}
+        onPick={showPhoto}
+        onCancel={leavePhoto}
       />
     );
   }
@@ -248,7 +272,7 @@ export function ScanView() {
             label="Choose photo"
             size="lg"
             className="w-full"
-            onPick={startCrop}
+            onPick={showPhoto}
             onError={setPickerError}
           />
         </div>

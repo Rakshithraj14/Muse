@@ -1,9 +1,9 @@
-import type { ContactFields } from "@leadlens/shared";
 import type { WorkerParams } from "tesseract.js";
+import type { GrayImage } from "./core/gray-image";
 import { linesFromBlocks } from "./core/ocr-lines";
 import { describeProgress, PREPARING, type OcrProgress } from "./core/ocr-progress";
-import { readCard, TESSERACT_PARAMETERS, type Pass } from "./core/read-card";
-import { canvasFromGray, grayFromCanvas } from "./photo";
+import { readCard, TESSERACT_PARAMETERS, type CardReading, type Pass } from "./core/read-card";
+import { canvasFromGray, type Photo } from "./photo";
 
 /**
  * Reads the contact details in a photo on this device. The photo is never uploaded.
@@ -13,10 +13,10 @@ import { canvasFromGray, grayFromCanvas } from "./photo";
  * Rejects if the download or the reading fails, or when the signal is aborted.
  */
 export async function readPhoto(
-  canvas: HTMLCanvasElement,
+  { gray, card }: Photo,
   onProgress: (progress: OcrProgress) => void,
   signal: AbortSignal,
-): Promise<ContactFields> {
+): Promise<CardReading> {
   onProgress(PREPARING);
   const { createWorker } = await import("tesseract.js");
   signal.throwIfAborted();
@@ -39,14 +39,14 @@ export async function readPhoto(
   try {
     const worker = await Promise.race([starting, stopped]);
     await Promise.race([worker.setParameters(TESSERACT_PARAMETERS as Partial<WorkerParams>), stopped]);
-    const { fields } = await readCard(grayFromCanvas(canvas), async (image, nextPass) => {
+    const recognize = async (image: GrayImage, nextPass: Pass) => {
       signal.throwIfAborted();
       pass = nextPass;
       const reading = worker.recognize(canvasFromGray(image), {}, { blocks: true });
       const { data } = await Promise.race([reading, stopped]);
       return linesFromBlocks(data.blocks);
-    });
-    return fields;
+    };
+    return await readCard(gray, recognize, card);
   } finally {
     signal.removeEventListener("abort", onAbort);
     // Also stops a worker that finishes starting after the user cancelled.

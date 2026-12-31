@@ -1,44 +1,50 @@
-import type { ContactFields } from "@leadlens/shared";
 import { useEffect, useRef, useState } from "react";
-import type { OcrProgress } from "../core/ocr-progress";
+import { PREPARING, type OcrProgress } from "../core/ocr-progress";
+import type { CardReading } from "../core/read-card";
 import { readPhoto } from "../ocr";
 import type { Photo } from "../photo";
 import { Icon } from "./Icon";
 import { PhotoPicker } from "./PhotoPicker";
 
-interface PhotoReviewProps {
+interface PhotoReadingProps {
   photo: Photo;
-  onRead: (fields: ContactFields) => void;
-  onEnterByHand: () => void;
+  onRead: (reading: CardReading) => void;
+  /** Given only when the card was not found, so cropping by hand may help. */
+  onAdjust?: () => void;
   onRetake: () => void;
   onPick: (photo: Photo) => void;
   onCancel: () => void;
 }
 
-/** Shows the photo before it is read, then the reading progress. */
-export function PhotoReview(props: PhotoReviewProps) {
-  const { photo, onRead, onEnterByHand, onRetake, onPick, onCancel } = props;
-  const [progress, setProgress] = useState<OcrProgress | null>(null);
+/** Reads the photo as soon as it is shown. The other buttons appear if that stops or fails. */
+export function PhotoReading(props: PhotoReadingProps) {
+  const { photo, onRead, onAdjust, onRetake, onPick, onCancel } = props;
+  const [progress, setProgress] = useState<OcrProgress | null>(PREPARING);
   const [error, setError] = useState("");
   const [pickerError, setPickerError] = useState("");
   const reading = useRef<AbortController>(undefined);
 
-  useEffect(() => () => reading.current?.abort(), []);
+  useEffect(() => {
+    void read();
+    return () => reading.current?.abort();
+    // Only a new photo starts a new reading, not a new onRead function.
+  }, [photo]);
 
   async function read() {
     const controller = new AbortController();
     reading.current = controller;
     setError("");
     setPickerError("");
+    setProgress(PREPARING);
     try {
-      const fields = await readPhoto(photo.canvas, setProgress, controller.signal);
-      if (!controller.signal.aborted) onRead(fields);
+      const result = await readPhoto(photo, setProgress, controller.signal);
+      if (!controller.signal.aborted) onRead(result);
     } catch (reason) {
       if (controller.signal.aborted) return;
       console.error("Reading the photo failed.", reason);
       setProgress(null);
       setError(
-        "Could not read text from this photo. The first scan needs an internet connection to download the text reader. Try again, or enter the details by hand.",
+        "Could not read text from this photo. The first scan needs an internet connection to download the text reader. Try again, or take a clearer photo.",
       );
     }
   }
@@ -55,9 +61,11 @@ export function PhotoReview(props: PhotoReviewProps) {
   return (
     <div className="fade space-y-5">
       <div>
-        <h1>Check the photo</h1>
+        <h1>{progress ? "Reading the card" : "Read this photo?"}</h1>
         <p className="mt-1.5 text-[0.9375rem] text-muted">
-          Make sure the text is sharp. A sideways card is fine.
+          {photo.card
+            ? "The card was found and cropped for you."
+            : "No clear card edges, so everything here is read."}
         </p>
       </div>
       <img
@@ -104,9 +112,6 @@ export function PhotoReview(props: PhotoReviewProps) {
               <Icon name="aperture" className="size-5" strokeWidth={2.2} />
               Read photo
             </button>
-            <button type="button" className="btn min-h-14" onClick={onEnterByHand}>
-              Enter by hand
-            </button>
           </div>
           <div className="flex flex-wrap gap-3">
             <button type="button" className="btn flex-1" onClick={onRetake}>
@@ -119,6 +124,11 @@ export function PhotoReview(props: PhotoReviewProps) {
             Cancel
           </button>
         </div>
+      )}
+      {onAdjust && (
+        <button type="button" className="btn btn-quiet w-full" onClick={onAdjust}>
+          Adjust crop
+        </button>
       )}
     </div>
   );

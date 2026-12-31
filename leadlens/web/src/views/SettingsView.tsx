@@ -206,7 +206,7 @@ const SCANNING_ITEMS: ReadonlyArray<{ icon: IconName; num: string; title: string
     icon: "eye",
     num: "03",
     title: "Tips for accurate reads",
-    body: "Use sharp, evenly lit, upright photos in English. LeadLens automatically adapts the crop frame for landscape cards and portrait badges.",
+    body: "Use sharp, evenly lit photos of English text. Lay the card on a darker surface so LeadLens can find and crop it for you.",
   },
 ];
 

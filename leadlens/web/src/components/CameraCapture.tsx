@@ -1,38 +1,28 @@
 import { useEffect, useRef, useState } from "react";
 import { cameraErrorMessage } from "../core/camera-error";
-import {
-  centredCardRect,
-  DEFAULT_CROP_SCALE,
-  detectOrientation,
-  flipOrientation,
-  ratioForOrientation,
-  type Orientation,
-} from "../core/crop";
+import { focusContinuously, openSharpestStream, takeStill, type StillCamera } from "../core/camera";
+import { adaptiveCropRatio, centredCardRect, DEFAULT_CROP_SCALE } from "../core/crop";
 import type { Size } from "../core/image";
-import { photoFromVideo, type Photo } from "../photo";
+import { MAX_PHOTO_EDGE, photoFromFile, photoFromVideo, type Photo } from "../photo";
 import { CropFrame } from "./CropFrame";
 import { Icon } from "./Icon";
 import { PhotoPicker } from "./PhotoPicker";
 
 interface CameraCaptureProps {
-  onCapture: (photo: Photo) => void;
-  /** A photo opened from a file, which has not been cropped yet. */
-  onPick: (photo: Photo) => void;
+  /** Called with a photo taken here or opened from a file. */
+  onPhoto: (photo: Photo) => void;
   onCancel: () => void;
 }
 
-export function CameraCapture({ onCapture, onPick, onCancel }: CameraCaptureProps) {
+export function CameraCapture({ onPhoto, onCancel }: CameraCaptureProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [attempt, setAttempt] = useState(0);
   // Replaced once the video reports its real size, and again when the phone is turned.
   const [frame, setFrame] = useState<Size>({ width: 4, height: 3 });
-  const [manualOrientation, setManualOrientation] = useState<Orientation | null>(null);
   const [ready, setReady] = useState(false);
+  const [capturing, setCapturing] = useState(false);
   const [error, setError] = useState("");
   const [pickerError, setPickerError] = useState("");
-
-  const orientation = manualOrientation ?? detectOrientation(frame);
-  const ratio = ratioForOrientation(orientation);
 
   useEffect(() => {
     let stream: MediaStream | undefined;
@@ -52,6 +42,7 @@ export function CameraCapture({ onCapture, onPick, onCancel }: CameraCaptureProp
         // Fires when the camera is unplugged or its permission is withdrawn.
         opened.getVideoTracks()[0]?.addEventListener("ended", () => fail("AbortError"));
         if (videoRef.current) videoRef.current.srcObject = opened;
+        for (const track of opened.getVideoTracks()) void focusContinuously(track);
       },
       (reason: unknown) => fail(reason instanceof Error ? reason.name : ""),
     );
@@ -62,22 +53,27 @@ export function CameraCapture({ onCapture, onPick, onCancel }: CameraCaptureProp
     };
   }, [attempt]);
 
-  function capture() {
-    if (!videoRef.current) return;
+  async function capture() {
+    const video = videoRef.current;
+    if (!video || capturing) return;
+    setCapturing(true);
     try {
-      onCapture(photoFromVideo(videoRef.current, ratio));
-    } catch {
-      setError("The photo could not be taken. Try again, or choose a photo instead.");
+      const photo = await takePhoto(video);
+      // Skip the photo if the user has left the camera meanwhile.
+      if (videoRef.current) onPhoto(photo);
+    } catch (reason) {
+      console.error("Taking the photo failed.", reason);
+      if (videoRef.current) {
+        setError("The photo could not be taken. Try again, or choose a photo instead.");
+      }
+    } finally {
+      setCapturing(false);
     }
   }
 
   function updateFrame() {
     const { videoWidth = 0, videoHeight = 0 } = videoRef.current ?? {};
     if (videoWidth && videoHeight) setFrame({ width: videoWidth, height: videoHeight });
-  }
-
-  function rotateGuide() {
-    setManualOrientation(flipOrientation(orientation));
   }
 
   function retry() {
@@ -110,7 +106,7 @@ export function CameraCapture({ onCapture, onPick, onCancel }: CameraCaptureProp
           <button type="button" className="btn btn-primary flex-1" onClick={retry}>
             Try again
           </button>
-          <PhotoPicker label="Choose photo" onPick={onPick} onError={setPickerError} />
+          <PhotoPicker label="Choose photo" onPick={onPhoto} onError={setPickerError} />
         </div>
         <button type="button" className="btn btn-quiet w-full" onClick={onCancel}>
           Back to Scan
@@ -125,13 +121,15 @@ export function CameraCapture({ onCapture, onPick, onCancel }: CameraCaptureProp
         <div>
           <h1>Take a photo</h1>
           <p role="status" className="mt-1 text-[0.9375rem]">
-            {ready
-              ? "Fit the card or badge inside the frame and hold steady."
-              : "Starting camera. Allow access if your browser asks."}
+            {capturing
+              ? "Hold steady."
+              : ready
+                ? "Fill the frame with the card or badge. Sideways is fine."
+                : "Starting camera. Allow access if your browser asks."}
           </p>
         </div>
       </div>
-      <CropFrame image={frame} rect={centredCardRect(frame, DEFAULT_CROP_SCALE, ratio)}>
+      <CropFrame image={frame} rect={centredCardRect(frame, DEFAULT_CROP_SCALE, adaptiveCropRatio(frame))}>
         <video
           ref={videoRef}
           aria-label="Camera view"
@@ -152,30 +150,15 @@ export function CameraCapture({ onCapture, onPick, onCancel }: CameraCaptureProp
           </div>
         )}
       </CropFrame>
-      <div className="flex items-center justify-between gap-2 text-sm text-muted">
-        <span className="inline-flex items-center gap-2 rounded-full border border-hairline bg-panel px-3 py-1 font-semibold">
-          <span className="size-2 rounded-full bg-lime-frame" />
-          {orientation === "portrait" ? "Portrait frame" : "Landscape frame"}
-          {!manualOrientation && " (auto)"}
-        </span>
-        <button
-          type="button"
-          className="btn btn-quiet min-h-9 gap-1.5 px-2.5 text-sm"
-          onClick={rotateGuide}
-        >
-          <Icon name="rotateCw" className="size-4" />
-          Rotate guide
-        </button>
-      </div>
       <div className="flex gap-3">
         <button
           type="button"
           className="btn btn-primary flex-1"
-          disabled={!ready}
+          disabled={!ready || capturing}
           onClick={capture}
         >
           <Icon name="aperture" />
-          Capture
+          {capturing ? "Capturing..." : "Capture"}
         </button>
         <button type="button" className="btn" onClick={onCancel}>
           Cancel
@@ -189,15 +172,21 @@ async function openRearCamera(): Promise<MediaStream> {
   // Browsers hide mediaDevices on plain HTTP, for example a phone testing over the LAN.
   if (!window.isSecureContext) throw new DOMException("", "InsecureContextError");
   if (!navigator.mediaDevices?.getUserMedia) throw new DOMException("", "NotSupportedError");
-  return navigator.mediaDevices.getUserMedia({
-    audio: false,
-    // "ideal" still opens a laptop webcam when there is no rear camera.
-    video: {
-      facingMode: { ideal: "environment" },
-      width: { ideal: 1920 },
-      height: { ideal: 1080 },
-    },
-  });
+  return openSharpestStream((constraints) => navigator.mediaDevices.getUserMedia(constraints));
+}
+
+/** A real photo opened like a chosen file where the browser can take one, else a video frame. */
+async function takePhoto(video: HTMLVideoElement): Promise<Photo> {
+  const track = (video.srcObject as MediaStream | null)?.getVideoTracks()[0];
+  const { ImageCapture } = window as { ImageCapture?: new (track: MediaStreamTrack) => StillCamera };
+  if (track?.readyState === "live" && ImageCapture) {
+    const still = await takeStill(new ImageCapture(track));
+    const photo = still && (await photoFromFile(still).catch(() => null));
+    // Some cameras return a still smaller than their own video.
+    const videoEdge = Math.min(MAX_PHOTO_EDGE, Math.max(video.videoWidth, video.videoHeight));
+    if (photo && Math.max(photo.canvas.width, photo.canvas.height) >= videoEdge) return photo;
+  }
+  return photoFromVideo(video);
 }
 
 function stopStream(stream: MediaStream): void {
