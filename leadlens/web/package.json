@@ -8,6 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
+    "ocr-check": "node scripts/ocr-check.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

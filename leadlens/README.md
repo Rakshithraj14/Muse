@@ -52,6 +52,18 @@ from the jsDelivr CDN the first time a card is read, so the first scan needs an
 internet connection. The service worker does not cache these files, so later
 offline scans are not guaranteed. Hosting them with the app is still to do.
 
+Before reading, the photo is cropped to a card-shaped frame: the on-screen guide in the
+camera, or a frame you place yourself for a chosen photo. The crop is then turned into
+high-contrast grayscale, and enlarged if it is small. "Use whole photo" skips the crop,
+which suits badges that are not card-shaped.
+
+To see what is read from a photo without opening the app, give the path and, if
+needed, the card's region in pixels (`x y width height`):
+
+```sh
+npm run ocr-check -w web -- path/to/photo.jpg 0 300 1200 750
+```
+
 Only English text is recognised. Blurred, tilted or heavily styled cards read poorly.
 
 ## Photo storage
