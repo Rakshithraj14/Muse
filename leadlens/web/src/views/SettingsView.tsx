@@ -5,6 +5,10 @@ import { CompanyProfilePanel } from "../components/CompanyProfilePanel";
 import { Icon, type IconName } from "../components/Icon";
 import { PlansPanel } from "../components/PlansPanel";
 import { Segmented } from "../components/Segmented";
+import { ShareBar } from "../components/ShareBar";
+import { SocialLinks } from "../components/SocialLinks";
+import { SITE_URL } from "../core/landing-content";
+import { LEADLENS_SHARE_MESSAGE, LEADLENS_SHARE_TITLE } from "../core/social";
 import { downloadCsv, leadStore, useEvents, useLeads } from "../leads";
 import { useRoute } from "../route";
 import { useSyncStatus } from "../sync";
@@ -175,6 +179,24 @@ function GeneralTab() {
           </div>
         </div>
       </section>
+
+      <section className="space-y-3">
+        <h2>Share LeadLens</h2>
+        <div className="panel space-y-4">
+          <p className="rounded-[18px] border border-hairline bg-input px-4 py-3 text-[0.9375rem] leading-relaxed text-body">
+            {LEADLENS_SHARE_MESSAGE}
+          </p>
+          <ShareBar
+            title={LEADLENS_SHARE_TITLE}
+            message={LEADLENS_SHARE_MESSAGE}
+            url={SITE_URL}
+            includeReddit
+            ariaLabel="Share LeadLens"
+          />
+        </div>
+      </section>
+
+      <SocialLinks variant="settings" />
 
       <section className="space-y-3">
         <h2>Danger zone</h2>

@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Brackets } from "../components/Brackets";
 import { Icon } from "../components/Icon";
-import { LANDING_FAQS, LANDING_FEATURES } from "../core/landing-content";
+import { ShareBar } from "../components/ShareBar";
+import { SocialLinks } from "../components/SocialLinks";
+import { LANDING_FAQS, LANDING_FEATURES, SITE_URL } from "../core/landing-content";
+import { LEADLENS_SHARE_MESSAGE, LEADLENS_SHARE_TITLE } from "../core/social";
 
 const SAMPLE_FIELDS = [
   { id: "name", label: "Meera Nair", sub: "Buying manager" },
@@ -113,8 +116,35 @@ export function LandingView() {
         </div>
       </section>
 
-      <footer className="flex flex-col items-start justify-between gap-3 border-t border-hairline pt-6 text-[0.875rem] text-muted sm:flex-row sm:items-center">
-        <p>LeadLens — Business card &amp; event badge scanner. Free tier stored locally on your device.</p>
+      <section aria-labelledby="share-heading" className="space-y-6">
+        <div className="space-y-2">
+          <p className="text-[0.75rem] font-bold tracking-[0.06em] text-muted uppercase">
+            Spread the word
+          </p>
+          <h2 id="share-heading" className="text-[1.75rem] leading-[1.1] tracking-[-0.025em] sm:text-[2.125rem]">
+            Share LeadLens
+          </h2>
+        </div>
+
+        <div className="panel space-y-4">
+          <p className="max-w-[42rem] rounded-[18px] border border-hairline bg-input px-4 py-3 text-[0.9375rem] leading-relaxed text-body">
+            {LEADLENS_SHARE_MESSAGE}
+          </p>
+          <ShareBar
+            title={LEADLENS_SHARE_TITLE}
+            message={LEADLENS_SHARE_MESSAGE}
+            url={SITE_URL}
+            includeReddit
+            ariaLabel="Share LeadLens"
+          />
+        </div>
+      </section>
+
+      <footer className="flex flex-col items-start justify-between gap-4 border-t border-hairline pt-6 text-[0.875rem] text-muted sm:flex-row sm:items-center">
+        <div className="space-y-3">
+          <p>LeadLens — Business card &amp; event badge scanner. Free tier stored locally on your device.</p>
+          <SocialLinks variant="footer" />
+        </div>
         <div className="flex items-center gap-4 font-semibold">
           <a href="#/scan" className="transition-colors hover:text-text">
             Scan
