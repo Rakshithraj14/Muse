@@ -7,6 +7,7 @@ import { LeadForm } from "../components/LeadForm";
 import { PhotoCrop } from "../components/PhotoCrop";
 import { PhotoPicker } from "../components/PhotoPicker";
 import { PhotoReading } from "../components/PhotoReading";
+import { SpaceSwitcher } from "../components/team/SpaceSwitcher";
 import {
   accountCacheKey,
   beginAccountRead,
@@ -31,9 +32,20 @@ import { ApiError } from "../core/sync/api-client";
 import { eventStore, leadStore, titleOf } from "../leads";
 import { createThumbnail, withoutCard, type Photo } from "../photo";
 import { sync, useSyncStatus } from "../sync";
+import { team, useTeam } from "../team";
 
 function countFoundFields(fields: LeadFields, typed: Partial<LeadFields>): number {
   return CONTACT_KEYS.filter((key) => fields[key].trim() && !(key in typed)).length;
+}
+
+function shareWithTeam(leadId: string, name: string): string {
+  try {
+    team!.share([leadId]);
+    return `${name} gets it as soon as it is synced.`;
+  } catch (error) {
+    console.warn("The lead could not be noted for sharing.", error);
+    return `It could not be shared with ${name}, because browser storage is full.`;
+  }
 }
 
 function suggestedEventId(): string | null {
@@ -63,6 +75,7 @@ export function ScanView() {
   const [pickerError, setPickerError] = useState("");
   const [status, setStatus] = useState("");
   const [hint, setHint] = useState("");
+  const activeTeam = useTeam()?.active ?? null;
   const account = useSyncStatus();
   const user = account?.user ?? null;
   const token = user && sync ? sync.getToken() : null;
@@ -256,12 +269,12 @@ export function ScanView() {
     closeDraft();
     setCardText("");
     setPasting(false);
-    if (updated) return setStatus(`${titleOf(updated)} was updated.`);
-    setStatus(
-      photo && !lead.thumbnail
+    const saved = updated
+      ? `${titleOf(updated)} was updated.`
+      : photo && !lead.thumbnail
         ? "Lead saved on this device, without its photo because photo storage is full."
-        : "Lead saved on this device.",
-    );
+        : "Lead saved on this device.";
+    setStatus(activeTeam ? `${saved} ${shareWithTeam(lead.id, activeTeam.name)}` : saved);
   }
 
   const crop = adjusting && adjustable && (
@@ -383,6 +396,7 @@ export function ScanView() {
 
   return (
     <div key="start" className="fade space-y-4 sm:space-y-5">
+      <SpaceSwitcher prefix="Saving to" stays />
       <div className="flex items-end justify-between gap-3">
         <div>
           <h1>Scan</h1>
@@ -413,7 +427,7 @@ export function ScanView() {
           </span>
           <div className="flex items-center gap-1">
             <a
-              href="#/leads"
+              href={activeTeam ? "#/team" : "#/leads"}
               className="inline-flex min-h-11 items-center gap-1 rounded-full px-3 text-sm font-bold text-success hover:bg-success/15"
             >
               View leads

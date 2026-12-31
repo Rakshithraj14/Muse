@@ -6,12 +6,15 @@ import { UnreadableNotice } from "./components/UnreadableNotice";
 import { useLeads } from "./leads";
 import { useRoute, type Page } from "./route";
 import { useSyncStatus } from "./sync";
+import { useTeam } from "./team";
 import { AnalyticsView } from "./views/AnalyticsView";
 import { EventsView } from "./views/EventsView";
+import { JoinView } from "./views/JoinView";
 import { LandingView } from "./views/LandingView";
 import { LeadsView } from "./views/LeadsView";
 import { ScanView } from "./views/ScanView";
 import { SettingsView } from "./views/SettingsView";
+import { TeamView } from "./views/TeamView";
 
 const NAV: ReadonlyArray<{ hash: Page; label: string; icon: IconName }> = [
   { hash: "#/leads", label: "Leads", icon: "list" },
@@ -27,6 +30,8 @@ const VIEWS = {
   "#/leads": LeadsView,
   "#/events": EventsView,
   "#/analytics": AnalyticsView,
+  "#/team": TeamView,
+  "#/join": JoinView,
   "#/scan": ScanView,
   "#/settings": SettingsView,
   "#/card": CardSettings,
@@ -38,9 +43,11 @@ export function App() {
   const hasLeads = useLeads().length > 0;
   // The start page introduces the app until the first lead is saved, then opens Scan.
   const page = requested === "#/" && hasLeads ? "#/scan" : requested;
-  // Events and Stats live under the Leads section; Card and Plans live under Settings.
+  const leadsHref = useTeam()?.active ? "#/team" : "#/leads";
+  const hrefOf = (hash: Page) => (hash === "#/leads" ? leadsHref : hash);
+  // Events, Stats and the team live under the Leads section; Card and Plans live under Settings.
   const section =
-    page === "#/events" || page === "#/analytics"
+    page === "#/events" || page === "#/analytics" || page === "#/team"
       ? "#/leads"
       : page === "#/card" || page === "#/plans"
         ? "#/settings"
@@ -70,7 +77,7 @@ export function App() {
               {NAV.map(({ hash, label, icon }) => (
                 <li key={hash}>
                   <a
-                    href={hash}
+                    href={hrefOf(hash)}
                     aria-current={section === hash ? "page" : undefined}
                     className="flex h-10 items-center gap-2 rounded-full px-5 text-[0.875rem] font-semibold text-nav-dock-ink transition-[background-color,color,transform] duration-150 hover:text-[#f5f7f0] active:scale-[0.97] aria-[current=page]:bg-accent aria-[current=page]:font-bold aria-[current=page]:text-on-accent"
                   >
@@ -89,7 +96,7 @@ export function App() {
       <main
         key={page}
         className={`fade mx-auto pt-3 pr-[max(1rem,env(safe-area-inset-right))] pb-[calc(6.25rem+env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] sm:px-6 sm:pt-8 sm:pb-16 ${
-          page === "#/" ? "max-w-[75rem]" : "max-w-[44rem]"
+          page === "#/" ? "max-w-[75rem]" : page === "#/team" ? "max-w-[64rem]" : "max-w-[44rem]"
         }`}
       >
         <UnreadableNotice />
@@ -106,7 +113,7 @@ export function App() {
           {NAV.map(({ hash, label, icon }) => (
             <li key={hash} className="flex-1">
               <a
-                href={hash}
+                href={hrefOf(hash)}
                 aria-current={section === hash ? "page" : undefined}
                 className="flex h-12 w-full items-center justify-center gap-2 rounded-full px-3 text-[0.875rem] font-semibold text-nav-dock-ink transition-[background-color,color,transform] duration-200 hover:text-[#f5f7f0] active:scale-[0.95] aria-[current=page]:bg-accent aria-[current=page]:font-extrabold aria-[current=page]:text-on-accent"
               >
