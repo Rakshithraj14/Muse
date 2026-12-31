@@ -127,7 +127,7 @@ export function LandingView() {
         </div>
 
         <div className="panel space-y-4">
-          <p className="max-w-[42rem] rounded-[18px] border border-hairline bg-input px-4 py-3 text-[0.9375rem] leading-relaxed text-body">
+          <p className="max-w-[42rem] rounded-[18px] border border-hairline bg-input px-4 py-3 text-[0.9375rem] leading-relaxed text-pretty text-body">
             {LEADLENS_SHARE_MESSAGE}
           </p>
           <ShareBar
@@ -140,19 +140,19 @@ export function LandingView() {
         </div>
       </section>
 
-      <footer className="flex flex-col items-start justify-between gap-4 border-t border-hairline pt-6 text-[0.875rem] text-muted sm:flex-row sm:items-center">
+      <footer className="flex flex-col items-start justify-between gap-3 border-t border-hairline pt-6 text-[0.875rem] text-muted sm:flex-row sm:items-center sm:gap-4">
         <div className="space-y-3">
-          <p>LeadLens — Business card &amp; event badge scanner. Free tier stored locally on your device.</p>
+          <p className="text-pretty">LeadLens: business card and event badge scanner. Free tier stored locally on your device.</p>
           <SocialLinks variant="footer" />
         </div>
-        <div className="flex items-center gap-4 font-semibold">
-          <a href="#/scan" className="transition-colors hover:text-text">
+        <div className="flex items-center gap-1 font-semibold sm:gap-2">
+          <a href="#/scan" className="inline-flex min-h-11 items-center rounded-full px-2.5 transition-colors hover:text-text">
             Scan
           </a>
-          <a href="#/leads" className="transition-colors hover:text-text">
+          <a href="#/leads" className="inline-flex min-h-11 items-center rounded-full px-2.5 transition-colors hover:text-text">
             Leads
           </a>
-          <a href="#/settings" className="transition-colors hover:text-text">
+          <a href="#/settings" className="inline-flex min-h-11 items-center rounded-full px-2.5 transition-colors hover:text-text">
             Settings
           </a>
         </div>
@@ -254,7 +254,7 @@ function ExampleScan() {
           <button
             type="button"
             onClick={replayScan}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/15 bg-white/8 px-3 py-1 text-[0.75rem] font-bold text-[#f5f7f0] transition-[background-color,transform] duration-150 hover:bg-white/16 active:scale-95"
+            className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-full border border-white/15 bg-white/8 px-3.5 text-[0.75rem] font-bold text-[#f5f7f0] transition-[background-color,transform] duration-150 hover:bg-white/16 active:scale-95"
           >
             <Icon name="rotateCw" className="size-3.5" strokeWidth={2.2} />
             Replay scan

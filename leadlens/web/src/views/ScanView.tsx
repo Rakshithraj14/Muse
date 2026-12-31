@@ -356,7 +356,7 @@ export function ScanView() {
   }
 
   return (
-    <div key="start" className="fade space-y-5">
+    <div key="start" className="fade space-y-4 sm:space-y-5">
       <div className="flex items-end justify-between gap-3">
         <div>
           <h1>Scan</h1>
@@ -388,14 +388,14 @@ export function ScanView() {
           <div className="flex items-center gap-1">
             <a
               href="#/leads"
-              className="inline-flex min-h-9 items-center gap-1 rounded-full px-3 text-sm font-bold text-success hover:bg-success/15"
+              className="inline-flex min-h-11 items-center gap-1 rounded-full px-3 text-sm font-bold text-success hover:bg-success/15"
             >
               View leads
               <Icon name="arrowRight" className="size-4" strokeWidth={2.2} />
             </a>
             <button
               type="button"
-              className="icon-btn size-9"
+              className="icon-btn"
               aria-label="Dismiss message"
               onClick={() => setStatus("")}
             >
@@ -439,7 +439,7 @@ export function ScanView() {
       <div className="grid grid-cols-2 gap-3">
         <button
           type="button"
-          className="panel panel-interactive flex cursor-pointer items-center gap-3 rounded-[22px] p-4 text-left"
+          className="panel panel-interactive flex cursor-pointer flex-col items-start gap-2.5 rounded-[22px] p-3.5 text-left sm:flex-row sm:items-center sm:gap-3 sm:p-4"
           aria-expanded={pasting}
           onClick={() => setPasting(!pasting)}
         >
@@ -447,21 +447,21 @@ export function ScanView() {
             <Icon name="clipboard" className="size-4.5" strokeWidth={2} />
           </span>
           <span className="min-w-0">
-            <span className="block text-[0.875rem] font-bold text-text">Paste text</span>
+            <span className="block text-[0.9375rem] leading-snug font-bold text-text">Paste text</span>
             <span className="block text-[0.75rem] text-muted">Card or email</span>
           </span>
         </button>
 
         <button
           type="button"
-          className="panel panel-interactive flex cursor-pointer items-center gap-3 rounded-[22px] p-4 text-left"
+          className="panel panel-interactive flex cursor-pointer flex-col items-start gap-2.5 rounded-[22px] p-3.5 text-left sm:flex-row sm:items-center sm:gap-3 sm:p-4"
           onClick={enterByHand}
         >
           <span className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-panel-subtle text-text">
             <Icon name="pencil" className="size-4.5" strokeWidth={2} />
           </span>
           <span className="min-w-0">
-            <span className="block text-[0.875rem] font-bold text-text">Enter by hand</span>
+            <span className="block text-[0.9375rem] leading-snug font-bold text-text">Enter by hand</span>
             <span className="block text-[0.75rem] text-muted">Manual entry</span>
           </span>
         </button>
@@ -475,7 +475,7 @@ export function ScanView() {
             </label>
             <button
               type="button"
-              className="icon-btn size-9"
+              className="icon-btn -mr-1.5"
               aria-label="Close paste text"
               onClick={() => setPasting(false)}
             >
@@ -520,13 +520,13 @@ export function ScanView() {
 /** Single universal viewfinder accepting both landscape cards and upright badges. */
 function AdaptiveViewfinder() {
   return (
-    <div className="viewfinder flex aspect-[16/10.4] items-center justify-center">
-      <div className="absolute top-3.5 left-4 z-10 inline-flex items-center gap-1.5 rounded-full bg-white/10 px-2.5 py-1 text-[0.6875rem] font-bold tracking-[0.06em] text-[#e8ece0] uppercase backdrop-blur-sm">
+    <div className="viewfinder flex aspect-[16/9.2] items-center justify-center sm:aspect-[16/10.4]">
+      <div className="absolute top-3 left-3.5 z-10 inline-flex items-center gap-1.5 rounded-full bg-white/10 px-2.5 py-1 text-[0.6875rem] font-bold tracking-[0.06em] text-[#e8ece0] uppercase backdrop-blur-sm">
         <span aria-hidden="true" className="size-1.5 rounded-full bg-lime-frame" />
         Auto · Card, Badge, QR
       </div>
 
-      <Brackets className="inset-4 top-11 sm:inset-5 sm:top-12" />
+      <Brackets className="inset-4 top-12 sm:inset-5 sm:top-13" />
       <div aria-hidden="true" className="scan-sweep" />
 
       {/* Subtle upright badge outline overlapping the landscape card outline */}
@@ -616,7 +616,7 @@ function AiReviewCard({
         <p className="min-w-0 flex-1 text-[0.875rem] text-body">
           Upgrade to review cards with AI and score fit automatically.
         </p>
-        <a href="#/plans" className="btn min-h-10 px-4 text-xs">
+        <a href="#/plans" className="btn min-h-11 px-4 text-xs">
           View plans
         </a>
       </div>
@@ -634,7 +634,7 @@ function AiReviewCard({
         </div>
         <button
           type="button"
-          className="btn min-h-10 px-4 text-xs"
+          className="btn min-h-11 px-4 text-xs"
           disabled={busy || (quota !== null && remaining === 0)}
           onClick={onRun}
         >

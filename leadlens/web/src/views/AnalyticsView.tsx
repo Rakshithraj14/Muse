@@ -73,15 +73,18 @@ export function AnalyticsView() {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+      <div className="space-y-3 sm:flex sm:items-end sm:justify-between sm:gap-3 sm:space-y-0">
         <SectionTabs current="Stats" />
-        <span className="chip border-hairline bg-panel text-muted">
-          <span
-            aria-hidden="true"
-            className={`size-2 rounded-full ${statsSource === "cloud" ? "bg-accent" : "bg-success"}`}
-          />
-          {statsSource === "cloud" ? "Synced account" : "On this device"}
-        </span>
+        <div className="flex items-center justify-between gap-3 sm:justify-end">
+          <span className="text-[0.875rem] font-semibold text-muted sm:hidden">Overview</span>
+          <span className="chip border-hairline bg-panel text-muted">
+            <span
+              aria-hidden="true"
+              className={`size-2 rounded-full ${statsSource === "cloud" ? "bg-accent" : "bg-success"}`}
+            />
+            {statsSource === "cloud" ? "Synced account" : "On this device"}
+          </span>
+        </div>
       </div>
 
       {/* Hero KPI row */}
@@ -227,7 +230,7 @@ export function AnalyticsView() {
           <h2>By event</h2>
           <button
             type="button"
-            className="btn min-h-9 px-3.5 text-xs"
+            className="btn min-h-11 px-4 text-[0.8125rem]"
             disabled={leads.length === 0}
             onClick={() => downloadCsv(leads, events)}
           >
@@ -240,16 +243,16 @@ export function AnalyticsView() {
         ) : (
           <ul className="divide-y divide-hairline">
             {stats.byEvent.map((item) => (
-              <li key={item.eventId ?? "none"} className="flex items-center justify-between gap-3 py-2.5">
+              <li key={item.eventId ?? "none"} className="flex items-center justify-between gap-3">
                 <a
                   href={leadsLink(item.eventId)}
-                  className="min-w-0 flex-1 truncate font-semibold text-text hover:text-accent-text"
+                  className="flex min-h-11 min-w-0 flex-1 items-center gap-3 py-2 font-semibold text-text hover:text-accent-text"
                 >
-                  {item.eventName}
+                  <span className="min-w-0 flex-1 truncate">{item.eventName}</span>
+                  <span className="shrink-0 rounded-full bg-pill px-2.5 py-0.5 text-[0.8125rem] font-bold text-text tabular-nums">
+                    {item.count}
+                  </span>
                 </a>
-                <span className="rounded-full bg-pill px-2.5 py-0.5 text-[0.8125rem] font-bold text-text tabular-nums">
-                  {item.count}
-                </span>
               </li>
             ))}
           </ul>
@@ -268,7 +271,7 @@ export function AnalyticsView() {
                 : "Accounts are turned off on this build. Sign in when enabled to test HubSpot, Zoho and Sheets adapters."}
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="grid grid-cols-3 gap-2 sm:flex sm:flex-wrap">
           {(
             [
               { id: "hubspot", label: "HubSpot" },
@@ -279,7 +282,7 @@ export function AnalyticsView() {
             <button
               key={id}
               type="button"
-              className="btn min-h-10 px-4 text-xs"
+              className="btn min-h-11 px-2.5 text-[0.8125rem] sm:px-4"
               disabled={!user || leads.length === 0 || pushing !== null}
               onClick={() => pushCrm(id)}
             >
