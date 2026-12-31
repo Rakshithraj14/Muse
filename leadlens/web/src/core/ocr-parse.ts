@@ -1,21 +1,59 @@
 import type { ContactFields } from "@leadlens/shared";
+import { confidenceIn, median, type OcrLine } from "./ocr-lines";
+
+/** Turns pasted card text into contact fields. */
+export function parseCardText(raw: string): ContactFields {
+  const fields = parseSegments(
+    splitSegments(raw).map((text) => ({ text, hasContact: false, source: null, size: 1 })),
+  );
+  return { ...fields, company: fields.company || inferCompany(fields) };
+}
 
 /**
- * Turns raw OCR text from a business card into contact fields.
- *
+ * Turns OCR lines into contact fields. Unlike pasted text, these carry how sure the
+ * engine was and how large the print is. The company is only what is printed;
+ * see inferCompany for the fallback.
+ */
+export function parseCardLines(lines: ReadonlyArray<OcrLine>): ContactFields {
+  const heights = lines.map(printHeight);
+  const typical = median(heights) || 1;
+  return parseSegments(
+    lines.flatMap((line, index) =>
+      splitSegments(line.words.map((word) => word.text).join(" ")).map((text) => ({
+        text,
+        hasContact: false,
+        source: line,
+        size: heights[index]! / typical,
+      })),
+    ),
+  );
+}
+
+/** The company's domain as a name, such as "Orbit" from meera@orbit.com, or "". */
+export function inferCompany({ email, website }: Pick<ContactFields, "email" | "website">): string {
+  const host = website.split("/")[0] || email.split("@")[1] || "";
+  // On a company's own ending, such as global.acme, the label before it is not the name.
+  if (!COMMON_ENDING.test(host)) return "";
+  const label = companyDomainLabel(website, email);
+  return label.length < 3 ? "" : label[0]!.toUpperCase() + label.slice(1);
+}
+
+/**
  * Email, phone and website are found by pattern and removed from the text.
  * The lines left over are scored to pick the most likely name and company.
  * A field with no convincing candidate is left empty for the user to fill in.
  */
-export function parseCardText(raw: string): ContactFields {
-  const segments = splitSegments(raw);
-
+function parseSegments(segments: Segment[]): ContactFields {
   const email = extractEmail(segments);
   const website = extractWebsite(segments);
   const phone = extractPhone(segments);
 
   const lines = segments
-    .map((segment): Line => ({ text: cleanLine(segment.text), hasContact: segment.hasContact }))
+    .map(({ text: raw, hasContact, source, size }): Line => {
+      const text = cleanLine(raw);
+      // Measured now, so that an unsure email does not count against the name beside it.
+      return { text, hasContact, size, confidence: source ? confidenceIn(text, [source]) : 100 };
+    })
     .filter((line) => (line.text.match(/\p{L}/gu) ?? []).length >= 3);
 
   const labelledName = findLabelled(lines, /^name\s*[:-]\s*/i);
@@ -33,9 +71,25 @@ interface Segment {
   text: string;
   /** True once an email, phone or website has been taken out of the text. */
   hasContact: boolean;
+  /** The OCR line it came from; null for pasted text. */
+  source: OcrLine | null;
+  /** Print height compared with the card's typical line. */
+  size: number;
 }
 
-type Line = Segment;
+interface Line extends Omit<Segment, "source"> {
+  /** 0 to 100, for the least certain word. */
+  confidence: number;
+}
+
+/** A name or company with a word less certain than this is left out. */
+const MIN_TEXT_CONFIDENCE = 60;
+/** Print this much larger than usual is likely the name or the logo. */
+const LARGE_PRINT = 1.3;
+
+function printHeight({ words }: OcrLine): number {
+  return median(words.map((word) => word.height));
+}
 
 // --- Vocabulary ------------------------------------------------------------
 
@@ -62,7 +116,10 @@ const ADDRESS_WORD_WITH_NUMBER =
   /\b(?:st|park|cross|main|block|phase|towers?|building|plaza|layout|drive|dr|way|court|square|house|plot|unit)\b/i;
 
 const FREE_MAIL =
-  /^(?:gmail|googlemail|yahoo|ymail|outlook|hotmail|live|msn|icloud|me|aol|proton|protonmail|rediffmail|zoho|gmx)$/;
+  /^(?:gmail|googlemail|yahoo|ymail|outlook|hotmail|live|msn|icloud|me|aol|proton|protonmail|rediffmail|zoho|gmx|mail|fastmail|yandex|qq|163|126|rocketmail|btinternet|comcast|verizon|att)$/;
+
+const COMMON_ENDING =
+  /\.(?:com|net|org|io|ai|dev|app|tech|biz|info|co|in|us|uk|de|eu|fr|ca|au|sg|ae|nl|es|it|ch|design|studio|agency)$/;
 
 const SOCIAL_HOST =
   /(?:^|\.)(?:linkedin|facebook|instagram|twitter|x|youtube|t|wa|github)\.(?:com|me|be)$/;
@@ -73,14 +130,13 @@ const NAME_PARTICLE = /^(?:de|da|di|del|la|van|von|der|den|bin|binti|al|el|ibn|d
 
 // --- Splitting and cleaning ------------------------------------------------
 
-function splitSegments(raw: string): Segment[] {
+function splitSegments(raw: string): string[] {
   return raw
     .normalize("NFKC")
     .split(/\r?\n|\t+| {3,}|\s[|•·]\s/)
     .map((part) => part.replace(/\s+/g, " ").trim())
     .flatMap(splitRole)
-    .filter(Boolean)
-    .map((text) => ({ text, hasContact: false }));
+    .filter(Boolean);
 }
 
 /** "Sarah Chen, VP Engineering" and "Director, Acme Corp" hold two fields each. */
@@ -101,6 +157,8 @@ function cleanLine(text: string): string {
     )
     .replace(/^[^\p{L}\p{N}]+/u, "")
     .replace(/[^\p{L}\p{N}.)]+$/u, "")
+    // The full stop of "Limited." goes; the one of "Ltd." stays.
+    .replace(/(?<=\p{L}{5})\.$/u, "")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -225,14 +283,21 @@ function findLabelled(lines: Line[], label: RegExp): string {
 
 function pickName(lines: Line[], email: string, domain: string): number {
   const localPart = email.split("@")[0] ?? "";
-  return pickBest(lines, 3, ({ text, hasContact }, index) => {
+  return pickBest(lines, 3, ({ text, hasContact, confidence, size }, index) => {
+    if (confidence < MIN_TEXT_CONFIDENCE) return 0;
     if (!isNameShaped(text) || ROLE.test(text) || looksLikeAddress(text)) return 0;
 
-    const words = text.replace(HONORIFIC, "").toLowerCase().split(/[\s.]+/);
-    const inEmail = words.some((word) => word.length >= 3 && localPart.includes(word));
+    const words = text.replace(HONORIFIC, "").toLowerCase().split(/[\s.]+/).filter(Boolean);
+    const emailParts = localPart.split(/[^\p{L}]+/u);
+    const inEmail =
+      words.some((word) => word.length >= 3 && localPart.includes(word)) ||
+      words.every((word) => emailParts.includes(word));
 
-    let score = words.filter(Boolean).length >= 2 ? 3 : 1;
+    let score = words.length >= 2 ? 3 : 1;
+    if (isScrap(text)) score -= 2;
     if (inEmail) score += 4;
+    // One large word alone is as likely to be the logo.
+    if (size >= LARGE_PRINT && words.length >= 2) score += 2;
     if (HONORIFIC.test(text)) score += 3;
     const next = lines[index + 1];
     if (next && ROLE.test(next.text)) score += 3;
@@ -246,8 +311,8 @@ function pickName(lines: Line[], email: string, domain: string): number {
 }
 
 function pickCompany(lines: Line[], nameIndex: number, name: string, domain: string): string {
-  const best = pickBest(lines, 3, ({ text }, index) => {
-    if (index === nameIndex || text === name) return 0;
+  const best = pickBest(lines, 3, ({ text, confidence }, index) => {
+    if (index === nameIndex || text === name || confidence < MIN_TEXT_CONFIDENCE) return 0;
     let score = 0;
     if (LEGAL_SUFFIX.test(text)) score += 5;
     if (COMPANY_WORD.test(text)) score += 3;
@@ -263,11 +328,13 @@ function pickCompany(lines: Line[], nameIndex: number, name: string, domain: str
   // No clear signal: a short heading above the contact details is often the logo.
   const firstDetail = lines.findIndex((line) => line.hasContact || looksLikeAddress(line.text));
   const heading = lines.find(
-    ({ text }, index) =>
+    ({ text, confidence }, index) =>
+      confidence >= MIN_TEXT_CONFIDENCE &&
       index !== nameIndex &&
       text !== name &&
       (firstDetail < 0 || index < firstDetail) &&
       isNameShaped(text) &&
+      !isScrap(text) &&
       !ROLE.test(text) &&
       !DEPARTMENT.test(text) &&
       !CREDENTIALS.test(text),
@@ -302,6 +369,11 @@ function isNameShaped(text: string): boolean {
       (word, i) => /^\p{Lu}[\p{L}\p{M}'’.-]*$/u.test(word) || (i > 0 && NAME_PARTICLE.test(word)),
     )
   );
+}
+
+/** Text such as "SE I", which needs more than its shape to count as a name. */
+function isScrap(text: string): boolean {
+  return !/\p{L}{3}/u.test(text);
 }
 
 function looksLikeAddress(text: string): boolean {
