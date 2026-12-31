@@ -9,8 +9,8 @@ LeadLens turns business cards and event badges into leads.
 
 Early development. The web app photographs a card (or opens an image file), reads
 its text on the device and fills in the contact fields for you to check. Leads are
-saved on the device, can be edited, and export as CSV from Settings. The API answers `GET /health`; its `/auth` and `/leads` routes
-return `501 Not Implemented`.
+saved on the device, can be edited, and export as CSV from Settings. The API has Google
+sign-in and syncs leads and events, but it is not deployed and the web app does not use it yet.
 
 ## Layout
 
@@ -18,7 +18,7 @@ return `501 Not Implemented`.
 | --------- | -------------------------------------------------------------- |
 | `web/`    | PWA: React, TypeScript, Vite, Tailwind CSS v4                  |
 | `api/`    | Cloudflare Worker, TypeScript                                  |
-| `shared/` | TypeScript types used by both (`Lead`, `User`, `Workspace`)    |
+| `shared/` | Types used by both, and the Zod schemas of API requests         |
 
 The three folders are npm workspaces with one lockfile.
 
@@ -29,7 +29,11 @@ You need Node.js 22.19 or later. Run these commands from this folder (`leadlens/
 ```sh
 npm install
 npm run dev:web   # http://localhost:5173
-npm run dev:api   # http://localhost:8787, in a second terminal
+
+# In a second terminal. Fill in api/.dev.vars before starting.
+cp api/.dev.vars.example api/.dev.vars
+npm run migrate:local -w api
+npm run dev:api   # http://localhost:8787
 ```
 
 Check the API:
@@ -43,6 +47,35 @@ needs no Cloudflare account.
 
 The camera needs `localhost` or HTTPS. On a phone over plain HTTP on the LAN,
 use "Choose a photo" instead.
+
+## API
+
+Requests and answers are JSON. All routes except `/health` and `/auth/google` need
+`Authorization: Bearer <token>`. Errors look like `{ "error": { "code", "message" } }`.
+
+| Route                                 | What it does                                          |
+| ------------------------------------- | ----------------------------------------------------- |
+| `POST /auth/google`                   | `{ credential }` (Google ID token) to a 7-day session |
+| `GET /auth/me`                        | The signed-in user                                    |
+| `GET /leads?after=&limit=`            | Changes since a cursor, deleted leads included        |
+| `POST /leads`                         | Saves a lead under the id made on the device          |
+| `GET /leads/:id`                      | One lead                                              |
+| `PATCH /leads/:id`                    | Changes some fields; needs `version` and `updatedAt`  |
+| `DELETE /leads/:id?version=`          | Marks the lead as deleted                             |
+
+`/events` has the same five routes. Request bodies are defined in `shared/src/schemas.ts`.
+
+How syncing behaves:
+
+- **Every write can be repeated.** A lost response is no problem; send the request again.
+- **`version`** changes on every write. Send back the last one you saw. An edit of an older
+  copy goes through only if its `updatedAt` is later than the saved one; otherwise the answer
+  is `409` with the saved copy in `current`. So is an edit of an older copy whose
+  `updatedAt` is in the future, and any deletion of an older copy.
+- **`410`** means the record was deleted, and `current` holds it.
+- **Send events before their leads.** A lead in an unknown or deleted event gets `422`.
+- Deleting an event keeps its leads and takes them out of the event.
+- Images are not accepted. `photoKey` and `posterKey` stay null until photo upload exists.
 
 ## Text recognition
 
@@ -97,7 +130,7 @@ photo so contact details still fit in `localStorage`. The CSV export leaves phot
 ```sh
 npm test            # unit tests
 npm run typecheck   # all three packages
-npm run build       # production build in web/dist
+npm run build       # web app in web/dist, API bundle in api/dist (nothing is deployed)
 ```
 
 The service worker only runs in production builds. To try offline use, build and
@@ -105,4 +138,6 @@ then run `npm run preview -w web`.
 
 ## Secrets
 
-Never commit secrets. Put local API values in `api/.dev.vars`, which git ignores.
+Never commit secrets. Put local API values in `api/.dev.vars`, which git ignores;
+`api/.dev.vars.example` lists them. The API refuses to sign anyone in while
+`GOOGLE_CLIENT_ID` or `SESSION_SECRET` is missing.
