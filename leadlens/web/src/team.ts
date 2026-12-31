@@ -46,3 +46,12 @@ export function useTeam(): TeamStatus | null {
   const status = useSyncExternalStore(team?.subscribe ?? noChanges, () => team?.getStatus() ?? null);
   return status?.isAvailable ? status : null;
 }
+
+/** Switches to a workspace, or to the personal space with null. */
+export function selectSpace(workspaceId: string | null): void {
+  try {
+    team?.select(workspaceId);
+  } catch (error) {
+    console.warn("The choice of space could not be stored.", error);
+  }
+}

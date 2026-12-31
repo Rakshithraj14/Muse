@@ -204,6 +204,11 @@ export class TeamStore {
     return this.#call((api, token) => api.readJoinLink(token, code));
   }
 
+  /** Invites for the user, straight from the API. */
+  findInvitations(): Promise<WorkspaceInvitation[]> {
+    return this.#call((api, token) => api.listInvitations(token));
+  }
+
   async joinByLink(code: string): Promise<void> {
     this.#enter(await this.#call((api, token) => api.joinByLink(token, code)));
   }

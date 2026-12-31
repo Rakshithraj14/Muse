@@ -17,7 +17,8 @@ export function AccountPanel() {
   );
 }
 
-function SignIn({ status }: { status: SyncStatus }) {
+/** Also shown to someone who opens a team invite while signed out. */
+export function SignIn({ status }: { status: SyncStatus }) {
   const leadCount = useLeads().length;
   const [isBusy, setIsBusy] = useState(false);
   const [result, setResult] = useState<SignInResult | null>(null);
