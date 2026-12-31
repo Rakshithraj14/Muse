@@ -1,15 +1,16 @@
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import {
   centredCardRect,
-  DEFAULT_CROP_SCALE,
-  detectOrientation,
   flipOrientation,
+  MIN_CROP_SCALE,
   moveRect,
   ratioForOrientation,
   scaleRect,
+  startingFrame,
   type Orientation,
 } from "../core/crop";
-import { cropPhoto, type Photo } from "../photo";
+import { locateCard } from "../core/card-locate";
+import { cropPhoto, grayFromCanvas, type Photo } from "../photo";
 import { CropFrame } from "./CropFrame";
 import { Icon } from "./Icon";
 
@@ -29,11 +30,11 @@ const ARROWS: Record<string, readonly [number, number]> = {
 /** Lets the user place an orientation-aware card or badge frame over a chosen photo. */
 export function PhotoCrop({ photo, onDone, onCancel }: PhotoCropProps) {
   const image = photo.canvas;
-  const detected = detectOrientation(image);
-  const [orientation, setOrientation] = useState<Orientation>(detected);
-  const [scale, setScale] = useState(DEFAULT_CROP_SCALE);
+  const [start] = useState(() => startingFrame(image, locateCard(grayFromCanvas(image))));
+  const [orientation, setOrientation] = useState<Orientation>(start.orientation);
+  const [scale, setScale] = useState(start.scale);
   const ratio = ratioForOrientation(orientation);
-  const [rect, setRect] = useState(() => centredCardRect(image, DEFAULT_CROP_SCALE, ratio));
+  const [rect, setRect] = useState(start.rect);
   const lastPoint = useRef<{ x: number; y: number } | null>(null);
 
   function startDrag(event: PointerEvent<HTMLDivElement>) {
@@ -103,7 +104,7 @@ export function PhotoCrop({ photo, onDone, onCancel }: PhotoCropProps) {
         <span className="inline-flex items-center gap-2 rounded-full border border-hairline bg-panel px-3 py-1 font-semibold">
           <span className="size-2 rounded-full bg-lime-frame" />
           {orientation === "portrait" ? "Portrait frame" : "Landscape frame"}
-          {orientation === detected && " (auto)"}
+          {orientation === start.orientation && " (auto)"}
         </span>
         <button
           type="button"
@@ -125,7 +126,7 @@ export function PhotoCrop({ photo, onDone, onCancel }: PhotoCropProps) {
           id="crop-size-slider"
           type="range"
           className="range-input"
-          min={0.3}
+          min={MIN_CROP_SCALE}
           max={1}
           step={0.01}
           value={scale}

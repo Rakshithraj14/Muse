@@ -4,11 +4,13 @@ import {
   BADGE_RATIO,
   CARD_RATIO,
   centredCardRect,
+  DEFAULT_CROP_SCALE,
   detectOrientation,
   flipOrientation,
   moveRect,
   ratioForOrientation,
   scaleRect,
+  startingFrame,
   toPixels,
 } from "./crop";
 
@@ -107,6 +109,27 @@ describe("toPixels", () => {
       y: 0,
       width: 1,
       height: 1,
+    });
+  });
+});
+
+describe("startingFrame", () => {
+  it("goes around the card, even when it is off centre and nearly as wide as the photo", () => {
+    const card = { x: 27, y: 300, width: 1080, height: 650 };
+    const { orientation, rect } = startingFrame({ width: 1176, height: 1568 }, card);
+    expect(orientation).toBe("landscape");
+    expect(rect.x).toBeLessThanOrEqual(card.x);
+    expect(rect.y).toBeLessThanOrEqual(card.y);
+    expect(rect.x + rect.width).toBeGreaterThanOrEqual(card.x + card.width);
+    expect(rect.y + rect.height).toBeGreaterThanOrEqual(card.y + card.height);
+  });
+
+  it("is in the middle when no card was found", () => {
+    const image = { width: 720, height: 1280 };
+    expect(startingFrame(image, null)).toEqual({
+      orientation: "portrait",
+      scale: DEFAULT_CROP_SCALE,
+      rect: centredCardRect(image, DEFAULT_CROP_SCALE, BADGE_RATIO),
     });
   });
 });

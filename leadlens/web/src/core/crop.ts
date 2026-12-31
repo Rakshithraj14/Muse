@@ -40,6 +40,9 @@ export function flipOrientation(orientation: Orientation): Orientation {
 /** Share of the largest possible frame that is used until the user changes it. */
 export const DEFAULT_CROP_SCALE = 0.92;
 
+/** Smallest frame the user can choose. */
+export const MIN_CROP_SCALE = 0.3;
+
 /** The largest frame of the given shape that fits the image, times `scale`, in the middle. */
 export function centredCardRect(
   image: Size,
@@ -49,6 +52,26 @@ export function centredCardRect(
   const width = Math.min(image.width, image.height * ratio) * scale;
   const height = width / ratio;
   return { x: (image.width - width) / 2, y: (image.height - height) / 2, width, height };
+}
+
+export interface Frame {
+  orientation: Orientation;
+  scale: number;
+  rect: Rect;
+}
+
+/** Where the crop frame starts: around the card if it was found, otherwise in the middle. */
+export function startingFrame(image: Size, card: Rect | null): Frame {
+  const orientation = detectOrientation(card ?? image);
+  const ratio = ratioForOrientation(orientation);
+  if (!card) {
+    const rect = centredCardRect(image, DEFAULT_CROP_SCALE, ratio);
+    return { orientation, scale: DEFAULT_CROP_SCALE, rect };
+  }
+  const largest = centredCardRect(image, 1, ratio);
+  const needed = Math.max(card.width / largest.width, card.height / largest.height);
+  const scale = clamp(needed * 1.03, MIN_CROP_SCALE, 1);
+  return { orientation, scale, rect: scaleRect(card, scale, image, ratio) };
 }
 
 /** Moves the frame, stopping at the image edges. */
