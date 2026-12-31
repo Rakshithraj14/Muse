@@ -131,6 +131,18 @@ export interface CompanyProfile {
   idealCustomer: string;
 }
 
+export type CompanyProfileConfidence = "high" | "medium" | "low";
+
+/** AI-drafted company profile returned by `POST /ai/company-profile`. Never auto-saved. */
+export interface CompanyProfileDraft {
+  company: string;
+  what_they_sell: string;
+  ideal_customer: string;
+  industries: string[];
+  confidence: CompanyProfileConfidence;
+  notes: string;
+}
+
 /** AI scans in the current calendar month (UTC). */
 export interface ScanQuota {
   used: number;

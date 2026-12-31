@@ -1,5 +1,13 @@
 import { z } from "zod";
-import type { Card, CompanyProfile, Lead, LeadEvent, LeadStatus, PaidPlan } from "./index";
+import type {
+  Card,
+  CompanyProfile,
+  CompanyProfileDraft,
+  Lead,
+  LeadEvent,
+  LeadStatus,
+  PaidPlan,
+} from "./index";
 
 /** For the API to use the same copy of Zod as these schemas. */
 export { z };
@@ -53,6 +61,19 @@ export const companyProfileSchema = z.strictObject({
   company: text(200).min(1),
   offering: text(2000).min(1),
   idealCustomer: text(2000),
+});
+
+export const companyProfileLookupSchema = z.strictObject({
+  company: text(200).min(1, "Enter a company name"),
+});
+
+export const companyProfileDraftSchema = z.object({
+  company: text(200).min(1),
+  what_they_sell: text(2000),
+  ideal_customer: text(2000),
+  industries: z.array(text(80).min(1)).max(8),
+  confidence: z.enum(["high", "medium", "low"]),
+  notes: text(1000),
 });
 
 /** First characters in base64 of each image format, from its first bytes. */
@@ -160,4 +181,5 @@ true satisfies Same<LeadFieldsInput, Pick<Lead, keyof LeadFieldsInput>>;
 true satisfies Same<EventFieldsInput, Pick<LeadEvent, keyof EventFieldsInput>>;
 true satisfies Same<z.output<typeof statusSchema>, LeadStatus>;
 true satisfies Same<z.output<typeof companyProfileSchema>, CompanyProfile>;
+true satisfies Same<z.output<typeof companyProfileDraftSchema>, CompanyProfileDraft>;
 true satisfies Same<z.output<typeof cardSchema>, Card>;
