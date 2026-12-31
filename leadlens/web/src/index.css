@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./fonts.css";
 
 /*
   Obsidian + electric lime identity (dark default, intentionally designed light theme).
@@ -415,7 +416,8 @@
   }
 
   .field-materialize-input {
-    animation: lime-flash 900ms var(--ease-out-expo) both;
+    /* Not "both": the last frame would stay and hide the focus ring and hover border. */
+    animation: lime-flash 900ms var(--ease-out-expo) backwards;
   }
 
   .card-lock-flash {
