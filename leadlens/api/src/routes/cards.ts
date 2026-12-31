@@ -1,5 +1,6 @@
 import { cardLeadSchema, cardSchema } from "@leadlens/shared/schemas";
 import { signedIn } from "../auth/session";
+import { renderCardOgHtml, renderMissingCardHtml } from "../cards/og-html";
 import { deleteCard, findCard, findPublicCard, saveCard } from "../cards/store";
 import { saveVisitorLead } from "../cards/visitor-lead";
 import { HttpError, json, readBody } from "../http";
@@ -30,6 +31,26 @@ export const cardRoutes: Route[] = [
       await deleteCard(env.DB, user.id);
       return json({ card: null });
     }),
+  },
+  {
+    // HTML document with Open Graph / Twitter metadata for link previews (WhatsApp, LinkedIn, etc.).
+    method: "GET",
+    path: "/c/:slug",
+    handler: async ({ request, env, params }) => {
+      const slug = (params.slug ?? "").toLowerCase();
+      const found = await findPublicCard(env.DB, slug);
+      if (!found) {
+        return new Response(renderMissingCardHtml(), {
+          status: 404,
+          headers: { "Content-Type": "text/html; charset=utf-8" },
+        });
+      }
+      const canonical = new URL(`/c/${encodeURIComponent(found.card.slug)}`, request.url).toString();
+      return new Response(renderCardOgHtml(found.card, canonical), {
+        status: 200,
+        headers: { "Content-Type": "text/html; charset=utf-8" },
+      });
+    },
   },
   {
     method: "GET",
