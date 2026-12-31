@@ -8,7 +8,13 @@ export function greetingName(name: string): string {
   return first.replace(/\./g, "").length > 1 ? first : plain;
 }
 
-/** A short first message. The user can change it in WhatsApp before sending. */
+/** A short subject line for a first email to a lead. */
+export function introSubject(eventName?: string): string {
+  const where = eventName?.trim();
+  return where ? `Great meeting you at ${where}` : "Great connecting with you";
+}
+
+/** A short first message. The user can change it before sending. */
 export function introMessage(name: string, eventName?: string): string {
   const greeting = ["Hi", greetingName(name)].filter(Boolean).join(" ");
   const where = eventName ? ` at ${eventName}` : "";

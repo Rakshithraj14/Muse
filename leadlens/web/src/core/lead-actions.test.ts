@@ -1,8 +1,16 @@
 import type { Lead } from "@leadlens/shared";
 import { describe, expect, it } from "vitest";
-import { contactLinks, introMessage } from "./lead-actions";
+import { contactLinks, introMessage, introSubject } from "./lead-actions";
 
 const lead = { name: "Dr. Meera Nair", phone: "98450 12345", email: "meera@northline.example" } as Lead;
+
+describe("introSubject", () => {
+  it("mentions the event when provided", () => {
+    expect(introSubject("Textile Expo")).toBe("Great meeting you at Textile Expo");
+    expect(introSubject("  ")).toBe("Great connecting with you");
+    expect(introSubject()).toBe("Great connecting with you");
+  });
+});
 
 describe("introMessage", () => {
   it("greets by first name and mentions the event", () => {

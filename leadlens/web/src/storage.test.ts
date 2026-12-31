@@ -45,10 +45,13 @@ it("starts the app's stores, theme and install offer while storage is blocked", 
   try {
     const { leadStore, eventStore } = await import("./leads");
     const { getTheme, setTheme } = await import("./theme");
+    const { getEmailClient, setEmailClient } = await import("./email-client");
     const { dismissInstall } = await import("./install");
     vi.stubGlobal("getComputedStyle", () => ({ backgroundColor: "" }));
-    expect([leadStore.list(), eventStore.list(), getTheme()]).toEqual([[], [], "dark"]);
+    expect([leadStore.list(), eventStore.list(), getTheme(), getEmailClient()]).toEqual([[], [], "dark", null]);
     expect(() => setTheme("light")).not.toThrow();
+    expect(setEmailClient("outlook")).toBe(false);
+    expect(getEmailClient()).toBe("outlook");
     expect(document.documentElement.dataset.theme).toBe("light");
     expect(() => dismissInstall()).not.toThrow();
   } finally {
