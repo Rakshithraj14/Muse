@@ -2,6 +2,13 @@ import type { AnalyticsSummary, CrmProviderId, CrmPushResult } from "@leadlens/s
 import { useEffect, useState } from "react";
 import { Icon } from "../components/Icon";
 import { SectionTabs } from "../components/SectionTabs";
+import {
+  accountCacheKey,
+  beginAccountRead,
+  commitAccountRead,
+  getCachedAccount,
+  invalidateAccountCache,
+} from "../core/account-cache";
 import { computeLocalAnalytics } from "../core/analytics";
 import { leadsForEvent } from "../core/csv";
 import { STATUS_LABELS, STATUSES } from "../core/lead-status";
@@ -17,37 +24,60 @@ export function AnalyticsView() {
   const events = useEvents();
   const account = useSyncStatus();
   const user = account?.user ?? null;
+  const token = user && sync ? sync.getToken() : null;
+  const cacheKey = accountCacheKey(user?.id, token);
   const localStats = computeLocalAnalytics(leads, events);
-  const [serverStats, setServerStats] = useState<AnalyticsSummary | null>(null);
-  const [statsSource, setStatsSource] = useState<"local" | "cloud">("local");
+  const [serverStats, setServerStats] = useState<AnalyticsSummary | null>(
+    () => getCachedAccount(cacheKey, "analytics") ?? null,
+  );
+  const [statsSource, setStatsSource] = useState<"local" | "cloud">(() =>
+    getCachedAccount(cacheKey, "analytics") !== undefined ? "cloud" : "local",
+  );
   const [crmResult, setCrmResult] = useState<CrmPushResult | null>(null);
   const [crmError, setCrmError] = useState("");
   const [pushing, setPushing] = useState<CrmProviderId | null>(null);
 
   useEffect(() => {
-    if (!user || !sync) {
+    if (!user || !sync || !token) {
       setServerStats(null);
       setStatsSource("local");
       return;
     }
-    const token = sync.getToken();
-    if (!token) return;
+    const cached = getCachedAccount(cacheKey, "analytics");
+    if (cached !== undefined) {
+      setServerStats(cached);
+      setStatsSource("cloud");
+    } else {
+      setServerStats(null);
+      setStatsSource("local");
+    }
     let active = true;
+    const reqSeq = beginAccountRead();
     sync
       .getApi()
       .getAnalytics(token)
       .then((data) => {
-        if (!active) return;
+        const committed = commitAccountRead(cacheKey, "analytics", data, reqSeq);
+        if (!active || !committed) return;
         setServerStats(data);
         setStatsSource("cloud");
       })
-      .catch(() => {
-        if (active) setStatsSource("local");
+      .catch((err: unknown) => {
+        if (!active) return;
+        if (err instanceof ApiError && err.status === 401) {
+          invalidateAccountCache(cacheKey, "analytics");
+          setServerStats(null);
+          setStatsSource("local");
+          return;
+        }
+        if (getCachedAccount(cacheKey, "analytics") === undefined) {
+          setStatsSource("local");
+        }
       });
     return () => {
       active = false;
     };
-  }, [user?.id, leads.length]);
+  }, [user?.id, token, cacheKey, leads.length]);
 
   const stats = statsSource === "cloud" && serverStats ? serverStats : localStats;
   const maxDay = Math.max(1, ...stats.scansPerDay.map((d) => d.count));

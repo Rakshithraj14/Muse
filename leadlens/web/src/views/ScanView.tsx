@@ -7,6 +7,13 @@ import { LeadForm } from "../components/LeadForm";
 import { PhotoCrop } from "../components/PhotoCrop";
 import { PhotoPicker } from "../components/PhotoPicker";
 import { PhotoReading } from "../components/PhotoReading";
+import {
+  accountCacheKey,
+  beginAccountRead,
+  commitAccountRead,
+  getCachedAccount,
+  setAccountCache,
+} from "../core/account-cache";
 import { likelyEventId } from "../core/events";
 import {
   changedFields,
@@ -57,7 +64,11 @@ export function ScanView() {
   const [hint, setHint] = useState("");
   const account = useSyncStatus();
   const user = account?.user ?? null;
-  const [quota, setQuota] = useState<ScanQuota | null>(null);
+  const token = user && sync ? sync.getToken() : null;
+  const cacheKey = accountCacheKey(user?.id, token);
+  const [quota, setQuota] = useState<ScanQuota | null>(
+    () => getCachedAccount(cacheKey, "quota") ?? null,
+  );
   const [aiResult, setAiResult] = useState<AiScan | null>(null);
   const [aiPatch, setAiPatch] = useState<{ version: number; contact: ContactFields; pitch?: string } | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
@@ -66,30 +77,34 @@ export function ScanView() {
   const aiPatchVersionRef = useRef(0);
 
   useEffect(() => {
-    if (!user || !sync) {
+    if (!user || !sync || !token) {
       setQuota(null);
       return;
     }
-    const token = sync.getToken();
-    if (!token) return;
+    setQuota(getCachedAccount(cacheKey, "quota") ?? null);
     let active = true;
+    const reqSeq = beginAccountRead();
     sync
       .getApi()
       .getScanQuota(token)
-      .then((q) => active && setQuota(q))
+      .then((q) => {
+        const committed = commitAccountRead(cacheKey, "quota", q, reqSeq);
+        if (active && committed) setQuota(q);
+      })
       .catch(() => {});
     return () => {
       active = false;
     };
-  }, [user?.id]);
+  }, [user?.id, token, cacheKey]);
 
   async function runAiReview() {
     if (!photo || !sync) return;
-    const token = sync.getToken();
-    if (!token) {
+    const currentToken = sync.getToken();
+    if (!currentToken) {
       setAiError("Session expired. Sign in again in Settings to run AI review.");
       return;
     }
+    const currentKey = accountCacheKey(user?.id, currentToken);
     // Use the readable card preview (1200px JPEG), not the tiny localStorage thumbnail.
     const encoded = dataUrlToBase64(photo.previewUrl);
     if (!encoded) {
@@ -100,7 +115,9 @@ export function ScanView() {
     setAiBusy(true);
     setAiError("");
     try {
-      const result = await sync.getApi().aiScan(token, scanId, encoded);
+      const result = await sync.getApi().aiScan(currentToken, scanId, encoded);
+      if (sync.getToken() !== currentToken) return;
+      setAccountCache(currentKey, "quota", result.quota);
       setAiResult(result);
       setQuota(result.quota);
       aiPatchVersionRef.current += 1;

@@ -1,6 +1,14 @@
 import type { Card, HideableField, Plan } from "@leadlens/shared";
 import { cardSchema } from "@leadlens/shared/schemas";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  accountCacheKey,
+  beginAccountRead,
+  commitAccountRead,
+  getCachedAccount,
+  invalidateAccountCache,
+  setAccountCache,
+} from "../core/account-cache";
 import { cardUrl } from "../core/card-link";
 import { isCardPlanBlocked } from "../core/live-plan";
 import { cardShareMessage } from "../core/social";
@@ -38,22 +46,40 @@ const HIDEABLE_OPTIONS: ReadonlyArray<{ key: HideableField; label: string }> = [
 export function CardEditorPanel() {
   const status = useSyncStatus();
   const user = status?.user ?? null;
-  const [card, setCard] = useState<Card>(EMPTY_CARD);
-  const [savedSlug, setSavedSlug] = useState<string | null>(null);
-  const [activePlan, setActivePlan] = useState<Plan | null>(null);
-  const [phase, setPhase] = useState<"loading" | "ready" | "saving" | "error">("loading");
+  const token = user && sync ? sync.getToken() : null;
+  const cacheKey = accountCacheKey(user?.id, token);
+  const [card, setCard] = useState<Card>(() => {
+    const cached = getCachedAccount(cacheKey, "card");
+    if (cached) return cached;
+    if (cached === null && user) return { ...EMPTY_CARD, name: user.name, email: user.email };
+    return EMPTY_CARD;
+  });
+  const [savedSlug, setSavedSlug] = useState<string | null>(
+    () => getCachedAccount(cacheKey, "card")?.slug ?? null,
+  );
+  const [activePlan, setActivePlan] = useState<Plan | null>(
+    () => getCachedAccount(cacheKey, "subscription")?.plan ?? null,
+  );
+  const [phase, setPhase] = useState<"loading" | "ready" | "saving" | "error">(() =>
+    getCachedAccount(cacheKey, "card") !== undefined ? "ready" : "loading",
+  );
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const dirtyRef = useRef(false);
+  const prevKeyRef = useRef<string | null>(cacheKey);
 
   useEffect(() => {
+    const keyChanged = prevKeyRef.current !== cacheKey;
+    prevKeyRef.current = cacheKey;
+    if (keyChanged) dirtyRef.current = false;
+
     if (!user || !sync) {
       setActivePlan(null);
       return;
     }
-    const token = sync.getToken();
     if (!token) {
       setActivePlan(null);
       setError("Your session expired. Sign in again on the General tab.");
@@ -61,34 +87,77 @@ export function CardEditorPanel() {
       return;
     }
     let active = true;
-    setPhase("loading");
+    const cachedCard = getCachedAccount(cacheKey, "card");
+    const cachedSub = getCachedAccount(cacheKey, "subscription");
+    if (cachedCard !== undefined) {
+      if (keyChanged || !dirtyRef.current) {
+        setCard(cachedCard ?? { ...EMPTY_CARD, name: user.name, email: user.email });
+      }
+      setSavedSlug(cachedCard ? cachedCard.slug : null);
+      setPhase("ready");
+    } else {
+      if (keyChanged) {
+        setCard(EMPTY_CARD);
+        setSavedSlug(null);
+      }
+      setPhase("loading");
+    }
+    setActivePlan(cachedSub?.plan ?? null);
     setError("");
-    setActivePlan(null);
-    Promise.all([
-      sync.getApi().getMyCard(token),
-      sync.getApi().getSubscription(token).catch(() => null),
-    ])
-      .then(([loaded, subscription]) => {
-        if (!active) return;
+
+    const api = sync.getApi();
+    const cardSeq = beginAccountRead();
+    api
+      .getMyCard(token)
+      .then((loaded) => {
+        const committed = commitAccountRead(cacheKey, "card", loaded, cardSeq);
+        if (!active || !committed) return;
         if (loaded) {
-          setCard(loaded);
           setSavedSlug(loaded.slug);
+          if (!dirtyRef.current) setCard(loaded);
         } else {
-          setCard({ ...EMPTY_CARD, name: user.name, email: user.email });
           setSavedSlug(null);
+          if (!dirtyRef.current) setCard({ ...EMPTY_CARD, name: user.name, email: user.email });
         }
-        setActivePlan(subscription?.plan ?? null);
         setPhase("ready");
       })
       .catch((err: unknown) => {
         if (!active) return;
-        setError(err instanceof ApiError ? err.message : "Could not load your visiting card.");
-        setPhase("error");
+        if (err instanceof ApiError && err.status === 401) {
+          invalidateAccountCache(cacheKey, "card");
+          setError(err.message);
+          setPhase("error");
+          return;
+        }
+        if (getCachedAccount(cacheKey, "card") === undefined) {
+          setError(err instanceof ApiError ? err.message : "Could not load your visiting card.");
+          setPhase("error");
+        }
+      });
+
+    const subSeq = beginAccountRead();
+    api
+      .getSubscription(token)
+      .then((subscription) => {
+        const committed = commitAccountRead(cacheKey, "subscription", subscription, subSeq);
+        if (!active || !committed) return;
+        setActivePlan(subscription.plan);
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        if (err instanceof ApiError && err.status === 401) {
+          invalidateAccountCache(cacheKey, "subscription");
+          setActivePlan(null);
+          return;
+        }
+        if (getCachedAccount(cacheKey, "subscription") === undefined) {
+          setActivePlan(null);
+        }
       });
     return () => {
       active = false;
     };
-  }, [user?.id, attempt]);
+  }, [user?.id, token, cacheKey, attempt]);
 
   if (!user) {
     return (
@@ -120,6 +189,7 @@ export function CardEditorPanel() {
   const shareUrl = savedSlug ? cardUrl(window.location.origin, savedSlug) : "";
 
   function toggleHidden(field: HideableField) {
+    dirtyRef.current = true;
     setCard((current) => ({
       ...current,
       hiddenFields: current.hiddenFields.includes(field)
@@ -142,12 +212,16 @@ export function CardEditorPanel() {
       setFieldErrors(next);
       return;
     }
-    const token = sync?.getToken();
-    if (!token || !sync) return;
+    const currentToken = sync?.getToken();
+    if (!currentToken || !sync) return;
+    const currentKey = accountCacheKey(user?.id, currentToken);
     setFieldErrors({});
     setPhase("saving");
     try {
-      const saved = await sync.getApi().saveMyCard(token, parsed.data);
+      const saved = await sync.getApi().saveMyCard(currentToken, parsed.data);
+      if (sync.getToken() !== currentToken) return;
+      setAccountCache(currentKey, "card", saved);
+      dirtyRef.current = false;
       setCard(saved);
       setSavedSlug(saved.slug);
       setNotice("Visiting card saved and live.");
@@ -159,22 +233,27 @@ export function CardEditorPanel() {
   }
 
   function updateField<K extends keyof Card>(key: K, value: Card[K]) {
+    dirtyRef.current = true;
     setCard((c) => ({ ...c, [key]: value }));
     setFieldErrors((e) => (e[key] ? { ...e, [key]: "" } : e));
   }
 
   async function remove() {
-    const token = sync?.getToken();
-    if (!token || !sync) {
+    const currentToken = sync?.getToken();
+    if (!currentToken || !sync) {
       setError("Your session expired. Sign in again on the General tab.");
       setConfirmDelete(false);
       return;
     }
+    const currentKey = accountCacheKey(user?.id, currentToken);
     setError("");
     setNotice("");
     setPhase("saving");
     try {
-      await sync.getApi().deleteMyCard(token);
+      await sync.getApi().deleteMyCard(currentToken);
+      if (sync.getToken() !== currentToken) return;
+      setAccountCache(currentKey, "card", null);
+      dirtyRef.current = false;
       setSavedSlug(null);
       setCard({ ...EMPTY_CARD, name: user!.name, email: user!.email });
       setConfirmDelete(false);
@@ -289,6 +368,7 @@ export function CardEditorPanel() {
               aria-invalid={Boolean(fieldErrors.slug)}
               placeholder="asha-rao"
               onChange={(event) => {
+                dirtyRef.current = true;
                 setCard((c) => ({ ...c, slug: event.target.value.toLowerCase() }));
                 setFieldErrors((e) => ({ ...e, slug: "" }));
               }}
@@ -362,9 +442,10 @@ export function CardEditorPanel() {
                 <select
                   className="field field-select"
                   value={card.visibility}
-                  onChange={(event) =>
-                    setCard((c) => ({ ...c, visibility: event.target.value as Card["visibility"] }))
-                  }
+                  onChange={(event) => {
+                    dirtyRef.current = true;
+                    setCard((c) => ({ ...c, visibility: event.target.value as Card["visibility"] }));
+                  }}
                 >
                   <option value="public">Public (indexed)</option>
                   <option value="unlisted">Unlisted (link only)</option>
@@ -403,7 +484,10 @@ export function CardEditorPanel() {
             type="checkbox"
             className="size-4.5 accent-accent"
             checked={card.leadForm}
-            onChange={(event) => setCard((c) => ({ ...c, leadForm: event.target.checked }))}
+            onChange={(event) => {
+              dirtyRef.current = true;
+              setCard((c) => ({ ...c, leadForm: event.target.checked }));
+            }}
           />
           <span className="text-[0.875rem] font-semibold text-text">
             Let visitors send me their details

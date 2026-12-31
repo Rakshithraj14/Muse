@@ -1,6 +1,14 @@
 import type { CompanyProfile, CompanyProfileDraft, Plan, ScanQuota } from "@leadlens/shared";
 import { companyProfileLookupSchema, companyProfileSchema } from "@leadlens/shared/schemas";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  accountCacheKey,
+  beginAccountRead,
+  commitAccountRead,
+  getCachedAccount,
+  invalidateAccountCache,
+  setAccountCache,
+} from "../core/account-cache";
 import {
   applyCompanyProfileDraft,
   companyProfileDraftNote,
@@ -33,14 +41,29 @@ const CONFIDENCE_STYLE: Record<CompanyProfileDraft["confidence"], { label: strin
 export function CompanyProfilePanel() {
   const status = useSyncStatus();
   const user = status?.user ?? null;
-  const [profile, setProfile] = useState<CompanyProfile>(EMPTY_PROFILE);
-  const [quota, setQuota] = useState<ScanQuota | null>(null);
-  const [activePlan, setActivePlan] = useState<Plan | null>(null);
-  const [phase, setPhase] = useState<"loading" | "ready" | "saving" | "error">("loading");
+  const token = user && sync ? sync.getToken() : null;
+  const cacheKey = accountCacheKey(user?.id, token);
+  const [profile, setProfile] = useState<CompanyProfile>(
+    () => getCachedAccount(cacheKey, "companyProfile") ?? EMPTY_PROFILE,
+  );
+  const [quota, setQuota] = useState<ScanQuota | null>(
+    () => getCachedAccount(cacheKey, "quota") ?? null,
+  );
+  const [activePlan, setActivePlan] = useState<Plan | null>(
+    () => getCachedAccount(cacheKey, "subscription")?.plan ?? null,
+  );
+  const [phase, setPhase] = useState<"loading" | "ready" | "saving" | "error">(() =>
+    getCachedAccount(cacheKey, "companyProfile") !== undefined &&
+    getCachedAccount(cacheKey, "quota") !== undefined
+      ? "ready"
+      : "loading",
+  );
   const [loadError, setLoadError] = useState("");
   const [saveMessage, setSaveMessage] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<keyof CompanyProfile, string>>>({});
   const [attempt, setAttempt] = useState(0);
+  const dirtyRef = useRef(false);
+  const prevKeyRef = useRef<string | null>(cacheKey);
 
   const [isFilling, setIsFilling] = useState(false);
   const [website, setWebsite] = useState("");
@@ -50,40 +73,99 @@ export function CompanyProfilePanel() {
   const [fillRevision, setFillRevision] = useState(0);
 
   useEffect(() => {
-    if (!user || !sync) return;
-    const token = sync.getToken();
+    const keyChanged = prevKeyRef.current !== cacheKey;
+    prevKeyRef.current = cacheKey;
+    if (keyChanged) dirtyRef.current = false;
+
+    if (!user || !sync) {
+      setActivePlan(null);
+      return;
+    }
     if (!token) {
+      setActivePlan(null);
       setLoadError("Your session expired. Sign in again on the General tab.");
       setPhase("error");
       return;
     }
     let active = true;
-    setPhase("loading");
+    const cachedProfile = getCachedAccount(cacheKey, "companyProfile");
+    const cachedQuota = getCachedAccount(cacheKey, "quota");
+    const cachedSub = getCachedAccount(cacheKey, "subscription");
+
+    if (cachedProfile !== undefined && cachedQuota !== undefined) {
+      if (keyChanged || !dirtyRef.current) setProfile(cachedProfile ?? EMPTY_PROFILE);
+      setQuota(cachedQuota);
+      setPhase("ready");
+    } else {
+      if (keyChanged) {
+        setProfile(cachedProfile ?? EMPTY_PROFILE);
+        setQuota(cachedQuota ?? null);
+      }
+      setPhase("loading");
+    }
+    setActivePlan(cachedSub?.plan ?? null);
     setLoadError("");
-    setActivePlan(null);
-    Promise.all([
-      sync.getApi().getCompanyProfile(token),
-      sync.getApi().getScanQuota(token),
-      sync.getApi().getSubscription(token).catch(() => null),
-    ])
-      .then(([loadedProfile, loadedQuota, subscription]) => {
+
+    const api = sync.getApi();
+    const profileSeq = beginAccountRead();
+    const quotaSeq = beginAccountRead();
+    Promise.all([api.getCompanyProfile(token), api.getScanQuota(token)])
+      .then(([loadedProfile, loadedQuota]) => {
+        const committedProfile = commitAccountRead(
+          cacheKey,
+          "companyProfile",
+          loadedProfile,
+          profileSeq,
+        );
+        const committedQuota = commitAccountRead(cacheKey, "quota", loadedQuota, quotaSeq);
         if (!active) return;
-        setProfile(loadedProfile ?? EMPTY_PROFILE);
-        setQuota(loadedQuota);
-        setActivePlan(subscription?.plan ?? null);
+        if (committedProfile && !dirtyRef.current) setProfile(loadedProfile ?? EMPTY_PROFILE);
+        if (committedQuota) setQuota(loadedQuota);
         setPhase("ready");
       })
       .catch((error: unknown) => {
         if (!active) return;
-        setLoadError(
-          error instanceof ApiError ? error.message : "Could not load your AI profile. Check your connection.",
-        );
-        setPhase("error");
+        if (error instanceof ApiError && error.status === 401) {
+          invalidateAccountCache(cacheKey, "companyProfile");
+          invalidateAccountCache(cacheKey, "quota");
+          setLoadError(error.message);
+          setPhase("error");
+          return;
+        }
+        if (
+          getCachedAccount(cacheKey, "companyProfile") === undefined ||
+          getCachedAccount(cacheKey, "quota") === undefined
+        ) {
+          setLoadError(
+            error instanceof ApiError ? error.message : "Could not load your AI profile. Check your connection.",
+          );
+          setPhase("error");
+        }
+      });
+
+    const subSeq = beginAccountRead();
+    api
+      .getSubscription(token)
+      .then((subscription) => {
+        const committed = commitAccountRead(cacheKey, "subscription", subscription, subSeq);
+        if (!active || !committed) return;
+        setActivePlan(subscription.plan);
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        if (error instanceof ApiError && error.status === 401) {
+          invalidateAccountCache(cacheKey, "subscription");
+          setActivePlan(null);
+          return;
+        }
+        if (getCachedAccount(cacheKey, "subscription") === undefined) {
+          setActivePlan(null);
+        }
       });
     return () => {
       active = false;
     };
-  }, [user?.id, attempt]);
+  }, [user?.id, token, cacheKey, attempt]);
 
   if (!user) {
     return (
@@ -135,21 +217,25 @@ export function CompanyProfilePanel() {
       if (nextWebsiteError) setWebsiteError(nextWebsiteError);
       return;
     }
-    const token = sync?.getToken();
-    if (!token || !sync) {
+    const currentToken = sync?.getToken();
+    if (!currentToken || !sync) {
       setFillError({
         message: "Your session expired. Sign in again on the General tab.",
         showPlansLink: false,
       });
       return;
     }
+    const currentKey = accountCacheKey(user?.id, currentToken);
 
     setFieldErrors((prev) => ({ ...prev, company: undefined, offering: undefined }));
     setIsFilling(true);
     try {
       const result = await sync
         .getApi()
-        .fetchCompanyProfile(token, parsed.data.company, parsed.data.website);
+        .fetchCompanyProfile(currentToken, parsed.data.company, parsed.data.website);
+      if (sync.getToken() !== currentToken) return;
+      dirtyRef.current = true;
+      setAccountCache(currentKey, "quota", result.quota);
       setProfile((current) => applyCompanyProfileDraft(current, result.draft));
       setQuota(result.quota);
       setDraft(result.draft);
@@ -179,12 +265,16 @@ export function CompanyProfilePanel() {
       setFieldErrors(next);
       return;
     }
-    const token = sync?.getToken();
-    if (!token || !sync) return;
+    const currentToken = sync?.getToken();
+    if (!currentToken || !sync) return;
+    const currentKey = accountCacheKey(user?.id, currentToken);
     setFieldErrors({});
     setPhase("saving");
     try {
-      const saved = await sync.getApi().saveCompanyProfile(token, parsed.data);
+      const saved = await sync.getApi().saveCompanyProfile(currentToken, parsed.data);
+      if (sync.getToken() !== currentToken) return;
+      setAccountCache(currentKey, "companyProfile", saved);
+      dirtyRef.current = false;
       setProfile(saved);
       setDraft(null);
       setFillError(null);
@@ -285,6 +375,7 @@ export function CompanyProfilePanel() {
               aria-invalid={Boolean(fieldErrors.company)}
               placeholder="Northline Textiles"
               onChange={(event) => {
+                dirtyRef.current = true;
                 setProfile((p) => ({ ...p, company: event.target.value }));
                 setFieldErrors((e) => ({ ...e, company: undefined }));
                 setFillError(null);
@@ -431,6 +522,7 @@ export function CompanyProfilePanel() {
               aria-invalid={Boolean(fieldErrors.offering)}
               placeholder="Organic woven fabrics for apparel brands and hospitality buyers."
               onChange={(event) => {
+                dirtyRef.current = true;
                 setProfile((p) => ({ ...p, offering: event.target.value }));
                 setFieldErrors((e) => ({ ...e, offering: undefined }));
                 setSaveMessage("");
@@ -451,6 +543,7 @@ export function CompanyProfilePanel() {
               value={profile.idealCustomer}
               placeholder="Procurement leads, brand founders and export buyers."
               onChange={(event) => {
+                dirtyRef.current = true;
                 setProfile((p) => ({ ...p, idealCustomer: event.target.value }));
                 setSaveMessage("");
               }}

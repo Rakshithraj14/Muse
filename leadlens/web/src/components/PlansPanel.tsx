@@ -1,5 +1,15 @@
 import type { PaidPlan, PlanInfo, SubscriptionInfo } from "@leadlens/shared";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import {
+  accountCacheKey,
+  beginAccountRead,
+  commitAccountRead,
+  commitPlansRead,
+  getCachedAccount,
+  getCachedPlans,
+  invalidateAccountCache,
+  setAccountCache,
+} from "../core/account-cache";
 import { resolvePlansViewState, type SubscriptionLoadPhase } from "../core/live-plan";
 import { formatPaise, openRazorpayCheckout, paymentsEnabled } from "../core/razorpay-checkout";
 import { ApiError } from "../core/sync/api-client";
@@ -39,14 +49,30 @@ const dateFormat = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "
 export function PlansPanel() {
   const status = useSyncStatus();
   const user = status?.user ?? null;
+  const token = user && sync ? sync.getToken() : null;
+  const cacheKey = accountCacheKey(user?.id, token);
   const isCheckoutEnabled = paymentsEnabled();
-  const [plans, setPlans] = useState<PlanInfo[]>(FALLBACK_PLANS);
-  const [subscription, setSubscription] = useState<SubscriptionInfo | null>(null);
-  const [subPhase, setSubPhase] = useState<SubscriptionLoadPhase>(user ? "loading" : "idle");
+  const [plans, setPlans] = useState<PlanInfo[]>(() => getCachedPlans() ?? FALLBACK_PLANS);
+  const [subscription, setSubscription] = useState<SubscriptionInfo | null>(
+    () => getCachedAccount(cacheKey, "subscription") ?? null,
+  );
+  const [subPhase, setSubPhase] = useState<SubscriptionLoadPhase>(() => {
+    if (!user || !sync) return "idle";
+    if (!token) return "error";
+    return getCachedAccount(cacheKey, "subscription") !== undefined ? "ready" : "loading";
+  });
   const [subAttempt, setSubAttempt] = useState(0);
   const [busyPlan, setBusyPlan] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!sync) {
@@ -56,14 +82,16 @@ export function PlansPanel() {
     }
     let active = true;
     const api = sync.getApi();
-    const token = sync.getToken();
+    const cachedPlans = getCachedPlans();
+    if (cachedPlans) setPlans(cachedPlans);
+    const plansSeq = beginAccountRead();
     api
       .getPlans()
       .then((loaded) => {
-        if (active && loaded.length > 0) setPlans(loaded);
+        if (commitPlansRead(loaded, plansSeq) && active) setPlans(loaded);
       })
       .catch(() => {
-        // Keep honest fallback placeholders when offline or API is not reachable.
+        // Keep cached or honest fallback placeholders when offline or API is not reachable.
       });
     if (!user) {
       setSubscription(null);
@@ -72,25 +100,41 @@ export function PlansPanel() {
       setSubscription(null);
       setSubPhase("error");
     } else {
-      setSubscription(null);
-      setSubPhase("loading");
+      const cachedSub = getCachedAccount(cacheKey, "subscription");
+      if (cachedSub !== undefined) {
+        setSubscription(cachedSub);
+        setSubPhase("ready");
+      } else {
+        setSubscription(null);
+        setSubPhase("loading");
+      }
+      const subSeq = beginAccountRead();
       api
         .getSubscription(token)
         .then((sub) => {
-          if (!active) return;
+          const committed = commitAccountRead(cacheKey, "subscription", sub, subSeq);
+          if (!active || !committed) return;
           setSubscription(sub);
           setSubPhase("ready");
         })
-        .catch(() => {
+        .catch((err: unknown) => {
           if (!active) return;
-          setSubscription(null);
-          setSubPhase("error");
+          if (err instanceof ApiError && err.status === 401) {
+            invalidateAccountCache(cacheKey, "subscription");
+            setSubscription(null);
+            setSubPhase("error");
+            return;
+          }
+          if (getCachedAccount(cacheKey, "subscription") === undefined) {
+            setSubscription(null);
+            setSubPhase("error");
+          }
         });
     }
     return () => {
       active = false;
     };
-  }, [user?.id, subAttempt]);
+  }, [user?.id, token, cacheKey, subAttempt]);
 
   const planState = resolvePlansViewState({
     signedIn: Boolean(user && sync),
@@ -110,25 +154,40 @@ export function PlansPanel() {
       setError("Checkout is currently disabled. Set VITE_PAYMENTS_ENABLED=true when Razorpay keys are ready.");
       return;
     }
-    const token = sync.getToken();
-    if (!token) return;
+    const currentToken = sync.getToken();
+    if (!currentToken) return;
+    const currentKey = accountCacheKey(user.id, currentToken);
     setBusyPlan(plan.id);
     try {
-      const checkout = await sync.getApi().startCheckout(token, plan.id as PaidPlan);
+      const checkout = await sync.getApi().startCheckout(currentToken, plan.id as PaidPlan);
       await openRazorpayCheckout(checkout, plan.name, user, {
         onSuccess: () => {
-          setMessage("Payment received. Your plan activates as soon as Razorpay confirms it.");
-          setBusyPlan(null);
+          if (sync?.getToken() === currentToken) {
+            invalidateAccountCache(currentKey, "subscription");
+            invalidateAccountCache(currentKey, "quota");
+          }
+          if (mountedRef.current) {
+            setMessage("Payment received. Your plan activates as soon as Razorpay confirms it.");
+            setBusyPlan(null);
+          }
+          if (sync?.getToken() !== currentToken) return;
+          const refreshSeq = beginAccountRead();
           sync
             ?.getApi()
-            .getSubscription(token)
+            .getSubscription(currentToken)
             .then((sub) => {
-              setSubscription(sub);
-              setSubPhase("ready");
+              if (sync?.getToken() !== currentToken) return;
+              const committed = commitAccountRead(currentKey, "subscription", sub, refreshSeq);
+              if (mountedRef.current && committed) {
+                setSubscription(sub);
+                setSubPhase("ready");
+              }
             })
             .catch(() => {});
         },
-        onDismiss: () => setBusyPlan(null),
+        onDismiss: () => {
+          if (mountedRef.current) setBusyPlan(null);
+        },
       });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : err instanceof Error ? err.message : "Checkout failed.");
@@ -137,17 +196,22 @@ export function PlansPanel() {
   }
 
   async function changeSub(action: "cancel" | "resume") {
-    const token = sync?.getToken();
-    if (!token || !sync) return;
+    const currentToken = sync?.getToken();
+    if (!currentToken || !sync) return;
+    const currentKey = accountCacheKey(user?.id, currentToken);
     setError("");
     setMessage("");
     setBusyPlan(action);
     try {
       const next =
         action === "cancel"
-          ? await sync.getApi().cancelSubscription(token)
-          : await sync.getApi().resumeSubscription(token);
+          ? await sync.getApi().cancelSubscription(currentToken)
+          : await sync.getApi().resumeSubscription(currentToken);
+      if (sync.getToken() !== currentToken) return;
+      setAccountCache(currentKey, "subscription", next);
+      invalidateAccountCache(currentKey, "quota");
       setSubscription(next);
+      setSubPhase("ready");
       setMessage(action === "cancel" ? "Subscription set to cancel at period end." : "Subscription resumed.");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not update subscription.");
@@ -157,14 +221,19 @@ export function PlansPanel() {
   }
 
   async function scheduleDowngrade(plan: PaidPlan, planName: string) {
-    const token = sync?.getToken();
-    if (!token || !sync) return;
+    const currentToken = sync?.getToken();
+    if (!currentToken || !sync) return;
+    const currentKey = accountCacheKey(user?.id, currentToken);
     setError("");
     setMessage("");
     setBusyPlan(plan);
     try {
-      const next = await sync.getApi().downgradeSubscription(token, plan);
+      const next = await sync.getApi().downgradeSubscription(currentToken, plan);
+      if (sync.getToken() !== currentToken) return;
+      setAccountCache(currentKey, "subscription", next);
+      invalidateAccountCache(currentKey, "quota");
       setSubscription(next);
+      setSubPhase("ready");
       setMessage(`Your plan will switch to ${planName} when the current period ends.`);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not schedule downgrade.");
