@@ -1,6 +1,12 @@
 import { createServer, type RequestListener, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  PROFILE_CACHE_TTL_SECONDS,
+  profileCacheKey,
+  WEBSITE_CACHE_TTL_SECONDS,
+  websiteCacheKey,
+} from "../src/ai/cache";
 import { MAX_COMPANY_PROFILE_LOOKUPS_PER_HOUR } from "../src/ai/company-profile-ai";
 import {
   DEFAULT_GPUNET_BASE_URL,
@@ -10,6 +16,7 @@ import {
 } from "../src/ai/gpunet";
 import { companyProfileFetcher } from "../src/ai/provider";
 import { DOH_ENDPOINT } from "../src/ai/website-fetch";
+import { FakeKV } from "./fake-kv";
 import { createApi, idOf } from "./helpers";
 
 const KNOWN_DRAFT = {
@@ -505,5 +512,211 @@ describe("POST /ai/company-profile website grounding & SSRF protection", () => {
     expect(res.status).toBe(200);
     expect(res.body.draft.notes).toContain("Could not fetch api.example");
     expect(res.body.draft.notes.length).toBeLessThanOrEqual(1000);
+  });
+});
+
+describe("POST /ai/company-profile KV caching", () => {
+  const MEDIUM_DRAFT = {
+    ...KNOWN_DRAFT,
+    company: "Acme Corp",
+    confidence: "medium" as const,
+  };
+
+  function setupWebsiteMock(siteDraft = { ...KNOWN_DRAFT, company: "GPU.net" }) {
+    gpunet.mockImplementation(async (input: string) => {
+      const url = new URL(input);
+      if (`${url.origin}${url.pathname}` === DOH_ENDPOINT) {
+        return Response.json({
+          Status: 0,
+          Answer: url.searchParams.get("type") === "A" ? [{ type: 1, data: "104.21.10.20" }] : [],
+        });
+      }
+      if (url.origin === new URL(DEFAULT_GPUNET_BASE_URL).origin) {
+        return says(siteDraft);
+      }
+      return new Response(
+        `<html><head><title>GPU.net</title></head><body><p>Decentralized GPU cloud.</p></body></html>`,
+        { headers: { "Content-Type": "text/html" } },
+      );
+    });
+  }
+
+  it("caches high and medium name-only drafts for 30 days, normalizes keys, skips GPUNET and rate limit", async () => {
+    const kv = new FakeKV();
+    api.env.CACHE = kv.binding;
+
+    const first = await lookup("  Stripe  ");
+    expect(first.status).toBe(200);
+    expect(first.body.draft).toEqual(KNOWN_DRAFT);
+    expect(gpunet).toHaveBeenCalledTimes(1);
+    expect(api.db.sqlite.prepare("SELECT COUNT(*) AS n FROM company_profile_lookups").get()).toMatchObject({ n: 1 });
+    expect(kv.entries.get(await profileCacheKey("stripe"))?.expirationTtl).toBe(PROFILE_CACHE_TTL_SECONDS);
+    expect(PROFILE_CACHE_TTL_SECONDS).toBe(30 * 24 * 60 * 60);
+
+    // Medium confidence is also cached.
+    gpunet.mockResolvedValueOnce(says(MEDIUM_DRAFT));
+    expect((await lookup("Acme Corp")).status).toBe(200);
+    expect(kv.entries.get(await profileCacheKey("acme   corp"))?.expirationTtl).toBe(PROFILE_CACHE_TTL_SECONDS);
+
+    // Cache hit with differently cased/spaced name skips GPUNET and does not add a lookup row.
+    const second = await lookup("STRIPE");
+    expect(second.status).toBe(200);
+    expect(second.body.draft).toEqual(KNOWN_DRAFT);
+    expect(gpunet).toHaveBeenCalledTimes(2);
+    expect(api.db.sqlite.prepare("SELECT COUNT(*) AS n FROM company_profile_lookups").get()).toMatchObject({ n: 2 });
+
+    // Even when a user has already hit the hourly rate limit, a cache hit still succeeds.
+    const nowIso = new Date().toISOString();
+    const stmt = api.db.sqlite.prepare(
+      "INSERT INTO company_profile_lookups (id, user_id, created_at) VALUES (?, ?, ?)",
+    );
+    for (let i = 0; i < MAX_COMPANY_PROFILE_LOOKUPS_PER_HOUR; i++) {
+      stmt.run(crypto.randomUUID(), user.id, nowIso);
+    }
+    expect((await lookup("stripe")).status).toBe(200);
+    expect((await lookup("Never Seen Co")).status).toBe(429);
+    expect(gpunet).toHaveBeenCalledTimes(2);
+  });
+
+  it("caches grounded drafts (30d) and website text (7d) separately from name-only keys", async () => {
+    const kv = new FakeKV();
+    api.env.CACHE = kv.binding;
+    const groundedDraft = { ...KNOWN_DRAFT, company: "GPU.net", notes: "Grounded draft." };
+    setupWebsiteMock(groundedDraft);
+
+    const first = await lookup("GPU.net", user, "https://www.gpu.net/");
+    expect(first.status).toBe(200);
+    expect(first.body.draft).toEqual(groundedDraft);
+    expect(kv.entries.get(await profileCacheKey("gpu.net", "https://www.gpu.net/"))?.expirationTtl).toBe(
+      PROFILE_CACHE_TTL_SECONDS,
+    );
+    expect(kv.entries.get(await websiteCacheKey("https://www.gpu.net/"))?.expirationTtl).toBe(
+      WEBSITE_CACHE_TTL_SECONDS,
+    );
+
+    const callsAfterFirst = gpunet.mock.calls.length;
+    const second = await lookup("  gpu.net ", user, "https://WWW.GPU.NET/#about");
+    expect(second.status).toBe(200);
+    expect(second.body.draft).toEqual(groundedDraft);
+    expect(gpunet.mock.calls.length).toBe(callsAfterFirst);
+    expect(api.db.sqlite.prepare("SELECT COUNT(*) AS n FROM company_profile_lookups").get()).toMatchObject({ n: 1 });
+
+    // Name-only lookup uses a distinct key (does not hit the website-grounded cache entry).
+    const nameOnly = await lookup("GPU.net");
+    expect(nameOnly.status).toBe(200);
+    expect(gpunet.mock.calls.length).toBe(callsAfterFirst + 1);
+  });
+
+  it("reuses cached website text when a previous grounded lookup returned low confidence", async () => {
+    const kv = new FakeKV();
+    api.env.CACHE = kv.binding;
+    setupWebsiteMock({ ...UNKNOWN_DRAFT, company: "Sparse Co" });
+
+    const first = await lookup("Sparse Co", user, "https://sparse.example/");
+    expect(first.status).toBe(200);
+    expect(first.body.draft.confidence).toBe("low");
+    // Low-confidence draft is NOT cached, but fetched website text IS cached.
+    expect(kv.entries.has(await profileCacheKey("sparse co", "https://sparse.example/"))).toBe(false);
+    expect(kv.entries.has(await websiteCacheKey("https://sparse.example/"))).toBe(true);
+
+    gpunet.mockClear();
+    setupWebsiteMock({ ...KNOWN_DRAFT, company: "Sparse Co" });
+    const second = await lookup("Sparse Co", user, "https://sparse.example/");
+    expect(second.status).toBe(200);
+    // Only GPUNET was called on retry — no DoH or website fetch!
+    expect(gpunet).toHaveBeenCalledTimes(1);
+    expect(gpunet.mock.calls[0]![0]).toBe(`${DEFAULT_GPUNET_BASE_URL}/chat/completions`);
+  });
+
+  it("never caches low-confidence unknown drafts or transient website-fetch fallbacks", async () => {
+    const kv = new FakeKV();
+    api.env.CACHE = kv.binding;
+
+    gpunet.mockResolvedValueOnce(says(UNKNOWN_DRAFT));
+    expect((await lookup("Zyrblx Holdings 99123")).status).toBe(200);
+    expect(kv.entries.size).toBe(0);
+
+    // Website fetch fails -> fallback name-only draft is NOT cached under (company, website).
+    gpunet.mockImplementation(async (input: string) => {
+      const url = new URL(input);
+      if (`${url.origin}${url.pathname}` === DOH_ENDPOINT) {
+        return Response.json({ Status: 0, Answer: [{ type: 1, data: "93.184.216.34" }] });
+      }
+      if (url.origin === new URL(DEFAULT_GPUNET_BASE_URL).origin) {
+        return says(KNOWN_DRAFT);
+      }
+      throw new TypeError("fetch failed");
+    });
+    const fallback = await lookup("Stripe", user, "https://down.example/");
+    expect(fallback.status).toBe(200);
+    expect(fallback.body.draft.notes).toContain("Could not fetch down.example");
+    expect(kv.entries.has(await profileCacheKey("stripe", "https://down.example/"))).toBe(false);
+    expect(kv.entries.has(await websiteCacheKey("https://down.example/"))).toBe(false);
+  });
+
+  it("enforces paid plan, quota, and SSRF checks before reading cache; returns requesting user's quota on hit", async () => {
+    const kv = new FakeKV();
+    api.env.CACHE = kv.binding;
+    expect((await lookup("Stripe")).status).toBe(200);
+
+    // Another paid user gets cached draft with their own quota.
+    const teamUser = await api.signIn("ravi");
+    api.db.sqlite.prepare("UPDATE users SET plan = 'team' WHERE id = ?").run(teamUser.id);
+    const hit = await lookup("Stripe", teamUser);
+    expect(hit.status).toBe(200);
+    expect(hit.body.draft).toEqual(KNOWN_DRAFT);
+    expect(hit.body.quota).toMatchObject({ used: 0, limit: 1000 });
+    expect(gpunet).toHaveBeenCalledTimes(1);
+
+    // Free user still gets 402 plan_required even though Stripe is cached.
+    const freeUser = await api.signIn("maya");
+    expect((await lookup("Stripe", freeUser)).status).toBe(402);
+
+    // Exhausted quota user still gets 402 scan_limit_reached even on cache hit.
+    api.db.sqlite.prepare("UPDATE plans SET scans_per_month = 1 WHERE id = 'pro'").run();
+    insertDoneScans(user.id, 1);
+    const exhausted = await lookup("Stripe", user);
+    expect(exhausted.status).toBe(402);
+    expect(exhausted.body.error.code).toBe("scan_limit_reached");
+
+    // SSRF-blocked URL still fails 400 before KV read.
+    const getsBefore = kv.getCount;
+    const blocked = await lookup("Stripe", teamUser, "https://169.254.169.254/");
+    expect(blocked.status).toBe(400);
+    expect(blocked.body.error.code).toBe("blocked_website");
+    expect(kv.getCount).toBe(getsBefore);
+
+    // Cache hit still succeeds when GPUNET_API_KEY is unset.
+    api.env.GPUNET_API_KEY = "";
+    const offlineHit = await lookup("Stripe", teamUser);
+    expect(offlineHit.status).toBe(200);
+    expect(offlineHit.body.draft).toEqual(KNOWN_DRAFT);
+  });
+
+  it("degrades gracefully on KV outages, corrupt JSON, and injected low-confidence cache entries", async () => {
+    const kv = new FakeKV();
+    api.env.CACHE = kv.binding;
+
+    // Outage on both read and write still serves 200 via GPUNET.
+    kv.getOutage = new Error("KV unavailable");
+    kv.putOutage = new Error("KV quota exceeded");
+    expect((await lookup("Stripe")).status).toBe(200);
+    expect(gpunet).toHaveBeenCalledTimes(1);
+
+    kv.getOutage = null;
+    kv.putOutage = null;
+    const key = await profileCacheKey("stripe");
+
+    // Corrupt JSON is ignored and replaced by a fresh GPUNET lookup.
+    kv.entries.set(key, { value: "{corrupt" });
+    expect((await lookup("Stripe")).status).toBe(200);
+    expect(gpunet).toHaveBeenCalledTimes(2);
+
+    // Injected low-confidence draft is never served from cache.
+    kv.entries.set(key, { value: JSON.stringify(UNKNOWN_DRAFT) });
+    const refreshed = await lookup("Stripe");
+    expect(refreshed.status).toBe(200);
+    expect(refreshed.body.draft).toEqual(KNOWN_DRAFT);
+    expect(gpunet).toHaveBeenCalledTimes(3);
   });
 });

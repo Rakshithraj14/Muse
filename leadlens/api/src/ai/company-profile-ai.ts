@@ -3,6 +3,11 @@ import { companyProfileDraftSchema } from "@leadlens/shared/schemas";
 import { HttpError } from "../http";
 import type { Env } from "../router";
 import {
+  getCachedProfileDraft,
+  putCachedProfileDraft,
+  shouldCacheProfileDraft,
+} from "./cache";
+import {
   companyProfileFetcher,
   ProviderError,
   type CompanyProfileContext,
@@ -44,16 +49,6 @@ export async function fetchCompanyProfile(
   company: string,
   website?: string,
 ): Promise<{ draft: CompanyProfileDraft; quota: ScanQuota }> {
-  const fetchDraft = companyProfileFetcher(env);
-  if (!fetchDraft) {
-    console.error("AI company profile lookup is off: set GPUNET_API_KEY.");
-    throw new HttpError(
-      503,
-      "ai_unavailable",
-      "AI company profile lookup is not available right now. Enter your details manually.",
-    );
-  }
-
   const quota = await getScanQuota(env.DB, user.id);
   if (quota.limit === 0) {
     throw new HttpError(
@@ -72,15 +67,30 @@ export async function fetchCompanyProfile(
     );
   }
 
-  // Reject invalid/blocked hosts synchronously before consuming a rate-limit slot.
+  // Reject invalid/blocked hosts synchronously before cache lookup or consuming a rate-limit slot.
   const validatedWebsite = website ? parseAndCheckWebsiteUrl(website).toString() : undefined;
+
+  const cachedDraft = await getCachedProfileDraft(env.CACHE, company, validatedWebsite);
+  if (cachedDraft) {
+    return { draft: cachedDraft, quota };
+  }
+
+  const fetchDraft = companyProfileFetcher(env);
+  if (!fetchDraft) {
+    console.error("AI company profile lookup is off: set GPUNET_API_KEY.");
+    throw new HttpError(
+      503,
+      "ai_unavailable",
+      "AI company profile lookup is not available right now. Enter your details manually.",
+    );
+  }
 
   await reserveLookup(env.DB, user.id);
 
   let context: CompanyProfileContext | undefined;
   let fallbackNote: string | null = null;
   if (validatedWebsite) {
-    const fetched = await fetchCompanyWebsite(validatedWebsite);
+    const fetched = await fetchCompanyWebsite(validatedWebsite, env.CACHE);
     if (fetched.ok) {
       context = { websiteUrl: fetched.url, websiteText: fetched.text };
     } else {
@@ -97,6 +107,11 @@ export async function fetchCompanyProfile(
       "The AI's answer could not be used. Enter your details manually or try again.",
     );
   }
+
+  if (shouldCacheProfileDraft(draft, fallbackNote !== null)) {
+    await putCachedProfileDraft(env.CACHE, company, validatedWebsite, draft);
+  }
+
   return {
     draft: fallbackNote ? withWebsiteFallbackNote(draft, fallbackNote) : draft,
     quota,
