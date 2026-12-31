@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { browserStorage } from "./storage";
 
 /** Chrome's event for installing a web app; not in the TypeScript DOM types. */
 interface InstallPromptEvent extends Event {
@@ -18,7 +19,7 @@ function setOffer(next: InstallPromptEvent | null): void {
 /** Call once at startup: the browser sends the event early and only once. */
 export function watchInstallOffer(): void {
   window.addEventListener("beforeinstallprompt", (event) => {
-    if (localStorage.getItem(DISMISSED_KEY)) return;
+    if (browserStorage.getItem(DISMISSED_KEY)) return;
     // Keeps the browser from showing its own banner.
     event.preventDefault();
     setOffer(event as InstallPromptEvent);
@@ -50,7 +51,7 @@ export async function install(): Promise<void> {
 export function dismissInstall(): void {
   setOffer(null);
   try {
-    localStorage.setItem(DISMISSED_KEY, "1");
+    browserStorage.setItem(DISMISSED_KEY, "1");
   } catch {
     // Storage is full or blocked, so the offer may come back on the next visit.
   }

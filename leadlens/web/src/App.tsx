@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { Icon, type IconName } from "./components/Icon";
 import { Logo } from "./components/Logo";
+import { UnreadableNotice } from "./components/UnreadableNotice";
 import { useLeads } from "./leads";
 import { useRoute, type Page } from "./route";
 import { EventsView } from "./views/EventsView";
@@ -84,6 +85,7 @@ export function App() {
           page === "#/" ? "max-w-[75rem]" : "max-w-[44rem]"
         }`}
       >
+        <UnreadableNotice />
         <View />
       </main>
 

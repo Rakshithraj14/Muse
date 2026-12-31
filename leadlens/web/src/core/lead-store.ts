@@ -66,6 +66,7 @@ export class LeadStore extends LocalList<Lead> {
         .filter((lead) => lead.id !== replacesId)
         .map((lead) => (lead.id === id ? withPhoto(combined, photo) : lead));
     this.writeWithPhoto(build, target.thumbnail ? undefined : thumbnail, PHOTO_BUDGET);
+    if (replacesId) this.onRemove?.([replacesId]);
     return this.list().find((lead) => lead.id === id) ?? null;
   }
 

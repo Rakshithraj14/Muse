@@ -4,9 +4,10 @@ import { leadsToCsv } from "./core/csv";
 import { EventStore } from "./core/events";
 import { LeadStore } from "./core/lead-store";
 import { leadToVcard, vcardFileName } from "./core/vcard";
+import { browserStorage } from "./storage";
 
-export const leadStore = new LeadStore(window.localStorage);
-export const eventStore = new EventStore(window.localStorage);
+export const leadStore = new LeadStore(browserStorage);
+export const eventStore = new EventStore(browserStorage);
 
 // Fires when another tab changes the stored leads or events.
 window.addEventListener("storage", () => {
@@ -20,6 +21,15 @@ export function useLeads(): Lead[] {
 
 export function useEvents(): LeadEvent[] {
   return useSyncExternalStore(eventStore.subscribe, eventStore.list);
+}
+
+/** Stored data that could not be read, for the user to download or discard. Usually null. */
+export function useUnreadable(store: typeof leadStore | typeof eventStore): string | null {
+  return useSyncExternalStore(store.subscribe, store.unreadable);
+}
+
+export function downloadUnreadable(data: string): void {
+  download(new Blob([data], { type: "text/plain;charset=utf-8" }), "leadlens-unreadable-data.txt");
 }
 
 /** How a lead is called in the app, whichever details it has. */
