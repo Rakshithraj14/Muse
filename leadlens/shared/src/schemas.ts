@@ -120,6 +120,37 @@ export const cardLeadSchema = z
     when: ({ value }) => ["phone", "email"].every((key) => typeof (value as Record<string, unknown>)?.[key] === "string"),
   });
 
+export const followUpDaySchema = z.union([z.literal(0), z.literal(3), z.literal(7)]);
+
+export const followUpDraftPatchSchema = z
+  .strictObject({
+    subject: text(200).min(1, "Enter a subject").optional(),
+    body: text(10_000).min(1, "Enter a message").optional(),
+  })
+  .refine(({ subject, body }) => subject !== undefined || body !== undefined, {
+    message: "Provide a subject or body to update",
+  });
+
+export const workspaceCreateSchema = z.strictObject({
+  name: text(120).min(1, "Enter a workspace name"),
+});
+
+export const workspaceInviteSchema = z.strictObject({
+  email: z.string().trim().pipe(z.email("Enter a valid email address").max(320)),
+  role: z.enum(["manager", "member"]).default("member"),
+});
+
+export const crmPushSchema = z.strictObject({
+  provider: z.enum(["hubspot", "zoho", "sheets"]),
+  leadIds: z.array(idSchema).min(1).max(200),
+});
+
+export const enrichLeadSchema = z.strictObject({
+  company: text(200).optional(),
+  website: text(500).optional(),
+  email: text(320).optional(),
+});
+
 export type LeadFieldsInput = z.output<typeof leadFields>;
 export type EventFieldsInput = z.output<typeof eventFields>;
 

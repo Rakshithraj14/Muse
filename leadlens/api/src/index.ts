@@ -10,6 +10,7 @@ import { leadRoutes } from "./routes/leads";
 import { photoRoutes } from "./routes/photos";
 import { planRoutes } from "./routes/plans";
 import { scanRoutes } from "./routes/scan";
+import { sequenceRoutes } from "./routes/sequences";
 
 const routes: Route[] = [
   ...healthRoutes,
@@ -21,6 +22,7 @@ const routes: Route[] = [
   ...billingRoutes,
   ...scanRoutes,
   ...cardRoutes,
+  ...sequenceRoutes,
 ];
 
 export default {

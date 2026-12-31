@@ -188,3 +188,78 @@ export interface PublicCard extends CardFields {
   isListed: boolean;
   leadForm: boolean;
 }
+
+export type FollowUpDay = 0 | 3 | 7;
+export type FollowUpStepStatus = "draft" | "sending" | "sent" | "stopped" | "failed";
+export type FollowUpSequenceStatus = "active" | "replied" | "stopped" | "completed";
+
+export interface FollowUpStep {
+  day: FollowUpDay;
+  subject: string;
+  body: string;
+  status: FollowUpStepStatus;
+  scheduledFor: IsoDateTime;
+  sentAt: IsoDateTime | null;
+  providerMessageId: string | null;
+}
+
+export interface FollowUpSequence {
+  id: string;
+  leadId: string;
+  status: FollowUpSequenceStatus;
+  repliedAt: IsoDateTime | null;
+  createdAt: IsoDateTime;
+  updatedAt: IsoDateTime;
+  steps: FollowUpStep[];
+}
+
+export interface WorkspaceMember {
+  userId: string;
+  email: string;
+  name: string;
+  role: "owner" | "manager" | "member";
+  joinedAt: IsoDateTime;
+}
+
+export interface WorkspaceDetail extends Workspace {
+  seatLimit: number;
+  memberCount: number;
+  members: WorkspaceMember[];
+}
+
+export interface AnalyticsSummary {
+  totalLeads: number;
+  leadsLast7Days: number;
+  leadsLast30Days: number;
+  byStatus: Record<LeadStatus, number>;
+  withPhone: number;
+  withEmail: number;
+  withBoth: number;
+  missingContact: number;
+  scansPerDay: Array<{ date: string; count: number }>;
+  byEvent: Array<{ eventId: string | null; eventName: string; count: number }>;
+  aiScansThisMonth: number;
+  sequencesActive: number;
+  sequencesReplied: number;
+  responseRate: number;
+}
+
+export type CrmProviderId = "hubspot" | "zoho" | "sheets";
+
+export interface CrmPushResult {
+  provider: CrmProviderId;
+  pushed: number;
+  skipped: number;
+  mode: "mock" | "live";
+  records: Array<{ leadId: string; externalId: string; status: "created" | "updated" | "skipped" }>;
+}
+
+export interface EnrichmentResult {
+  domain: string | null;
+  companyName: string | null;
+  industry: string | null;
+  sizeRange: string | null;
+  location: string | null;
+  summary: string | null;
+  source: "stub" | "provider";
+}

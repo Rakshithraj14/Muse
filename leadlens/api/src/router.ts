@@ -3,7 +3,7 @@ import { errorResponse } from "./http";
 /** Bindings and settings of the Worker. Settings may be missing if it is set up wrongly. */
 export interface Env {
   DB: D1Database;
-  /** Card photos and event posters. Not used yet. */
+  /** Card photos and event posters in R2. */
   PHOTOS: R2Bucket;
   GOOGLE_CLIENT_ID?: string;
   SESSION_SECRET?: string;
@@ -15,6 +15,13 @@ export interface Env {
   RAZORPAY_KEY_ID?: string;
   RAZORPAY_KEY_SECRET?: string;
   RAZORPAY_WEBHOOK_SECRET?: string;
+  /** Mail sending is mocked/off unless a provider key and sender are set. */
+  MAIL_API_KEY?: string;
+  MAIL_FROM_EMAIL?: string;
+  /** Feature flag for team workspaces ("true" enables the endpoints). */
+  WORKSPACES_ENABLED?: string;
+  /** Optional company enrichment provider key. */
+  ENRICHMENT_API_KEY?: string;
 }
 
 export interface RouteContext {
