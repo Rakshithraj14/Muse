@@ -41,12 +41,12 @@ const paths = given.length
   ? given.map((path) => resolve(process.env.INIT_CWD ?? ".", path))
   : ["card-1.jpg", "card-2.jpg"].map((name) => resolve(assets, name));
 
-/** As in photoFromFile: camera rotation tag applied, transparency on white, long edge 2000. */
+/** As in photoFromFile: camera rotation tag applied, transparency on white, long edge 3200. */
 async function openPhoto(path) {
   const { data, info } = await sharp(path)
     .rotate()
     .flatten({ background: "#fff" })
-    .resize({ width: 2000, height: 2000, fit: "inside", withoutEnlargement: true })
+    .resize({ width: 3200, height: 3200, fit: "inside", withoutEnlargement: true })
     .toColourspace("srgb")
     .ensureAlpha()
     .raw()

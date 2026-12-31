@@ -87,6 +87,26 @@ describe("readCard", () => {
     expect(edges).toEqual([800, 1100]);
   });
 
+  it("cuts the card from the full photo, but reads a whole photo at 2000 at most", async () => {
+    const photo: GrayImage = { data: new Uint8ClampedArray(3200 * 2400).fill(200), width: 3200, height: 2400 };
+    const sizes: string[] = [];
+    const recognize = async ({ width, height }: GrayImage) => {
+      sizes.push(`${width}x${height}`);
+      return CARD;
+    };
+    const box = { x: 100, y: 100, width: 1100, height: 700 };
+    // The third is the look around the card, as CARD has no company.
+    expect((await readCard(photo, recognize, box)).located).toBe(true);
+    expect((await readCard(photo, recognize, null)).located).toBe(false);
+    expect(sizes).toEqual([
+      "800x509",
+      "1100x700",
+      "2000x1500",
+      "1100x825",
+      "2000x1500",
+    ]);
+  });
+
   it("passes on a failure of the engine", async () => {
     const failing = async () => Promise.reject(new Error("engine stopped"));
     await expect(readCard(marked(), failing)).rejects.toThrow("engine stopped");

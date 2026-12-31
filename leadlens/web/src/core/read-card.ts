@@ -1,7 +1,8 @@
 import type { ContactFields } from "@leadlens/shared";
 import { locateCard } from "./card-locate";
+import type { Rect } from "./crop";
 import { cropGray, resizeGray, rotateGray, type GrayImage, type Turn } from "./gray-image";
-import type { Size } from "./image";
+import { fitWithin, type Size } from "./image";
 import { confidenceIn, dropNoise, type OcrLine } from "./ocr-lines";
 import { inferCompany, parseCardLines } from "./ocr-parse";
 import { cardSize, enhanceGray, ocrSize } from "./preprocess";
@@ -46,6 +47,9 @@ const POOR_SCORE = 20;
  */
 const SMALL_PHOTO_EDGE = 1400;
 
+/** Long edge a whole photo is read at. Only a card cut out of it gains from more. */
+const WHOLE_EDGE = 2000;
+
 /**
  * Least confidence for an email, phone or website, by whether both readings agree on it
  * (or, for a website, whether the email is on the same domain).
@@ -62,11 +66,16 @@ interface Candidate {
 /**
  * Reads the contact details on a photo of a card or badge, whichever way up it is.
  * `recognize` runs the OCR engine, so the same steps run in the browser and in Node.
+ * `box` is where the card is, for callers that have already looked for it.
  */
-export async function readCard(photo: GrayImage, recognize: Recognize): Promise<CardReading> {
-  const box = locateCard(photo);
+export async function readCard(
+  original: GrayImage,
+  recognize: Recognize,
+  box: Rect | null = locateCard(original),
+): Promise<CardReading> {
+  const photo = resizeGray(original, fitWithin(original, WHOLE_EDGE));
   let located = box !== null;
-  let image = box ? cropGray(photo, box) : photo;
+  let image = box ? cropGray(original, box) : photo;
   let best = await findTurn(image, located, recognize);
 
   if (located && best.score < POOR_SCORE) {
