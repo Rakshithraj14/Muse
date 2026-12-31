@@ -1,9 +1,11 @@
 import { useEffect } from "react";
+import { ConflictNotice } from "./components/ConflictNotice";
 import { Icon, type IconName } from "./components/Icon";
 import { Logo } from "./components/Logo";
 import { UnreadableNotice } from "./components/UnreadableNotice";
 import { useLeads } from "./leads";
 import { useRoute, type Page } from "./route";
+import { useSyncStatus } from "./sync";
 import { EventsView } from "./views/EventsView";
 import { LandingView } from "./views/LandingView";
 import { LeadsView } from "./views/LeadsView";
@@ -68,14 +70,7 @@ export function App() {
             </ul>
           </nav>
 
-          <p
-            title="Leads are stored locally on this device"
-            className="flex items-center gap-2 justify-self-end rounded-full border border-hairline bg-panel px-3 py-1.5 text-[0.75rem] font-bold text-text"
-          >
-            <span aria-hidden="true" className="size-2 rounded-full bg-success" />
-            <span className="sm:hidden">Local</span>
-            <span className="hidden sm:inline">On this device</span>
-          </p>
+          <StorageChip />
         </div>
       </header>
 
@@ -86,6 +81,7 @@ export function App() {
         }`}
       >
         <UnreadableNotice />
+        <ConflictNotice />
         <View />
       </main>
 
@@ -110,5 +106,38 @@ export function App() {
         </ul>
       </nav>
     </div>
+  );
+}
+
+/** Where the leads are: on this device, or also in the user's account. */
+function StorageChip() {
+  const status = useSyncStatus();
+  if (status?.user && status.conflicts.length > 0) {
+    return (
+      <button
+        type="button"
+        className="btn min-h-9 justify-self-end border-warning/40 bg-warning/12 px-3 text-[0.75rem] text-warning"
+        onClick={() => window.scrollTo(0, 0)}
+      >
+        Review changes
+      </button>
+    );
+  }
+  const [title, short, long, color] = !status?.user
+    ? ["Leads are stored locally on this device", "Local", "On this device", "bg-success"]
+    : status.phase === "syncing"
+      ? ["Leads are being synced", "Syncing", "Syncing", "bg-accent"]
+      : status.phase !== "idle" || status.waiting > 0 || status.rejected.length > 0
+        ? ["Some changes are only on this device so far", "Not synced", "Not synced yet", "bg-warning"]
+        : ["Leads are saved in your account", "Synced", "Synced", "bg-success"];
+  return (
+    <p
+      title={title}
+      className="flex items-center gap-2 justify-self-end rounded-full border border-hairline bg-panel px-3 py-1.5 text-[0.75rem] font-bold text-text"
+    >
+      <span aria-hidden="true" className={`size-2 rounded-full ${color}`} />
+      <span className="sm:hidden">{short}</span>
+      <span className="hidden sm:inline">{long}</span>
+    </p>
   );
 }
