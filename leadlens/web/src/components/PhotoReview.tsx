@@ -4,6 +4,7 @@ import { parseCardText } from "../core/ocr-parse";
 import type { OcrProgress } from "../core/ocr-progress";
 import { readText } from "../ocr";
 import type { Photo } from "../photo";
+import { Icon } from "./Icon";
 import { PhotoPicker } from "./PhotoPicker";
 
 interface PhotoReviewProps {
@@ -20,6 +21,7 @@ export function PhotoReview(props: PhotoReviewProps) {
   const { photo, onRead, onEnterByHand, onRetake, onPick, onCancel } = props;
   const [progress, setProgress] = useState<OcrProgress | null>(null);
   const [error, setError] = useState("");
+  const [pickerError, setPickerError] = useState("");
   const reading = useRef<AbortController>(undefined);
 
   useEffect(() => () => reading.current?.abort(), []);
@@ -28,15 +30,16 @@ export function PhotoReview(props: PhotoReviewProps) {
     const controller = new AbortController();
     reading.current = controller;
     setError("");
+    setPickerError("");
     try {
       const text = await readText(photo.canvas, setProgress, controller.signal);
       if (!controller.signal.aborted) onRead(parseCardText(text));
     } catch (reason) {
       if (controller.signal.aborted) return;
-      console.error("Reading the card failed.", reason);
+      console.error("Reading the photo failed.", reason);
       setProgress(null);
       setError(
-        "The card could not be read. The first scan needs an internet connection to download the text reader. Try again, or enter the details by hand.",
+        "Could not read text from this photo. The first scan needs an internet connection to download the text reader. Try again, or enter the details by hand.",
       );
     }
   }
@@ -46,22 +49,38 @@ export function PhotoReview(props: PhotoReviewProps) {
     setProgress(null);
   }
 
+  const percent = progress?.value !== null && progress?.value !== undefined
+    ? Math.round(progress.value * 100)
+    : null;
+
   return (
     <div className="fade space-y-5">
-      <h1>Check the photo</h1>
+      <div>
+        <h1>Check the photo</h1>
+        <p className="mt-1 text-[0.9375rem]">Make sure the text is sharp and upright.</p>
+      </div>
       <img
         src={photo.previewUrl}
         alt="The photo to read"
-        className="photo max-h-[55dvh]"
+        className="photo max-h-[52dvh]"
       />
-      {error && (
-        <p role="alert" className="text-danger">
-          {error}
-        </p>
+      {(error || pickerError) && (
+        <div role="alert" className="panel flex items-start gap-3 border-danger/30 bg-danger/5">
+          <Icon name="alertCircle" className="mt-0.5 size-5 shrink-0 text-danger" />
+          <p className="text-[0.9375rem] leading-relaxed text-text">{error || pickerError}</p>
+        </div>
       )}
       {progress ? (
-        <div className="space-y-3">
-          <p role="status">{progress.label}</p>
+        <div className="panel space-y-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <p role="status" className="flex items-center gap-2 text-sm font-bold text-text">
+              <Icon name="aperture" className="size-4 animate-spin text-accent-text" />
+              {progress.label}
+            </p>
+            {percent !== null && (
+              <span className="text-sm font-medium text-muted tabular-nums">{percent}%</span>
+            )}
+          </div>
           <progress
             className="reading"
             aria-label={progress.label}
@@ -72,11 +91,11 @@ export function PhotoReview(props: PhotoReviewProps) {
           </button>
         </div>
       ) : (
-        <>
-          <p>Make sure the text is sharp and upright.</p>
+        <div className="space-y-3">
           <div className="flex gap-3">
             <button type="button" className="btn btn-primary flex-1" onClick={read}>
-              Read card
+              <Icon name="aperture" />
+              Read photo
             </button>
             <button type="button" className="btn" onClick={onEnterByHand}>
               Enter by hand
@@ -84,14 +103,15 @@ export function PhotoReview(props: PhotoReviewProps) {
           </div>
           <div className="flex flex-wrap gap-3">
             <button type="button" className="btn flex-1" onClick={onRetake}>
+              <Icon name="camera" />
               Retake
             </button>
-            <PhotoPicker label="Choose another" onPick={onPick} />
+            <PhotoPicker label="Choose another" onPick={onPick} onError={setPickerError} />
           </div>
           <button type="button" className="btn btn-quiet w-full" onClick={onCancel}>
             Cancel
           </button>
-        </>
+        </div>
       )}
     </div>
   );

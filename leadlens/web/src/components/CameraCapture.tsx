@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { cameraErrorMessage } from "../core/camera-error";
-import { centredCardRect, DEFAULT_CROP_SCALE } from "../core/crop";
+import {
+  centredCardRect,
+  DEFAULT_CROP_SCALE,
+  detectOrientation,
+  flipOrientation,
+  ratioForOrientation,
+  type Orientation,
+} from "../core/crop";
 import type { Size } from "../core/image";
 import { photoFromVideo, type Photo } from "../photo";
 import { CropFrame } from "./CropFrame";
@@ -8,23 +15,24 @@ import { Icon } from "./Icon";
 import { PhotoPicker } from "./PhotoPicker";
 
 interface CameraCaptureProps {
-  subject: "card" | "badge";
-  /** Width over height of the guide. */
-  ratio: number;
   onCapture: (photo: Photo) => void;
   /** A photo opened from a file, which has not been cropped yet. */
   onPick: (photo: Photo) => void;
   onCancel: () => void;
 }
 
-export function CameraCapture(props: CameraCaptureProps) {
-  const { subject, ratio, onCapture, onPick, onCancel } = props;
+export function CameraCapture({ onCapture, onPick, onCancel }: CameraCaptureProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [attempt, setAttempt] = useState(0);
   // Replaced once the video reports its real size, and again when the phone is turned.
   const [frame, setFrame] = useState<Size>({ width: 4, height: 3 });
+  const [manualOrientation, setManualOrientation] = useState<Orientation | null>(null);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState("");
+  const [pickerError, setPickerError] = useState("");
+
+  const orientation = manualOrientation ?? detectOrientation(frame);
+  const ratio = ratioForOrientation(orientation);
 
   useEffect(() => {
     let stream: MediaStream | undefined;
@@ -68,8 +76,13 @@ export function CameraCapture(props: CameraCaptureProps) {
     if (videoWidth && videoHeight) setFrame({ width: videoWidth, height: videoHeight });
   }
 
+  function rotateGuide() {
+    setManualOrientation(flipOrientation(orientation));
+  }
+
   function retry() {
     setError("");
+    setPickerError("");
     setReady(false);
     setAttempt((count) => count + 1);
   }
@@ -78,28 +91,46 @@ export function CameraCapture(props: CameraCaptureProps) {
     return (
       <div className="fade space-y-5">
         <h1>Camera unavailable</h1>
-        <p role="alert">{error}</p>
+        <div role="alert" className="panel flex items-start gap-3.5 border-danger/30 bg-danger/5">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-danger/12 text-danger">
+            <Icon name="alertCircle" className="size-5" />
+          </span>
+          <div className="space-y-1">
+            <p className="font-bold text-text">Could not open camera</p>
+            <p className="text-[0.9375rem] leading-relaxed">{error}</p>
+          </div>
+        </div>
+        {pickerError && (
+          <p role="alert" className="flex items-center gap-1.5 text-sm text-danger">
+            <Icon name="alertCircle" className="size-4 shrink-0" />
+            {pickerError}
+          </p>
+        )}
         <div className="flex flex-wrap gap-3">
           <button type="button" className="btn btn-primary flex-1" onClick={retry}>
             Try again
           </button>
-          <PhotoPicker label="Choose a photo" onPick={onPick} />
-          <button type="button" className="btn" onClick={onCancel}>
-            Back
-          </button>
+          <PhotoPicker label="Choose photo" onPick={onPick} onError={setPickerError} />
         </div>
+        <button type="button" className="btn btn-quiet w-full" onClick={onCancel}>
+          Back to Scan
+        </button>
       </div>
     );
   }
 
   return (
     <div className="fade space-y-5">
-      <h1>Take a photo</h1>
-      <p role="status">
-        {ready
-          ? `Fit the ${subject} inside the frame and hold steady.`
-          : "Starting the camera. Allow access if your browser asks."}
-      </p>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h1>Take a photo</h1>
+          <p role="status" className="mt-1 text-[0.9375rem]">
+            {ready
+              ? "Fit the card or badge inside the frame and hold steady."
+              : "Starting camera. Allow access if your browser asks."}
+          </p>
+        </div>
+      </div>
       <CropFrame image={frame} rect={centredCardRect(frame, DEFAULT_CROP_SCALE, ratio)}>
         <video
           ref={videoRef}
@@ -111,7 +142,31 @@ export function CameraCapture(props: CameraCaptureProps) {
           onResize={updateFrame}
           onPlaying={() => setReady(true)}
         />
+        {!ready && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none flex flex-col items-center justify-center gap-2 bg-[#0a1220] text-sm text-[#c7d2e4]"
+          >
+            <Icon name="camera" className="size-7 animate-pulse text-cyan" />
+            <span>Connecting camera</span>
+          </div>
+        )}
       </CropFrame>
+      <div className="flex items-center justify-between gap-2 text-sm text-muted">
+        <span className="inline-flex items-center gap-1.5">
+          <span className="size-1.5 rounded-full bg-cyan" />
+          {orientation === "portrait" ? "Portrait frame" : "Landscape frame"}
+          {!manualOrientation && " (auto)"}
+        </span>
+        <button
+          type="button"
+          className="btn btn-quiet min-h-9 gap-1.5 px-2.5 text-sm"
+          onClick={rotateGuide}
+        >
+          <Icon name="rotateCw" className="size-4" />
+          Rotate guide
+        </button>
+      </div>
       <div className="flex gap-3">
         <button
           type="button"
