@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { memoryStorage } from "./core/memory-storage";
 
-const user = { id: "asha", email: "asha@example.com", name: "Asha", avatarUrl: null, createdAt: "" };
+const user = { id: "asha", email: "asha@example.com", name: "Asha", avatarUrl: null, plan: "free", createdAt: "" };
 let page: EventTarget & { visibilityState: string };
 let browser: EventTarget;
 let requests: string[];

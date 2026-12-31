@@ -1,4 +1,5 @@
-import type { User } from "@leadlens/shared";
+import type { Plan, User } from "@leadlens/shared";
+import { planAt } from "../billing/entitlement";
 import type { GoogleProfile } from "./google";
 
 interface UserRow {
@@ -7,6 +8,7 @@ interface UserRow {
   name: string;
   avatar_url: string | null;
   created_at: string;
+  current_plan: Plan;
 }
 
 /**
@@ -23,7 +25,7 @@ export async function saveUser(db: D1Database, profile: GoogleProfile): Promise<
          name = COALESCE(?4, name),
          avatar_url = COALESCE(?5, avatar_url),
          updated_at = excluded.updated_at
-       RETURNING *`,
+       RETURNING id`,
     )
     .bind(
       crypto.randomUUID(),
@@ -33,13 +35,17 @@ export async function saveUser(db: D1Database, profile: GoogleProfile): Promise<
       profile.avatarUrl,
       new Date().toISOString(),
     )
-    .first<UserRow>();
-  if (!row) throw new Error("The user was not saved.");
-  return toUser(row);
+    .first<{ id: string }>();
+  const user = row && (await findUser(db, row.id));
+  if (!user) throw new Error("The user was not saved.");
+  return user;
 }
 
 export async function findUser(db: D1Database, id: string): Promise<User | null> {
-  const row = await db.prepare("SELECT * FROM users WHERE id = ?1").bind(id).first<UserRow>();
+  const row = await db
+    .prepare(`SELECT *, ${planAt("?2")} AS current_plan FROM users WHERE id = ?1`)
+    .bind(id, new Date().toISOString())
+    .first<UserRow>();
   return row && toUser(row);
 }
 
@@ -49,6 +55,7 @@ function toUser(row: UserRow): User {
     email: row.email,
     name: row.name,
     avatarUrl: row.avatar_url,
+    plan: row.current_plan,
     createdAt: row.created_at,
   };
 }

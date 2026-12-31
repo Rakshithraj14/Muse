@@ -10,7 +10,7 @@ import { SyncClient } from "./sync-client";
 const sessionOf = (name: string): Session => ({
   token: `token-${name}`,
   expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
-  user: { id: name, email: `${name}@example.com`, name, avatarUrl: null, createdAt: "" },
+  user: { id: name, email: `${name}@example.com`, name, avatarUrl: null, plan: "free" as const, createdAt: "" },
 });
 
 /** An API that takes every record. Set `reply` to answer differently. */

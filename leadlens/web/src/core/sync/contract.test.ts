@@ -35,7 +35,7 @@ const fakeFetch = (async (url: string, init: RequestInit) => {
 
 async function newToken(sub: string) {
   const { id } = await api.signIn(sub);
-  const user = { id, email: `${sub}@example.com`, name: sub, avatarUrl: null, createdAt: "" };
+  const user = { id, email: `${sub}@example.com`, name: sub, avatarUrl: null, plan: "free", createdAt: "" };
   return { ...(await createSession(id, api.env)), user };
 }
 

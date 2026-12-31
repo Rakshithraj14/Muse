@@ -5,8 +5,15 @@ import { authRoutes } from "./routes/auth";
 import { eventRoutes } from "./routes/events";
 import { healthRoutes } from "./routes/health";
 import { leadRoutes } from "./routes/leads";
+import { planRoutes } from "./routes/plans";
 
-const routes: Route[] = [...healthRoutes, ...authRoutes, ...leadRoutes, ...eventRoutes];
+const routes: Route[] = [
+  ...healthRoutes,
+  ...authRoutes,
+  ...leadRoutes,
+  ...eventRoutes,
+  ...planRoutes,
+];
 
 export default {
   async fetch(request, env): Promise<Response> {

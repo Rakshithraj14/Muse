@@ -43,12 +43,24 @@ export interface Lead extends ContactFields {
 }
 
 export type Plan = "free" | "pro" | "team";
+export type PaidPlan = Exclude<Plan, "free">;
+
+export interface PlanInfo {
+  id: Plan;
+  name: string;
+  /** AI scans per calendar month (UTC). */
+  scansPerMonth: number;
+  /** For one month. Null while the plan is not for sale. */
+  pricePaise: number | null;
+}
 
 export interface User {
   id: string;
   email: string;
   name: string;
   avatarUrl: string | null;
+  /** What the user can use right now. */
+  plan: Plan;
   createdAt: IsoDateTime;
 }
 
