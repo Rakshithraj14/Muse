@@ -40,6 +40,12 @@ export interface Lead extends ContactFields {
   workspaceId: string | null;
   /** User who scanned the card; null when there is no account (free tier). */
   scannedBy: string | null;
+  scoreRating?: LeadScore["rating"] | null;
+  scorePoints?: number | null;
+  scoreWhy?: string | null;
+  scorePitch?: string | null;
+  /** Deterministic fingerprint of the company profile used to compute the current score. */
+  scoreProfileHash?: string | null;
 }
 
 export type Plan = "free" | "pro" | "team";
@@ -166,6 +172,14 @@ export interface AiScan {
   unclear: Array<keyof ContactFields>;
   /** Null without a company profile, or when the photo shows no contact details. */
   score: LeadScore | null;
+  quota: ScanQuota;
+}
+
+/** The answer of `POST /ai/score-lead`. */
+export interface AiScoreLead {
+  id: string;
+  score: LeadScore;
+  profileHash: string;
   quota: ScanQuota;
 }
 

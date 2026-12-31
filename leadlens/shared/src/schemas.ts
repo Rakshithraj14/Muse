@@ -21,6 +21,14 @@ const time = z.iso.datetime().transform((value) => new Date(value).toISOString()
 const version = z.number().int().positive();
 
 const statusSchema = z.enum(["follow-up", "contacted", "connected"] satisfies LeadStatus[]);
+const scoreRatingSchema = z.enum(["hot", "warm", "cold"]);
+
+export const leadScoreSchema = z.object({
+  rating: scoreRatingSchema,
+  points: z.number().int().min(0).max(100),
+  why: text(1000).min(1),
+  pitch: text(1000).min(1),
+});
 
 /**
  * Unknown keys are refused rather than ignored, so nothing a device sends is lost silently.
@@ -35,6 +43,11 @@ const leadFields = z.strictObject({
   notes: text(10_000),
   status: statusSchema,
   eventId: idSchema.nullable(),
+  scoreRating: scoreRatingSchema.nullable().optional(),
+  scorePoints: z.number().int().min(0).max(100).nullable().optional(),
+  scoreWhy: text(1000).nullable().optional(),
+  scorePitch: text(1000).nullable().optional(),
+  scoreProfileHash: text(64).nullable().optional(),
 });
 
 const eventFields = z.strictObject({
@@ -62,6 +75,42 @@ export const companyProfileSchema = z.strictObject({
   offering: text(2000).min(1),
   idealCustomer: text(2000),
 });
+
+/**
+ * Deterministic fingerprint of a company profile's trimmed contents so scored leads can tell
+ * whether they were rated against the current profile or an older one.
+ */
+export function companyProfileFingerprint(profile: CompanyProfile): string {
+  const canonical = JSON.stringify([
+    profile.company.trim(),
+    profile.offering.trim(),
+    profile.idealCustomer.trim(),
+  ]);
+  let h1 = 0x811c9dc5;
+  let h2 = 0x050c5d1f;
+  for (let i = 0; i < canonical.length; i++) {
+    const code = canonical.charCodeAt(i);
+    h1 = Math.imul(h1 ^ code, 0x01000193);
+    h2 = Math.imul(h2 ^ code, 0x85ebca6b);
+  }
+  return (h1 >>> 0).toString(16).padStart(8, "0") + (h2 >>> 0).toString(16).padStart(8, "0");
+}
+
+export const scoreLeadSchema = z
+  .strictObject({
+    /** Optional client id so retrying the same request returns the same result and counts once. */
+    id: idSchema.optional(),
+    name: text(500).default(""),
+    phone: text(500).default(""),
+    email: text(500).default(""),
+    company: text(500).default(""),
+    website: text(2000).default(""),
+  })
+  .refine(
+    ({ name, phone, email, company, website }) =>
+      Boolean(name || phone || email || company || website),
+    { message: "Provide at least one contact detail to score this lead." },
+  );
 
 const httpsUrlSchema = z.url({ protocol: /^https$/ });
 
