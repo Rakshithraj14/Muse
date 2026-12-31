@@ -33,7 +33,7 @@ export function NotesField({ value, onChange, className = "", style }: NotesFiel
         <textarea
           ref={textRef}
           id={id}
-          className="block w-full resize-none bg-transparent px-4 pt-3 text-[0.9375rem] font-medium text-text outline-none placeholder:font-normal placeholder:text-muted/80"
+          className="block w-full resize-none bg-transparent px-4 pt-3 text-base font-medium text-text outline-none placeholder:font-normal placeholder:text-muted/80 sm:text-[0.9375rem]"
           rows={3}
           placeholder="Met at booth 14, send pricing..."
           aria-describedby={`${id}-about`}

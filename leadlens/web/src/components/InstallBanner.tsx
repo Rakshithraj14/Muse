@@ -16,7 +16,7 @@ export function InstallBanner() {
       </p>
       <button
         type="button"
-        className="btn min-h-10 px-4 text-sm"
+        className="btn min-h-11 px-4 text-sm"
         onClick={() => {
           install().catch((error: unknown) => console.warn("Installing failed.", error));
         }}

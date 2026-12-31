@@ -193,7 +193,7 @@
   }
 
   .icon-btn {
-    @apply inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted transition-[background-color,color,transform] duration-150 hover:bg-pill hover:text-text active:scale-[0.92];
+    @apply inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted transition-[background-color,color,transform] duration-150 hover:bg-pill hover:text-text active:scale-[0.92];
   }
 
   .action-tile {
@@ -209,7 +209,7 @@
   }
 
   .field {
-    @apply block min-h-12 w-full rounded-[18px] border border-border bg-input px-4 py-2.5 text-[0.9375rem] font-medium text-text transition-[border-color,background-color,box-shadow] duration-150 placeholder:font-normal placeholder:text-muted/80 hover:border-muted focus:border-accent-text focus:bg-panel focus:outline-none focus-visible:outline-none;
+    @apply block min-h-12 w-full rounded-[18px] border border-border bg-input px-4 py-2.5 text-base font-medium text-text transition-[border-color,background-color,box-shadow] duration-150 placeholder:font-normal placeholder:text-muted/80 hover:border-muted focus:border-accent-text focus:bg-panel focus:outline-none focus-visible:outline-none sm:text-[0.9375rem];
     &:focus {
       box-shadow: 0 0 0 3px var(--accent-ring);
     }

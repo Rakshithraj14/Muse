@@ -107,7 +107,7 @@ export function PhotoCrop({ photo, onDone, onCancel }: PhotoCropProps) {
         </span>
         <button
           type="button"
-          className="btn btn-quiet min-h-9 gap-1.5 px-2.5 text-sm"
+          className="btn btn-quiet min-h-11 gap-1.5 px-2.5 text-sm"
           onClick={rotateFrame}
         >
           <Icon name="rotateCw" className="size-4" />
