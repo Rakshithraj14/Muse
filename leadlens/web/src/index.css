@@ -210,6 +210,10 @@
     &:focus {
       box-shadow: 0 0 0 3px var(--accent-ring);
     }
+    &[aria-invalid="true"]:focus {
+      border-color: var(--danger);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 28%, transparent);
+    }
   }
 
   .field-pill {
