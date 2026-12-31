@@ -7,6 +7,7 @@ import {
   DEFAULT_GPUNET_VISION_MODEL,
   GPUNET_USER_AGENT,
   gpunetReader,
+  TIMEOUT_MS,
 } from "../src/ai/gpunet";
 import { cardReader } from "../src/ai/provider";
 import { createApi, idOf } from "./helpers";
@@ -89,6 +90,7 @@ describe("GPUNET scan flow", () => {
 
     const visionBody = JSON.parse(visionInit.body as string);
     expect(visionBody.model).toBe(DEFAULT_GPUNET_VISION_MODEL);
+    expect(visionBody).not.toHaveProperty("response_format");
     expect(visionBody.messages[1].content[0]).toEqual({
       type: "image_url",
       image_url: { url: `data:${IMAGE.mimeType};base64,${IMAGE.data}` },
@@ -96,8 +98,10 @@ describe("GPUNET scan flow", () => {
 
     const scoreBody = JSON.parse(scoreInit.body as string);
     expect(scoreBody.model).toBe(DEFAULT_GPUNET_SCORING_MODEL);
+    expect(scoreBody).not.toHaveProperty("response_format");
     expect(scoreBody.messages[1].content).toContain("Weaving machines");
     expect(scoreBody.messages[1].content).toContain("Meera Nair");
+    expect(TIMEOUT_MS).toBe(60_000);
   });
 
   it("uses env-configured base URL and models (trimming trailing slashes)", async () => {
@@ -147,6 +151,30 @@ describe("GPUNET scan flow", () => {
     const { status, body } = await scan();
     expect(status).toBe(200);
     expect(body).toMatchObject({ contact: CONTACT, score: { ...SCORE, rating: "hot" } });
+  });
+
+  it.each([
+    ["json fence", "```json\n", "\n```"],
+    ["uppercase JSON fence with CRLF", "  ```JSON\r\n", "\r\n```  "],
+    ["bare fence", "```\n", "\n```"],
+    ["single-line json fence", "```json ", " ```"],
+  ])("strips %s around JSON responses", async (_name, prefix, suffix) => {
+    gpunet
+      .mockResolvedValueOnce(says(`${prefix}${JSON.stringify({ contact: CONTACT })}${suffix}`))
+      .mockResolvedValueOnce(says(`${prefix}${JSON.stringify({ score: SCORE })}${suffix}`));
+    const { status, body } = await scan();
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ contact: CONTACT, score: { ...SCORE, rating: "hot" } });
+  });
+
+  it("preserves triple backticks inside JSON strings wrapped in code fences", async () => {
+    const scoreWithTicks = { ...SCORE, why: "Saw ```CNC``` machines on card." };
+    gpunet
+      .mockResolvedValueOnce(says(`\`\`\`json\n${JSON.stringify({ contact: CONTACT })}\n\`\`\``))
+      .mockResolvedValueOnce(says(`\`\`\`json\n${JSON.stringify({ score: scoreWithTicks })}\n\`\`\``));
+    const { status, body } = await scan();
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ contact: CONTACT, score: { ...scoreWithTicks, rating: "hot" } });
   });
 
   it("preserves provider selection rules", () => {
@@ -200,6 +228,8 @@ describe("GPUNET failure paths", () => {
 
   it.each([
     ["not JSON", "Sure! Here is the contact:"],
+    ["unclosed code fence", `\`\`\`json\n${JSON.stringify({ contact: CONTACT })}`],
+    ["empty code fence", "```json\n```"],
     ["truncated JSON", '{"contact":{"name":"Me'],
     ["empty string", ""],
     ["empty choices", null],

@@ -95,9 +95,16 @@ describe("POST /ai/company-profile", () => {
     const reqBody = JSON.parse(init.body as string);
     expect(reqBody.model).toBe(DEFAULT_GPUNET_SCORING_MODEL);
     expect(reqBody.temperature).toBe(0);
-    expect(reqBody.response_format).toEqual({ type: "json_object" });
+    expect(reqBody).not.toHaveProperty("response_format");
     expect(reqBody.messages[0].content).toContain("Never fabricate or guess specific facts");
     expect(reqBody.messages[1].content).toContain(JSON.stringify({ company: "Stripe" }));
+  });
+
+  it("parses a company profile draft wrapped in markdown code fences", async () => {
+    gpunet.mockResolvedValueOnce(says(`\`\`\`json\n${JSON.stringify(KNOWN_DRAFT)}\n\`\`\``));
+    const { status, body } = await lookup("Stripe");
+    expect(status).toBe(200);
+    expect(body.draft).toEqual(KNOWN_DRAFT);
   });
 
   it("supports env-configured GPUNET base URL and scoring model", async () => {
@@ -265,6 +272,7 @@ describe("POST /ai/company-profile failure paths", () => {
 
   it.each([
     ["not JSON", "Sure! Stripe is a payments company."],
+    ["unclosed code fence", `\`\`\`json\n${JSON.stringify(KNOWN_DRAFT)}`],
     ["truncated JSON", '{"company":"Stripe","what_they_sell":"Pay'],
     ["empty string", ""],
     ["empty choices", null],

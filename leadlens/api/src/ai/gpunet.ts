@@ -16,7 +16,7 @@ export const DEFAULT_GPUNET_SCORING_MODEL = "z.ai/glm-5.3";
 export const GPUNET_USER_AGENT =
   "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
-const TIMEOUT_MS = 25_000;
+export const TIMEOUT_MS = 60_000;
 
 type GpunetStage = "vision" | "scoring" | "company_profile";
 
@@ -72,7 +72,6 @@ function makeGpunetClient({
         body: JSON.stringify({
           model,
           temperature: 0,
-          response_format: { type: "json_object" },
           messages,
         }),
         // Covers both headers and a stalled response body.
@@ -184,6 +183,12 @@ function extractContact(value: unknown): Record<string, string> | null {
   return parsed.success ? parsed.data : null;
 }
 
+function stripCodeFences(text: string): string {
+  const trimmed = text.trim();
+  const match = trimmed.match(/^```(?:[a-zA-Z0-9_-]+)?\s*([\s\S]*?)\s*```$/);
+  return match ? match[1]!.trim() : trimmed;
+}
+
 function contentOf(answer: ChatCompletionAnswer | null, stage: GpunetStage): unknown {
   const choice = answer?.choices?.[0];
   const reason = choice?.finish_reason ?? "";
@@ -198,7 +203,7 @@ function contentOf(answer: ChatCompletionAnswer | null, stage: GpunetStage): unk
         ? content.map((part) => (typeof part?.text === "string" ? part.text : "")).join("")
         : "";
   try {
-    return JSON.parse(text);
+    return JSON.parse(stripCodeFences(text));
   } catch {
     // Not logged: it can hold what is on the card or user-entered company details.
     console.warn(`GPUNET ${stage} answer is not JSON. Finish reason: ${reason || "none"}.`);
