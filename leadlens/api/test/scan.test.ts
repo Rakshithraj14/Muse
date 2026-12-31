@@ -160,6 +160,16 @@ describe("a malformed AI answer", () => {
     expect(body.unclear.sort()).toEqual(["email", "phone", "website"]);
   });
 
+  it.each(["foo?a.b", "foo#a.b", "foo\\bar.com", "https://bank.com@evil.com"])(
+    "drops malformed website %j from AI output",
+    async (website) => {
+      answers({ contact: { ...CONTACT, website }, score: SCORE });
+      const { body } = await scan();
+      expect(body.contact.website).toBe("");
+      expect(body.unclear).toEqual(["website"]);
+    },
+  );
+
   it("gives no score to a photo without any contact details", async () => {
     answers({ contact: { name: "", phone: "", email: "", company: "", website: "" }, score: SCORE });
     expect((await scan()).body.score).toBeNull();
@@ -226,8 +236,14 @@ describe("a repeated scan", () => {
 
   it("is told to wait while the first one is running", async () => {
     setLimit(1);
-    const replies = await Promise.all([scan(idOf(1)), scan(idOf(1))]);
-    expect(replies.map(({ status }) => status).sort()).toEqual([200, 409]);
+    let finishFirst!: (response: Response) => void;
+    gemini.mockImplementationOnce(() => new Promise((resolve) => (finishFirst = resolve)));
+    const first = scan(idOf(1));
+    await vi.waitFor(() => expect(gemini).toHaveBeenCalledTimes(1));
+    const second = await scan(idOf(1));
+    expect(second.status).toBe(409);
+    finishFirst(says(JSON.stringify({ contact: CONTACT, score: SCORE })));
+    expect((await first).status).toBe(200);
     expect(gemini).toHaveBeenCalledTimes(1);
   });
 

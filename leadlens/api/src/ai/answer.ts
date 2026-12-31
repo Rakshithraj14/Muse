@@ -55,7 +55,7 @@ export function checkAnswer(answer: unknown, wantsScore: boolean): CardReading |
 const PLAUSIBLE = {
   email: (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value),
   phone: (value: string) => (value.match(/\d/g)?.length ?? 0) >= 5,
-  website: (value: string) => /^(https?:\/\/)?[^\s/:@]+\.[^\s/:@]+(:\d+)?([/?#]\S*)?$/i.test(value),
+  website: (value: string) => /^(https?:\/\/)?[^\s/:@?#\\]+\.[^\s/:@?#\\]+(:\d+)?([/?#]\S*)?$/i.test(value),
 };
 
 /** Set here rather than by the model, so the word always fits the number. */
