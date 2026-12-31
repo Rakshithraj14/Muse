@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { samePhone, whatsappNumber } from "./phone";
+import { dialNumber, samePhone, whatsappNumber } from "./phone";
 
 describe("samePhone", () => {
   it.each([
@@ -40,8 +40,30 @@ describe("whatsappNumber", () => {
     expect(whatsappNumber("00971 50 123 4567")).toBe("971501234567");
   });
 
+  it("drops the zero that does not belong after a country code", () => {
+    expect(whatsappNumber("+91 098450 12345")).toBe("919845012345");
+    expect(whatsappNumber("0091 098450 12345")).toBe("919845012345");
+    expect(whatsappNumber("+44 020 7946 0958")).toBe("442079460958");
+    // In Italy the zero is part of the number.
+    expect(whatsappNumber("+39 06 6982 1234")).toBe("390669821234");
+  });
+
   it("gives nothing when the country is unknown", () => {
     expect(whatsappNumber("(415) 555-0100")).toBeNull();
     expect(whatsappNumber("")).toBeNull();
+  });
+});
+
+describe("dialNumber", () => {
+  it.each([
+    ["+91 098450 12345", "+919845012345"],
+    ["(+91) 98450-12345", "+919845012345"],
+    ["0091 98450 12345", "+919845012345"],
+    ["+39 06 6982 1234", "+390669821234"],
+    ["098450 12345", "09845012345"],
+    ["none", ""],
+    ["+", ""],
+  ])("turns %s into %s", (phone, dial) => {
+    expect(dialNumber(phone)).toBe(dial);
   });
 });

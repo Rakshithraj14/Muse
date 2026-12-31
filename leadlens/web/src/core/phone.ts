@@ -14,13 +14,24 @@ export function mainNumber(phone: string): string {
   return first.replace(/\(0\)/, "").replace(/\s*(?:extn?|x)[\s.:]*\d+\s*$/i, "").trim();
 }
 
+/**
+ * India, UK, Germany, France, Australia and the UAE: a zero after these country codes is only
+ * for calls inside the country. Elsewhere, such as in Italy, it can be part of the number.
+ */
+const ZERO_AFTER_COUNTRY = /^(91|44|49|33|61|971)0+/;
+
 function parsePhone(phone: string): PhoneNumber {
   const main = mainNumber(phone);
-  const digits = main.replace(/\D/g, "");
-  return {
-    digits: digits.replace(/^0+/, ""),
-    international: /^\(?\+/.test(main) || digits.startsWith("00"),
-  };
+  const written = main.replace(/\D/g, "");
+  const international = /^\(?\+/.test(main) || written.startsWith("00");
+  const digits = written.replace(/^0+/, "");
+  return { digits: international ? digits.replace(ZERO_AFTER_COUNTRY, "$1") : digits, international };
+}
+
+/** The number for a "tel:" link, or "" if there is none. */
+export function dialNumber(phone: string): string {
+  const { digits, international } = parsePhone(phone);
+  return international && digits ? `+${digits}` : mainNumber(phone).replace(/\D/g, "");
 }
 
 /** Whether two numbers reach the same phone: "+91 98450 12345" and "098450-12345" do. */

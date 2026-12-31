@@ -1,5 +1,5 @@
 import type { Lead } from "@leadlens/shared";
-import { mainNumber, whatsappNumber } from "./phone";
+import { dialNumber, whatsappNumber } from "./phone";
 
 /** The name to greet someone by: "Meera" for "Dr. Meera Nair", "A. Kumar" for "A. Kumar". */
 function greetingName(name: string): string {
@@ -18,7 +18,7 @@ export function introMessage(name: string, eventName?: string): string {
 /** Links that open WhatsApp, the phone app and the mail app. Null when a lead lacks what it takes. */
 export function contactLinks({ name, phone, email }: Lead, eventName?: string) {
   const number = whatsappNumber(phone);
-  const dial = mainNumber(phone).replace(/[^+\d]/g, "");
+  const dial = dialNumber(phone);
   return {
     whatsapp: number && `https://wa.me/${number}?text=${encodeURIComponent(introMessage(name, eventName))}`,
     call: dial ? `tel:${dial}` : null,
