@@ -18,6 +18,8 @@
       try {
         const theme = localStorage.getItem("leadlens.theme");
         if (theme === "light" || theme === "system") document.documentElement.dataset.theme = theme;
+        // Visitors of a card have never chosen a theme, so theirs is the one of their device.
+        else if (!theme && location.pathname.startsWith("/c/")) document.documentElement.dataset.theme = "system";
       } catch {}
     </script>
   </head>

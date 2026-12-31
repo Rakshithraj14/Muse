@@ -2,7 +2,7 @@ import type { Lead } from "@leadlens/shared";
 import { dialNumber, whatsappNumber } from "./phone";
 
 /** The name to greet someone by: "Meera" for "Dr. Meera Nair", "A. Kumar" for "A. Kumar". */
-function greetingName(name: string): string {
+export function greetingName(name: string): string {
   const plain = name.trim().replace(/^(?:dr|mr|mrs|ms|miss|prof|er|adv|shri|smt)\b\.?\s+/i, "");
   const first = plain.split(/\s+/)[0] ?? "";
   return first.replace(/\./g, "").length > 1 ? first : plain;
@@ -16,7 +16,7 @@ export function introMessage(name: string, eventName?: string): string {
 }
 
 /** Links that open WhatsApp, the phone app and the mail app. Null when a lead lacks what it takes. */
-export function contactLinks({ name, phone, email }: Lead, eventName?: string) {
+export function contactLinks({ name, phone, email }: Pick<Lead, "name" | "phone" | "email">, eventName?: string) {
   const number = whatsappNumber(phone);
   const dial = dialNumber(phone);
   return {

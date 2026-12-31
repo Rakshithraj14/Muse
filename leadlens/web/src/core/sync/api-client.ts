@@ -1,4 +1,4 @@
-import type { Session, SyncedEvent, SyncedLead, SyncPage } from "@leadlens/shared";
+import type { PublicCard, Session, SyncedEvent, SyncedLead, SyncPage } from "@leadlens/shared";
 
 export type SyncedRecord = SyncedLead | SyncedEvent;
 
@@ -51,6 +51,18 @@ export class ApiClient {
 
   remove(token: string, table: string, id: string, version: number): Promise<SyncedRecord> {
     return this.#write("DELETE", `/${table}/${id}?version=${version}`, { token });
+  }
+
+  /** Somebody's visiting card. Needs no account. */
+  async publicCard(slug: string): Promise<PublicCard> {
+    const card = (await this.#send("GET", `/public/cards/${encodeURIComponent(slug)}`, {})) as PublicCard | null;
+    if (typeof card?.name !== "string" || typeof card.slug !== "string") throw new NetworkError("Not a card.");
+    return card;
+  }
+
+  /** Leaves a visitor's details with the owner of a card. */
+  async leaveDetails(slug: string, details: object): Promise<void> {
+    await this.#send("POST", `/public/cards/${encodeURIComponent(slug)}/leads`, { body: details });
   }
 
   async #write(method: string, path: string, options: { token: string; body?: object }): Promise<SyncedRecord> {
