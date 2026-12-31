@@ -2,6 +2,7 @@ import type { ContactFields } from "@leadlens/shared";
 import { useState } from "react";
 import { CameraCapture } from "../components/CameraCapture";
 import { LeadForm } from "../components/LeadForm";
+import { PhotoCrop } from "../components/PhotoCrop";
 import { PhotoPicker } from "../components/PhotoPicker";
 import { PhotoReview } from "../components/PhotoReview";
 import { EMPTY_FIELDS, hasContactField, type LeadFields } from "../core/lead-fields";
@@ -12,6 +13,7 @@ import { createThumbnail, type Photo } from "../photo";
 export function ScanView() {
   const [cameraOpen, setCameraOpen] = useState(false);
   const [photo, setPhoto] = useState<Photo | null>(null);
+  const [uncropped, setUncropped] = useState<Photo | null>(null);
   const [draft, setDraft] = useState<LeadFields | null>(null);
   const [cardText, setCardText] = useState("");
   const [status, setStatus] = useState("");
@@ -26,7 +28,14 @@ export function ScanView() {
   function showPhoto(next: Photo) {
     setStatus("");
     setCameraOpen(false);
+    setUncropped(null);
     setPhoto(next);
+  }
+
+  function startCrop(next: Photo) {
+    setStatus("");
+    setCameraOpen(false);
+    setUncropped(next);
   }
 
   function enterByHand() {
@@ -83,7 +92,19 @@ export function ScanView() {
   }
 
   if (cameraOpen) {
-    return <CameraCapture onCapture={showPhoto} onCancel={() => setCameraOpen(false)} />;
+    return (
+      <CameraCapture
+        onCapture={showPhoto}
+        onPick={startCrop}
+        onCancel={() => setCameraOpen(false)}
+      />
+    );
+  }
+
+  if (uncropped) {
+    return (
+      <PhotoCrop photo={uncropped} onDone={showPhoto} onCancel={() => setUncropped(null)} />
+    );
   }
 
   if (photo) {
@@ -93,7 +114,7 @@ export function ScanView() {
         onRead={reviewFields}
         onEnterByHand={enterByHand}
         onRetake={openCamera}
-        onPick={showPhoto}
+        onPick={startCrop}
         onCancel={() => setPhoto(null)}
       />
     );
@@ -110,7 +131,7 @@ export function ScanView() {
         <button type="button" className="btn btn-primary flex-1" onClick={openCamera}>
           Open camera
         </button>
-        <PhotoPicker label="Choose a photo" onPick={showPhoto} />
+        <PhotoPicker label="Choose a photo" onPick={startCrop} />
       </div>
       <p role="status">{status}</p>
       <label className="block text-sm font-medium">

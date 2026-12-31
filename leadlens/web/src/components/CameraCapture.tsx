@@ -1,16 +1,23 @@
 import { useEffect, useRef, useState } from "react";
 import { cameraErrorMessage } from "../core/camera-error";
+import { centredCardRect } from "../core/crop";
+import type { Size } from "../core/image";
 import { photoFromVideo, type Photo } from "../photo";
+import { CropFrame } from "./CropFrame";
 import { PhotoPicker } from "./PhotoPicker";
 
 interface CameraCaptureProps {
   onCapture: (photo: Photo) => void;
+  /** A photo opened from a file, which has not been cropped yet. */
+  onPick: (photo: Photo) => void;
   onCancel: () => void;
 }
 
-export function CameraCapture({ onCapture, onCancel }: CameraCaptureProps) {
+export function CameraCapture({ onCapture, onPick, onCancel }: CameraCaptureProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [attempt, setAttempt] = useState(0);
+  // Replaced once the video reports its real size, and again when the phone is turned.
+  const [frame, setFrame] = useState<Size>({ width: 4, height: 3 });
   const [ready, setReady] = useState(false);
   const [error, setError] = useState("");
 
@@ -51,6 +58,11 @@ export function CameraCapture({ onCapture, onCancel }: CameraCaptureProps) {
     }
   }
 
+  function updateFrame() {
+    const { videoWidth = 0, videoHeight = 0 } = videoRef.current ?? {};
+    if (videoWidth && videoHeight) setFrame({ width: videoWidth, height: videoHeight });
+  }
+
   function retry() {
     setError("");
     setReady(false);
@@ -66,7 +78,7 @@ export function CameraCapture({ onCapture, onCancel }: CameraCaptureProps) {
           <button type="button" className="btn btn-primary flex-1" onClick={retry}>
             Try again
           </button>
-          <PhotoPicker label="Choose a photo" onPick={onCapture} />
+          <PhotoPicker label="Choose a photo" onPick={onPick} />
           <button type="button" className="btn" onClick={onCancel}>
             Back
           </button>
@@ -80,18 +92,21 @@ export function CameraCapture({ onCapture, onCancel }: CameraCaptureProps) {
       <h1 className="text-2xl font-semibold">Take a photo</h1>
       <p role="status" className="text-muted">
         {ready
-          ? "Fill the frame with the card and hold steady."
+          ? "Fit the card inside the frame and hold steady."
           : "Starting the camera. Allow access if your browser asks."}
       </p>
-      <video
-        ref={videoRef}
-        className="max-h-[60dvh] min-h-48 w-full rounded-lg bg-black object-contain"
-        aria-label="Camera view"
-        autoPlay
-        muted
-        playsInline
-        onPlaying={() => setReady(true)}
-      />
+      <CropFrame image={frame} rect={centredCardRect(frame)}>
+        <video
+          ref={videoRef}
+          aria-label="Camera view"
+          autoPlay
+          muted
+          playsInline
+          onLoadedMetadata={updateFrame}
+          onResize={updateFrame}
+          onPlaying={() => setReady(true)}
+        />
+      </CropFrame>
       <div className="flex gap-3">
         <button
           type="button"

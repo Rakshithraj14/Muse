@@ -1,4 +1,5 @@
 import { describeProgress, PREPARING, type OcrProgress } from "./core/ocr-progress";
+import { prepareForOcr } from "./photo";
 
 /**
  * Reads the text in a photo on this device. The photo is never uploaded.
@@ -32,7 +33,7 @@ export async function readText(
 
   try {
     const worker = await Promise.race([starting, stopped]);
-    const result = await Promise.race([worker.recognize(canvas), stopped]);
+    const result = await Promise.race([worker.recognize(prepareForOcr(canvas)), stopped]);
     return result.data.text;
   } finally {
     signal.removeEventListener("abort", onAbort);
