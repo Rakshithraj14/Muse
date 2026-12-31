@@ -17,6 +17,12 @@ function titleOf(lead: Lead): string {
   return lead.name || lead.company || lead.email || lead.phone || lead.website;
 }
 
+function initialsOf(text: string): string {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  if (words.length >= 2) return `${words[0]![0] ?? ""}${words[1]![0] ?? ""}`.toUpperCase();
+  return text.trim().slice(0, 2).toUpperCase() || "?";
+}
+
 export function LeadsView() {
   const leads = useLeads();
   const [search, setSearch] = useState("");
@@ -36,18 +42,24 @@ export function LeadsView() {
   if (leads.length === 0) return <NoLeads />;
 
   const visible = filterLeads(leads, search, filter);
+  const hasActiveFilter = search.trim().length > 0 || filter !== "all";
 
   return (
     <div className="space-y-5">
       <div className="flex items-center justify-between gap-3">
-        <h1>Leads</h1>
+        <div className="flex items-center gap-2.5">
+          <h1>Leads</h1>
+          <span className="rounded-full border border-hairline bg-panel px-2.5 py-0.5 text-xs font-bold text-muted tabular-nums">
+            {leads.length}
+          </span>
+        </div>
         <button
           type="button"
-          className="btn"
+          className="btn min-h-10 px-3.5 text-sm"
           title={`Exports all ${leads.length} leads`}
           onClick={() => downloadCsv(leads)}
         >
-          <Icon name="download" />
+          <Icon name="download" className="size-4" />
           Export CSV
         </button>
       </div>
@@ -55,44 +67,84 @@ export function LeadsView() {
       <div className="relative">
         <Icon
           name="search"
-          className="pointer-events-none absolute top-1/2 left-3.5 size-5 -translate-y-1/2 text-muted"
+          className="pointer-events-none absolute top-1/2 left-3.5 size-4.5 -translate-y-1/2 text-muted"
         />
         <input
           type="search"
           aria-label="Search leads"
-          placeholder="Search your leads"
-          className="field pl-11"
+          placeholder="Search name, company, email, or phone"
+          className="field pr-11 pl-10.5"
           value={search}
           onChange={(event) => setSearch(event.target.value)}
         />
+        {search && (
+          <button
+            type="button"
+            className="icon-btn absolute top-1/2 right-1 size-9 -translate-y-1/2"
+            aria-label="Clear search"
+            onClick={() => setSearch("")}
+          >
+            <Icon name="x" className="size-4" />
+          </button>
+        )}
       </div>
 
       <div role="group" aria-label="Filter leads" className="flex flex-wrap gap-2">
-        {FILTERS.map(({ value, label }) => (
-          <button
-            key={value}
-            type="button"
-            aria-pressed={filter === value}
-            onClick={() => setFilter(value)}
-            className="min-h-11 cursor-pointer rounded-full border border-border px-4 text-[0.9375rem] font-medium text-muted tabular-nums transition-colors hover:text-text aria-pressed:border-accent aria-pressed:bg-accent aria-pressed:font-bold aria-pressed:text-on-accent"
-          >
-            {label} {filterLeads(leads, "", value).length}
-          </button>
-        ))}
+        {FILTERS.map(({ value, label }) => {
+          const count = filterLeads(leads, "", value).length;
+          return (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={filter === value}
+              onClick={() => setFilter(value)}
+              className="group inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-full border border-hairline bg-panel px-3.5 text-[0.875rem] font-medium text-muted transition-[background-color,border-color,color] duration-150 hover:border-border hover:text-text aria-pressed:border-accent aria-pressed:bg-accent aria-pressed:font-bold aria-pressed:text-on-accent"
+            >
+              <span>{label}</span>
+              <span className="rounded-full bg-pill px-1.5 py-0.5 text-[0.75rem] leading-none font-bold text-text tabular-nums group-aria-pressed:bg-chip-count-active group-aria-pressed:text-on-accent">
+                {count}
+              </span>
+            </button>
+          );
+        })}
       </div>
 
-      <p role="status" className={visible.length > 0 ? "sr-only" : "py-8 text-center text-muted"}>
-        {visible.length > 0
-          ? `${visible.length} of ${leads.length} leads shown`
-          : filter === "all"
-            ? "No leads match your search. Try another word."
-            : "No leads match. Try another word or choose All."}
-      </p>
-      <ul className="space-y-3">
-        {visible.map((lead) => (
-          <LeadCard key={lead.id} lead={lead} onEdit={() => setEditingId(lead.id)} />
-        ))}
-      </ul>
+      {visible.length === 0 ? (
+        <div role="status" className="panel flex flex-col items-center px-6 py-12 text-center">
+          <span className="flex size-12 items-center justify-center rounded-full border border-hairline bg-panel-subtle text-muted">
+            <Icon name="search" className="size-5" />
+          </span>
+          <h2 className="mt-4">No matching leads</h2>
+          <p className="mt-1 max-w-[20rem] text-[0.9375rem] text-muted">
+            {filter === "all"
+              ? "Try another word or clear your search."
+              : "Try another word or switch back to All leads."}
+          </p>
+          {hasActiveFilter && (
+            <button
+              type="button"
+              className="btn mt-5 min-h-10 px-4 text-sm"
+              onClick={() => {
+                setSearch("");
+                setFilter("all");
+              }}
+            >
+              Clear filters
+            </button>
+          )}
+        </div>
+      ) : (
+        <>
+          <p role="status" className="sr-only">
+            {`${visible.length} of ${leads.length} leads shown`}
+          </p>
+          <ul className="space-y-3">
+            {visible.map((lead) => (
+              <LeadCard key={lead.id} lead={lead} onEdit={() => setEditingId(lead.id)} />
+            ))}
+          </ul>
+        </>
+      )}
     </div>
   );
 }
@@ -102,15 +154,16 @@ function NoLeads() {
     <div className="space-y-5">
       <h1>Leads</h1>
       <div className="panel flex flex-col items-center px-6 py-14 text-center">
-        <span className="flex size-16 items-center justify-center rounded-full bg-pill text-accent-text">
+        <span className="flex size-16 items-center justify-center rounded-full border border-hairline bg-accent-soft text-accent-text">
           <Icon name="aperture" className="size-7" />
         </span>
         <h2 className="mt-5">No leads yet</h2>
-        <p className="mt-1.5 max-w-[22rem]">
-          Scan a business card and the contact details will show up here, ready to call or email.
+        <p className="mt-1.5 max-w-[22rem] text-[0.9375rem]">
+          Scan a business card or badge and the details will show up here, ready to call or email.
         </p>
         <a href="#/scan" className="btn btn-primary mt-6 px-6">
-          Scan a card
+          <Icon name="aperture" className="size-4.5" />
+          Scan your first lead
         </a>
       </div>
     </div>
@@ -122,7 +175,7 @@ function EditLead({ lead, onClose }: { lead: Lead; onClose: () => void }) {
     <div className="fade space-y-5">
       <h1 className="wrap-anywhere">Edit {titleOf(lead)}</h1>
       {lead.thumbnail && (
-        <img src={lead.thumbnail} alt={`Card of ${titleOf(lead)}`} className="photo max-h-64" />
+        <img src={lead.thumbnail} alt={`Photo of ${titleOf(lead)}`} className="photo max-h-56" />
       )}
       <LeadForm
         initial={lead}
@@ -141,26 +194,37 @@ function EditLead({ lead, onClose }: { lead: Lead; onClose: () => void }) {
 function LeadCard({ lead, onEdit }: { lead: Lead; onEdit: () => void }) {
   const title = titleOf(lead);
   const missing = missingContact(lead);
-
-  function remove() {
-    if (window.confirm(`Delete ${title}? This cannot be undone.`)) leadStore.remove(lead.id);
-  }
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   return (
-    <li className="panel">
-      <div className="flex items-start gap-3">
-        {lead.thumbnail && (
+    <li
+      className="panel panel-interactive space-y-3"
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && confirmingDelete) setConfirmingDelete(false);
+      }}
+    >
+      <div className="flex items-start gap-3.5">
+        {lead.thumbnail ? (
           <img
             src={lead.thumbnail}
             alt={`Card of ${title}`}
-            className="mt-0.5 h-12 w-16 shrink-0 rounded-md border border-hairline object-cover"
+            className="mt-0.5 h-11 w-14 shrink-0 rounded-lg border border-hairline object-cover"
           />
+        ) : (
+          <span
+            aria-hidden="true"
+            className="mt-0.5 flex size-11 shrink-0 items-center justify-center rounded-xl border border-hairline bg-panel-subtle font-heading text-sm font-extrabold text-accent-text"
+          >
+            {initialsOf(title)}
+          </span>
         )}
         <div className="min-w-0 flex-1 wrap-anywhere">
           <h2>{title}</h2>
-          {lead.company && lead.company !== title && <p className="text-muted">{lead.company}</p>}
+          {lead.company && lead.company !== title && (
+            <p className="mt-0.5 text-[0.9rem] text-muted">{lead.company}</p>
+          )}
         </div>
-        <div className="-mt-2 -mr-2 flex">
+        <div className="-mt-1 -mr-1.5 flex items-center">
           <button
             type="button"
             id={`edit-${lead.id}`}
@@ -169,46 +233,79 @@ function LeadCard({ lead, onEdit }: { lead: Lead; onEdit: () => void }) {
             title="Edit"
             onClick={onEdit}
           >
-            <Icon name="pencil" />
+            <Icon name="pencil" className="size-4.5" />
           </button>
           <button
             type="button"
-            className="icon-btn hover:text-danger"
+            className="icon-btn hover:bg-danger/12 hover:text-danger"
             aria-label={`Delete ${title}`}
             title="Delete"
-            onClick={remove}
+            onClick={() => setConfirmingDelete(true)}
           >
-            <Icon name="trash" />
+            <Icon name="trash" className="size-4.5" />
           </button>
         </div>
       </div>
 
-      <div className="mt-2">
-        {lead.phone && (
-          <ContactLine icon="phone" href={`tel:${lead.phone.replace(/[^+\d]/g, "")}`}>
-            {lead.phone}
-          </ContactLine>
-        )}
-        {lead.email && (
-          <ContactLine icon="mail" href={`mailto:${lead.email}`}>
-            {lead.email}
-          </ContactLine>
-        )}
-        {lead.website && <ContactLine icon="globe">{lead.website}</ContactLine>}
-      </div>
-      {lead.notes && <p className="mt-2 whitespace-pre-line wrap-anywhere">{lead.notes}</p>}
+      {confirmingDelete && (
+        <div className="fade flex flex-wrap items-center justify-between gap-2 rounded-xl border border-danger/30 bg-danger/8 px-3.5 py-2.5 text-sm">
+          <p className="font-medium text-text">Delete {title}?</p>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              className="btn min-h-9 px-3 text-xs"
+              onClick={() => setConfirmingDelete(false)}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn-danger-solid min-h-9 px-3 text-xs"
+              onClick={() => leadStore.remove(lead.id)}
+            >
+              Delete
+            </button>
+          </div>
+        </div>
+      )}
 
-      <div className="mt-3 flex flex-wrap items-center gap-2">
+      {(lead.phone || lead.email || lead.website) && (
+        <div className="space-y-0.5">
+          {lead.phone && (
+            <ContactLine icon="phone" href={`tel:${lead.phone.replace(/[^+\d]/g, "")}`} copyValue={lead.phone}>
+              {lead.phone}
+            </ContactLine>
+          )}
+          {lead.email && (
+            <ContactLine icon="mail" href={`mailto:${lead.email}`} copyValue={lead.email}>
+              {lead.email}
+            </ContactLine>
+          )}
+          {lead.website && <ContactLine icon="globe">{lead.website}</ContactLine>}
+        </div>
+      )}
+
+      {lead.notes && (
+        <p className="rounded-xl border border-hairline bg-panel-subtle px-3.5 py-2.5 text-[0.9rem] leading-relaxed whitespace-pre-line wrap-anywhere text-body">
+          {lead.notes}
+        </p>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2 border-t border-hairline pt-3">
         {missing.length === 0 ? (
-          <span className="chip border-success/40 bg-success/10 text-success">Ready to contact</span>
+          <span className="chip border-success/35 bg-success/10 text-success">
+            <span aria-hidden="true" className="size-1.5 rounded-full bg-success" />
+            Ready to contact
+          </span>
         ) : (
           missing.map((label) => (
-            <span key={label} className="chip border-warning/40 bg-warning/10 text-warning">
+            <span key={label} className="chip border-warning/35 bg-warning/10 text-warning">
+              <span aria-hidden="true" className="size-1.5 rounded-full bg-warning" />
               {label}
             </span>
           ))
         )}
-        <span className="ml-auto text-sm text-muted">
+        <span className="ml-auto text-[0.8125rem] text-muted tabular-nums">
           Added {dateFormat.format(new Date(lead.createdAt))}
         </span>
       </div>
@@ -219,22 +316,54 @@ function LeadCard({ lead, onEdit }: { lead: Lead; onEdit: () => void }) {
 interface ContactLineProps {
   icon: IconName;
   href?: string;
+  copyValue?: string;
   children: string;
 }
 
-function ContactLine({ icon, href, children }: ContactLineProps) {
-  const className = "flex min-h-11 items-center gap-2.5 wrap-anywhere";
-  const content = (
-    <>
-      <Icon name={icon} className="size-[1.125rem] text-muted" />
-      <span className="min-w-0">{children}</span>
-    </>
-  );
-  return href ? (
-    <a href={href} className={`${className} font-medium text-accent-text hover:underline`}>
-      {content}
-    </a>
-  ) : (
-    <p className={className}>{content}</p>
+function ContactLine({ icon, href, copyValue, children }: ContactLineProps) {
+  const [copied, setCopied] = useState(false);
+
+  async function copy() {
+    if (!copyValue || !navigator.clipboard) return;
+    try {
+      await navigator.clipboard.writeText(copyValue);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    } catch {
+      // Clipboard may be blocked on insecure origins or unfocused tabs.
+    }
+  }
+
+  return (
+    <div className="-mx-1.5 flex items-center gap-1 rounded-lg transition-colors hover:bg-panel-subtle/70">
+      {href ? (
+        <a
+          href={href}
+          className="flex min-h-10 min-w-0 flex-1 items-center gap-2.5 px-1.5 text-[0.9375rem] font-medium wrap-anywhere text-accent-text tabular-nums hover:underline"
+        >
+          <Icon name={icon} className="size-4 text-muted" />
+          <span className="min-w-0">{children}</span>
+        </a>
+      ) : (
+        <p className="flex min-h-10 min-w-0 flex-1 items-center gap-2.5 px-1.5 text-[0.9375rem] wrap-anywhere text-body">
+          <Icon name={icon} className="size-4 text-muted" />
+          <span className="min-w-0">{children}</span>
+        </p>
+      )}
+      {copyValue && (
+        <button
+          type="button"
+          className="icon-btn size-9 shrink-0"
+          aria-label={copied ? `Copied ${copyValue}` : `Copy ${copyValue}`}
+          title={copied ? "Copied" : "Copy"}
+          onClick={copy}
+        >
+          <Icon
+            name={copied ? "check" : "copy"}
+            className={`size-4 ${copied ? "text-success" : ""}`}
+          />
+        </button>
+      )}
+    </div>
   );
 }
