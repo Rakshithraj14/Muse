@@ -1,7 +1,14 @@
 import { errorResponse } from "./http";
 
-/** Bindings available to the Worker. D1 and R2 are added here in later tasks. */
-export interface Env {}
+/** Bindings and settings of the Worker. Settings may be missing if it is set up wrongly. */
+export interface Env {
+  DB: D1Database;
+  /** Card photos and event posters. Not used yet. */
+  PHOTOS: R2Bucket;
+  GOOGLE_CLIENT_ID?: string;
+  SESSION_SECRET?: string;
+  ALLOWED_ORIGINS?: string;
+}
 
 export interface RouteContext {
   request: Request;

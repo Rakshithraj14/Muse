@@ -1,18 +1,45 @@
-import { errorResponse } from "./http";
+import { withCors } from "./cors";
+import { errorResponse, HttpError } from "./http";
 import { handleRequest, type Env, type Route } from "./router";
 import { authRoutes } from "./routes/auth";
+import { eventRoutes } from "./routes/events";
 import { healthRoutes } from "./routes/health";
 import { leadRoutes } from "./routes/leads";
 
-const routes: Route[] = [...healthRoutes, ...authRoutes, ...leadRoutes];
+const routes: Route[] = [...healthRoutes, ...authRoutes, ...leadRoutes, ...eventRoutes];
 
 export default {
   async fetch(request, env): Promise<Response> {
-    try {
-      return await handleRequest(routes, request, env);
-    } catch (error) {
-      console.error(error);
-      return errorResponse(500, "internal_error", "Something went wrong.");
-    }
+    return withCors(request, env, await respond(request, env));
   },
 } satisfies ExportedHandler<Env>;
+
+async function respond(request: Request, env: Env): Promise<Response> {
+  if (request.method === "OPTIONS") return new Response(null, { status: 204 });
+  try {
+    return await handleRequest(routes, request, env);
+  } catch (error) {
+    if (error instanceof HttpError) return error.toResponse();
+    console.error(error);
+    if (isDatabaseOutage(error)) {
+      return errorResponse(503, "database_unavailable", "Please try again shortly.", {
+        "Retry-After": "5",
+      });
+    }
+    return errorResponse(500, "internal_error", "Something went wrong.");
+  }
+}
+
+/**
+ * D1 is unreachable or overloaded, as opposed to a mistake in a query. The D1 client marks
+ * its errors with a prefix, except when its own connection breaks.
+ */
+function isDatabaseOutage(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  if (/SQLITE_(ERROR|CONSTRAINT|MISMATCH)|D1_TYPE_ERROR/.test(error.message)) return false;
+  return (
+    error.message.startsWith("D1_") ||
+    /network connection lost|internal error|object to be reset|overloaded/i.test(error.message) ||
+    ("retryable" in error && error.retryable === true)
+  );
+}
