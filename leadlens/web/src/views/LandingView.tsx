@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Brackets } from "../components/Brackets";
 import { Icon } from "../components/Icon";
+import { LANDING_FAQS, LANDING_FEATURES } from "../core/landing-content";
 
 const SAMPLE_FIELDS = [
   { id: "name", label: "Meera Nair", sub: "Buying manager" },
@@ -11,53 +12,121 @@ const SAMPLE_FIELDS = [
 /** Shown until the first lead is saved. */
 export function LandingView() {
   return (
-    <div className="grid items-center gap-7 lg:min-h-[calc(100dvh-10rem)] lg:grid-cols-[1.06fr_1fr] lg:gap-14">
-      <div className="space-y-4 sm:space-y-6">
-        <p className="inline-flex items-center gap-2 rounded-full border border-hairline bg-panel px-3.5 py-1.5 text-[0.75rem] font-bold tracking-[0.06em] text-muted uppercase">
-          <span aria-hidden="true" className="size-2 rounded-full bg-lime-frame" />
-          Card &amp; badge OCR
-        </p>
+    <div className="space-y-16 sm:space-y-24">
+      <div className="grid items-center gap-7 lg:min-h-[calc(100dvh-10rem)] lg:grid-cols-[1.06fr_1fr] lg:gap-14">
+        <div className="space-y-4 sm:space-y-6">
+          <p className="inline-flex items-center gap-2 rounded-full border border-hairline bg-panel px-3.5 py-1.5 text-[0.75rem] font-bold tracking-[0.06em] text-muted uppercase">
+            <span aria-hidden="true" className="size-2 rounded-full bg-lime-frame" />
+            Card &amp; badge OCR
+          </p>
 
-        <h1 className="text-[2.75rem] leading-[0.98] tracking-[-0.04em] sm:text-[3.75rem] lg:text-[4.5rem]">
-          Scan a card.
-          <br />
-          Know who to{" "}
-          <span className="relative inline-block">
-            call.
-            <span
-              aria-hidden="true"
-              className="absolute right-0 -bottom-1.5 left-0 h-1.5 rounded-full bg-accent sm:-bottom-2 sm:h-2"
-            />
-          </span>
-        </h1>
+          <h1 className="text-[2.75rem] leading-[0.98] tracking-[-0.04em] sm:text-[3.75rem] lg:text-[4.5rem]">
+            Scan a card.
+            <br />
+            Know who to{" "}
+            <span className="relative inline-block">
+              call.
+              <span
+                aria-hidden="true"
+                className="absolute right-0 -bottom-1.5 left-0 h-1.5 rounded-full bg-accent sm:-bottom-2 sm:h-2"
+              />
+            </span>
+          </h1>
 
-        <p className="max-w-[30rem] text-[1.0625rem] leading-relaxed text-body">
-          Snap a business card or event badge, or pick a photo. LeadLens reads every detail on your
-          device and keeps it ready to call, email, or export.
-        </p>
+          <p className="max-w-[30rem] text-[1.0625rem] leading-relaxed text-body">
+            Snap a business card or event badge, or pick a photo. LeadLens reads every detail on
+            your device and keeps it ready to call, email, or export.
+          </p>
 
-        <div className="flex flex-col gap-3 pt-1 sm:flex-row sm:items-center">
-          <a
-            href="#/scan"
-            className="btn btn-primary min-h-14 w-full px-7 text-[1rem] sm:w-auto sm:px-8"
-          >
-            <Icon name="aperture" className="size-5" strokeWidth={2.2} />
-            Start scanning
-            <Icon name="arrowRight" className="size-4.5" strokeWidth={2.2} />
-          </a>
-          <a href="#/leads" className="btn min-h-14 w-full px-6 text-[0.9375rem] sm:w-auto">
-            View leads
-          </a>
+          <div className="flex flex-col gap-3 pt-1 sm:flex-row sm:items-center">
+            <a
+              href="#/scan"
+              className="btn btn-primary min-h-14 w-full px-7 text-[1rem] sm:w-auto sm:px-8"
+            >
+              <Icon name="aperture" className="size-5" strokeWidth={2.2} />
+              Start scanning
+              <Icon name="arrowRight" className="size-4.5" strokeWidth={2.2} />
+            </a>
+            <a href="#/leads" className="btn min-h-14 w-full px-6 text-[0.9375rem] sm:w-auto">
+              View leads
+            </a>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2.5 pt-2 sm:gap-3">
+            <MetricTile value="0" label="Cloud uploads" highlight />
+            <MetricTile value="100%" label="On device" />
+            <MetricTile value="CSV" label="Ready export" />
+          </div>
         </div>
 
-        <div className="grid grid-cols-3 gap-2.5 pt-2 sm:gap-3">
-          <MetricTile value="0" label="Cloud uploads" highlight />
-          <MetricTile value="100%" label="On device" />
-          <MetricTile value="CSV" label="Ready export" />
-        </div>
+        <ExampleScan />
       </div>
 
-      <ExampleScan />
+      <section aria-labelledby="features-heading" className="space-y-6">
+        <div className="space-y-2">
+          <p className="text-[0.75rem] font-bold tracking-[0.06em] text-muted uppercase">
+            How it fits your workflow
+          </p>
+          <h2 id="features-heading" className="text-[1.75rem] leading-[1.1] tracking-[-0.025em] sm:text-[2.125rem]">
+            Built for cards, badges, and trade shows
+          </h2>
+        </div>
+
+        <ul className="grid gap-4 md:grid-cols-3">
+          {LANDING_FEATURES.map(({ num, title, body }) => (
+            <li key={num} className="panel space-y-3">
+              <span className="numeral inline-block text-[0.875rem] text-accent-text">{num}</span>
+              <h3 className="font-heading text-[1.125rem] leading-snug font-extrabold tracking-[-0.015em] text-text">
+                {title}
+              </h3>
+              <p className="text-[0.9375rem] leading-relaxed text-body">{body}</p>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section aria-labelledby="faq-heading" className="space-y-6">
+        <div className="space-y-2">
+          <p className="text-[0.75rem] font-bold tracking-[0.06em] text-muted uppercase">FAQ</p>
+          <h2 id="faq-heading" className="text-[1.75rem] leading-[1.1] tracking-[-0.025em] sm:text-[2.125rem]">
+            Frequently asked questions
+          </h2>
+        </div>
+
+        <div className="divide-y divide-hairline overflow-hidden rounded-[26px] border border-hairline bg-panel">
+          {LANDING_FAQS.map(({ question, answer }) => (
+            <details key={question} className="group px-5 py-4 sm:px-6 sm:py-5">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-4 font-heading text-[1.0625rem] leading-snug font-extrabold text-text [&::-webkit-details-marker]:hidden">
+                <span>{question}</span>
+                <span
+                  aria-hidden="true"
+                  className="flex size-8 shrink-0 items-center justify-center rounded-full border border-hairline bg-panel-subtle text-accent-text transition-transform duration-200 group-open:rotate-45"
+                >
+                  +
+                </span>
+              </summary>
+              <p className="mt-3 max-w-[46rem] text-[0.9375rem] leading-relaxed text-body">
+                {answer}
+              </p>
+            </details>
+          ))}
+        </div>
+      </section>
+
+      <footer className="flex flex-col items-start justify-between gap-3 border-t border-hairline pt-6 text-[0.875rem] text-muted sm:flex-row sm:items-center">
+        <p>LeadLens — Business card &amp; event badge scanner. Free tier stored locally on your device.</p>
+        <div className="flex items-center gap-4 font-semibold">
+          <a href="#/scan" className="transition-colors hover:text-text">
+            Scan
+          </a>
+          <a href="#/leads" className="transition-colors hover:text-text">
+            Leads
+          </a>
+          <a href="#/settings" className="transition-colors hover:text-text">
+            Settings
+          </a>
+        </div>
+      </footer>
     </div>
   );
 }

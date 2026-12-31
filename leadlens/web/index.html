@@ -3,8 +3,48 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="description" content="Turn business cards and event badges into leads, stored on your device." />
+    <title>LeadLens — Business Card &amp; Badge Scanner App</title>
+    <meta
+      name="description"
+      content="Free business card scanner app and badge scanner app built for visiting cards in India and lead capture at exhibitions. On-device OCR, QR scanning, and CSV export with no account required."
+    />
+    <meta name="robots" content="index, follow" />
     <meta name="theme-color" content="#090a07" />
+    <link rel="canonical" href="https://leadlens-app.leadlens-ravana.workers.dev/" />
+
+    <!-- OpenGraph -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="LeadLens" />
+    <meta property="og:locale" content="en_IN" />
+    <meta property="og:locale:alternate" content="en_US" />
+    <meta property="og:title" content="LeadLens — Business Card &amp; Badge Scanner App" />
+    <meta
+      property="og:description"
+      content="Scan visiting cards and event badges on your device. Capture exhibition leads, read contact QR codes, and export clean CSV files with no forced sign-up."
+    />
+    <meta property="og:url" content="https://leadlens-app.leadlens-ravana.workers.dev/" />
+    <meta property="og:image" content="https://leadlens-app.leadlens-ravana.workers.dev/og-image.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="LeadLens obsidian and lime brand preview showing the aperture logo, headline Scan a card. Know who to call., and a sample visiting card inside a viewfinder."
+    />
+
+    <!-- Twitter / X -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="LeadLens — Business Card &amp; Badge Scanner App" />
+    <meta
+      name="twitter:description"
+      content="Free on-device business card and badge scanner app for Indian visiting cards and exhibition lead capture. QR scanning and CSV export included."
+    />
+    <meta name="twitter:image" content="https://leadlens-app.leadlens-ravana.workers.dev/og-image.png" />
+    <meta
+      name="twitter:image:alt"
+      content="LeadLens obsidian and lime brand preview showing the aperture logo, headline Scan a card. Know who to call., and a sample visiting card inside a viewfinder."
+    />
+
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/icon-192.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
@@ -12,7 +52,95 @@
     <link rel="preload" href="/src/assets/fonts/Satoshi-500.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="/src/assets/fonts/Satoshi-700.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="/src/assets/fonts/CabinetGrotesk-800.woff2" as="font" type="font/woff2" crossorigin />
-    <title>LeadLens</title>
+
+    <!-- Structured data: SoftwareApplication (free tier only, no fake ratings or reviews) -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "LeadLens",
+        "url": "https://leadlens-app.leadlens-ravana.workers.dev/",
+        "description": "On-device business card scanner app and badge scanner app for Indian visiting cards and lead capture at exhibitions. Reads printed cards and contact QR codes locally in the browser and exports leads to CSV.",
+        "applicationCategory": "BusinessApplication",
+        "operatingSystem": "Web, Android, iOS",
+        "browserRequirements": "Requires JavaScript and a modern browser with camera or photo picker support",
+        "inLanguage": "en",
+        "image": "https://leadlens-app.leadlens-ravana.workers.dev/og-image.png",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "INR"
+        },
+        "featureList": [
+          "On-device OCR for business cards, visiting cards, and event badges",
+          "Contact QR code scanning with no automatic redirects",
+          "Indian +91 and 10-digit mobile number handling for call and WhatsApp links",
+          "Event tagging for exhibition and trade show lead capture",
+          "Duplicate contact detection and local browser storage",
+          "CSV export with no account or API key required",
+          "Installable Progressive Web App (PWA)"
+        ]
+      }
+    </script>
+
+    <!-- Structured data: FAQPage matching visible FAQ content -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "Is LeadLens a free business card scanner app?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. The free tier needs no account or API key. You can scan business cards, visiting cards, event badges, and contact QR codes, save leads on your device, and export them as CSV. Optional paid plans for cloud sync, AI card review, and digital visiting cards are still in development."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Are my card or badge photos uploaded to a server?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "No. On the free tier, text recognition runs inside your browser on your device. Your photos and saved leads stay in browser storage and are not uploaded anywhere."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Does it work as a visiting card scanner in India?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. LeadLens reads English text on printed visiting cards and handles Indian +91 and 10-digit mobile numbers for one-tap calling, WhatsApp links, and duplicate detection."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Can I use LeadLens as a lead capture app for exhibitions?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. You can create events with dates, locations, and posters, tag scanned business cards and badge leads to each show, track lead status, add notes, and export everything as a CSV file when you get back."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Does the badge scanner app work offline?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "The app shell is installable as a PWA and opens offline. Your first scan needs an internet connection to download the OCR engine and English language data (about 4 MB), and those files are not yet cached for guaranteed offline OCR on later visits."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Which languages and QR codes are supported?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "OCR currently supports English text and works best on sharp, evenly lit photos laid on a darker surface. Contact QR codes are read directly on your device without automatically opening embedded links."
+            }
+          }
+        ]
+      }
+    </script>
+
     <script>
       // Apply the saved theme before first paint; dark is the default. Key is shared with src/theme.ts.
       try {
@@ -24,7 +152,152 @@
     </script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <!-- Prerendered static landing content for crawlers before React mounts and replaces #root -->
+      <header class="mx-auto flex h-16 max-w-[75rem] items-center justify-between gap-4 px-4 sm:px-6">
+        <a href="#/" aria-label="LeadLens home" class="font-heading text-xl font-extrabold text-text">
+          LeadLens
+        </a>
+        <nav aria-label="Main" class="flex items-center gap-4 text-sm font-semibold text-muted">
+          <a href="#/leads">Leads</a>
+          <a href="#/scan">Scan</a>
+          <a href="#/settings">Settings</a>
+        </nav>
+      </header>
+      <main class="mx-auto max-w-[75rem] space-y-12 px-4 py-8 sm:px-6">
+        <section aria-labelledby="hero-heading" class="max-w-[42rem] space-y-4">
+          <p class="text-xs font-bold tracking-[0.06em] text-muted uppercase">Card &amp; badge OCR</p>
+          <h1 id="hero-heading" class="text-[2.75rem] leading-[0.98] tracking-[-0.04em] sm:text-[3.75rem]">
+            Scan a card. Know who to call.
+          </h1>
+          <p class="text-[1.0625rem] leading-relaxed text-body">
+            LeadLens is a free business card scanner app and badge scanner app built for Indian
+            visiting cards and lead capture at exhibitions. Snap a card, event badge, or contact QR
+            code, and LeadLens reads every detail on your device—ready to call, email, message on
+            WhatsApp, or export as CSV.
+          </p>
+          <div class="flex flex-wrap gap-3 pt-1">
+            <a href="#/scan" class="btn btn-primary">Start scanning</a>
+            <a href="#/leads" class="btn">View leads</a>
+          </div>
+        </section>
+
+        <section aria-labelledby="features-heading" class="space-y-4">
+          <h2 id="features-heading" class="text-[1.75rem] leading-[1.1] tracking-[-0.025em]">
+            Built for cards, badges, and trade shows
+          </h2>
+          <ul class="grid gap-4 md:grid-cols-3">
+            <li class="panel space-y-2">
+              <h3 class="font-heading text-[1.125rem] font-extrabold text-text">
+                Built for Indian visiting cards
+              </h3>
+              <p class="text-[0.9375rem] leading-relaxed text-body">
+                Recognises English card text, handles +91 and 10-digit mobile numbers for calling
+                and WhatsApp links, and catches duplicate contacts automatically.
+              </p>
+            </li>
+            <li class="panel space-y-2">
+              <h3 class="font-heading text-[1.125rem] font-extrabold text-text">
+                Badge &amp; QR lead capture for exhibitions
+              </h3>
+              <p class="text-[0.9375rem] leading-relaxed text-body">
+                Scan attendee badges or contact QR codes on the booth floor, tag every lead to an
+                event, track follow-up status, and export clean CSV sheets.
+              </p>
+            </li>
+            <li class="panel space-y-2">
+              <h3 class="font-heading text-[1.125rem] font-extrabold text-text">
+                On-device OCR with no forced sign-up
+              </h3>
+              <p class="text-[0.9375rem] leading-relaxed text-body">
+                Photos are read right in your browser with Tesseract.js and never uploaded to a
+                server. Start free with zero accounts or API keys required.
+              </p>
+            </li>
+          </ul>
+        </section>
+
+        <section aria-labelledby="faq-heading" class="space-y-4">
+          <h2 id="faq-heading" class="text-[1.75rem] leading-[1.1] tracking-[-0.025em]">
+            Frequently asked questions
+          </h2>
+          <dl class="space-y-4 rounded-[26px] border border-hairline bg-panel p-5 sm:p-6">
+            <div class="space-y-1">
+              <dt class="font-heading text-[1.0625rem] font-extrabold text-text">
+                Is LeadLens a free business card scanner app?
+              </dt>
+              <dd class="text-[0.9375rem] leading-relaxed text-body">
+                Yes. The free tier needs no account or API key. You can scan business cards,
+                visiting cards, event badges, and contact QR codes, save leads on your device, and
+                export them as CSV. Optional paid plans for cloud sync, AI card review, and digital
+                visiting cards are still in development.
+              </dd>
+            </div>
+            <div class="space-y-1">
+              <dt class="font-heading text-[1.0625rem] font-extrabold text-text">
+                Are my card or badge photos uploaded to a server?
+              </dt>
+              <dd class="text-[0.9375rem] leading-relaxed text-body">
+                No. On the free tier, text recognition runs inside your browser on your device. Your
+                photos and saved leads stay in browser storage and are not uploaded anywhere.
+              </dd>
+            </div>
+            <div class="space-y-1">
+              <dt class="font-heading text-[1.0625rem] font-extrabold text-text">
+                Does it work as a visiting card scanner in India?
+              </dt>
+              <dd class="text-[0.9375rem] leading-relaxed text-body">
+                Yes. LeadLens reads English text on printed visiting cards and handles Indian +91
+                and 10-digit mobile numbers for one-tap calling, WhatsApp links, and duplicate
+                detection.
+              </dd>
+            </div>
+            <div class="space-y-1">
+              <dt class="font-heading text-[1.0625rem] font-extrabold text-text">
+                Can I use LeadLens as a lead capture app for exhibitions?
+              </dt>
+              <dd class="text-[0.9375rem] leading-relaxed text-body">
+                Yes. You can create events with dates, locations, and posters, tag scanned business
+                cards and badge leads to each show, track lead status, add notes, and export
+                everything as a CSV file when you get back.
+              </dd>
+            </div>
+            <div class="space-y-1">
+              <dt class="font-heading text-[1.0625rem] font-extrabold text-text">
+                Does the badge scanner app work offline?
+              </dt>
+              <dd class="text-[0.9375rem] leading-relaxed text-body">
+                The app shell is installable as a PWA and opens offline. Your first scan needs an
+                internet connection to download the OCR engine and English language data (about 4
+                MB), and those files are not yet cached for guaranteed offline OCR on later visits.
+              </dd>
+            </div>
+            <div class="space-y-1">
+              <dt class="font-heading text-[1.0625rem] font-extrabold text-text">
+                Which languages and QR codes are supported?
+              </dt>
+              <dd class="text-[0.9375rem] leading-relaxed text-body">
+                OCR currently supports English text and works best on sharp, evenly lit photos laid
+                on a darker surface. Contact QR codes are read directly on your device without
+                automatically opening embedded links.
+              </dd>
+            </div>
+          </dl>
+        </section>
+      </main>
+      <footer class="mx-auto max-w-[75rem] border-t border-hairline px-4 py-6 text-sm text-muted sm:px-6">
+        <p>LeadLens — Business card &amp; event badge scanner. Free tier stored locally on your device.</p>
+      </footer>
+    </div>
+    <noscript>
+      <div style="padding:1.5rem;max-width:44rem;margin:0 auto;font-family:system-ui,sans-serif;line-height:1.5;">
+        <h2>JavaScript is required to scan cards</h2>
+        <p>
+          LeadLens runs OCR, QR scanning, and local lead storage directly in your browser. Enable
+          JavaScript to use the business card scanner app and exhibition lead capture tools.
+        </p>
+      </div>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
