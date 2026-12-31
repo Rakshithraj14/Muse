@@ -1,18 +1,22 @@
+import type { ContactFields } from "@leadlens/shared";
+import type { WorkerParams } from "tesseract.js";
+import { linesFromBlocks } from "./core/ocr-lines";
 import { describeProgress, PREPARING, type OcrProgress } from "./core/ocr-progress";
-import { prepareForOcr } from "./photo";
+import { readCard, TESSERACT_PARAMETERS, type Pass } from "./core/read-card";
+import { canvasFromGray, grayFromCanvas } from "./photo";
 
 /**
- * Reads the text in a photo on this device. The photo is never uploaded.
+ * Reads the contact details in a photo on this device. The photo is never uploaded.
  *
  * Tesseract is only downloaded when this is first called. Its worker, engine and
  * English data come from the jsDelivr CDN, at versions pinned by the npm package.
  * Rejects if the download or the reading fails, or when the signal is aborted.
  */
-export async function readText(
+export async function readPhoto(
   canvas: HTMLCanvasElement,
   onProgress: (progress: OcrProgress) => void,
   signal: AbortSignal,
-): Promise<string> {
+): Promise<ContactFields> {
   onProgress(PREPARING);
   const { createWorker } = await import("tesseract.js");
   signal.throwIfAborted();
@@ -24,17 +28,25 @@ export async function readText(
   const onAbort = () => stop(signal.reason);
   signal.addEventListener("abort", onAbort);
 
+  let pass: Pass = "orient";
   const starting = createWorker("eng", undefined, {
     logger: ({ status, progress }) => {
-      if (!signal.aborted) onProgress(describeProgress(status, progress));
+      if (!signal.aborted) onProgress(describeProgress(status, progress, pass));
     },
     errorHandler: stop,
   });
 
   try {
     const worker = await Promise.race([starting, stopped]);
-    const result = await Promise.race([worker.recognize(prepareForOcr(canvas)), stopped]);
-    return result.data.text;
+    await Promise.race([worker.setParameters(TESSERACT_PARAMETERS as Partial<WorkerParams>), stopped]);
+    const { fields } = await readCard(grayFromCanvas(canvas), async (image, nextPass) => {
+      signal.throwIfAborted();
+      pass = nextPass;
+      const reading = worker.recognize(canvasFromGray(image), {}, { blocks: true });
+      const { data } = await Promise.race([reading, stopped]);
+      return linesFromBlocks(data.blocks);
+    });
+    return fields;
   } finally {
     signal.removeEventListener("abort", onAbort);
     // Also stops a worker that finishes starting after the user cancelled.

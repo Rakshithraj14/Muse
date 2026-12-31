@@ -1,6 +1,6 @@
 import { adaptiveCropRatio, centredCardRect, DEFAULT_CROP_SCALE, toPixels, type Rect } from "./core/crop";
+import { toGray, toRgba, type GrayImage } from "./core/gray-image";
 import { encodeThumbnail, fitWithin, type Size } from "./core/image";
-import { enhancePixels, ocrSize } from "./core/preprocess";
 
 /** Enough detail for OCR without exhausting memory on large phone photos. */
 const MAX_PHOTO_EDGE = 2000;
@@ -34,13 +34,16 @@ export async function photoFromFile(file: File): Promise<Photo> {
   }
 }
 
-/** A grayscale, high-contrast copy for OCR; the photo itself stays as taken. */
-export function prepareForOcr(source: HTMLCanvasElement): HTMLCanvasElement {
-  const canvas = draw(source, ocrSize(source));
-  const context = getContext(canvas);
-  const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
-  enhancePixels(pixels.data);
-  context.putImageData(pixels, 0, 0);
+export function grayFromCanvas(canvas: HTMLCanvasElement): GrayImage {
+  const { data } = getContext(canvas).getImageData(0, 0, canvas.width, canvas.height);
+  return toGray(data, canvas);
+}
+
+export function canvasFromGray(image: GrayImage): HTMLCanvasElement {
+  const canvas = document.createElement("canvas");
+  canvas.width = image.width;
+  canvas.height = image.height;
+  getContext(canvas).putImageData(new ImageData(toRgba(image), image.width), 0, 0);
   return canvas;
 }
 

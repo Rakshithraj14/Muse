@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { enhancePixels, findLevels, luminance, ocrSize, stretch } from "./preprocess";
+import { cardSize, enhanceGray, findLevels, ocrSize, stretch } from "./preprocess";
 
 function histogramOf(counts: Record<number, number>): Uint32Array {
   const histogram = new Uint32Array(256);
@@ -21,13 +21,14 @@ describe("ocrSize", () => {
   });
 });
 
-describe("luminance", () => {
-  it("keeps grays and weighs green above red above blue", () => {
-    expect(luminance(255, 255, 255)).toBe(255);
-    expect(luminance(90, 90, 90)).toBe(90);
-    expect([luminance(255, 0, 0), luminance(0, 255, 0), luminance(0, 0, 255)]).toEqual([
-      76, 150, 29,
-    ]);
+describe("cardSize", () => {
+  it("scales the long edge up or down to the reading size", () => {
+    expect(cardSize({ width: 550, height: 330 }, "full")).toEqual({ width: 1100, height: 660 });
+    expect(cardSize({ width: 960, height: 1600 }, "orient")).toEqual({ width: 480, height: 800 });
+  });
+
+  it("limits how far tiny cards are enlarged", () => {
+    expect(cardSize({ width: 100, height: 60 }, "full")).toEqual({ width: 300, height: 180 });
   });
 });
 
@@ -58,10 +59,9 @@ describe("stretch", () => {
   });
 });
 
-describe("enhancePixels", () => {
-  it("makes faint coloured pixels gray with full contrast and keeps alpha", () => {
-    const pixels = new Uint8ClampedArray([100, 100, 100, 255, 180, 180, 180, 255, 140, 140, 140, 9]);
-    enhancePixels(pixels);
-    expect([...pixels]).toEqual([0, 0, 0, 255, 255, 255, 255, 255, 128, 128, 128, 9]);
+describe("enhanceGray", () => {
+  it("gives faint print full contrast", () => {
+    const image = { data: new Uint8ClampedArray([100, 180, 140]), width: 3, height: 1 };
+    expect([...enhanceGray(image).data]).toEqual([0, 255, 128]);
   });
 });

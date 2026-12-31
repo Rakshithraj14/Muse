@@ -1,3 +1,4 @@
+import type { GrayImage } from "./gray-image";
 import type { Size } from "./image";
 
 /**
@@ -24,9 +25,19 @@ export function ocrSize({ width, height }: Size): Size {
   return { width: Math.round(width * scale), height: Math.round(height * scale) };
 }
 
-/** Perceived brightness, 0 to 255 (Rec. 601). */
-export function luminance(red: number, green: number, blue: number): number {
-  return Math.round(0.299 * red + 0.587 * green + 0.114 * blue);
+/**
+ * Long edge to read a cut-out card at. A card is about 90 mm long, so "full" is close
+ * to the 300 dpi Tesseract is made for; "orient" is the smallest that reads fine print.
+ */
+const CARD_EDGE = { orient: 800, full: 1100 };
+
+/** Size to read a cut-out card at, or to try the turns of a whole photo at. */
+export function cardSize({ width, height }: Size, pass: keyof typeof CARD_EDGE): Size {
+  const scale = Math.min(MAX_UPSCALE, CARD_EDGE[pass] / Math.max(width, height));
+  return {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+  };
 }
 
 /** Brightness that should become black and white, from a 256-entry histogram. */
@@ -49,20 +60,10 @@ export function stretch(value: number, { black, white }: Levels): number {
   return Math.max(0, Math.min(255, scaled));
 }
 
-/** Turns RGBA pixels into grayscale with full contrast. Changes the array in place. */
-export function enhancePixels(rgba: Uint8ClampedArray): void {
+/** A copy with full contrast. */
+export function enhanceGray({ data, width, height }: GrayImage): GrayImage {
   const histogram = new Uint32Array(256);
-  for (let i = 0; i < rgba.length; i += 4) {
-    const gray = luminance(rgba[i]!, rgba[i + 1]!, rgba[i + 2]!);
-    rgba[i] = gray;
-    histogram[gray]!++;
-  }
-
+  for (const value of data) histogram[value]!++;
   const levels = findLevels(histogram);
-  for (let i = 0; i < rgba.length; i += 4) {
-    const value = stretch(rgba[i]!, levels);
-    rgba[i] = value;
-    rgba[i + 1] = value;
-    rgba[i + 2] = value;
-  }
+  return { data: data.map((value) => stretch(value, levels)), width, height };
 }

@@ -1,8 +1,7 @@
 import type { ContactFields } from "@leadlens/shared";
 import { useEffect, useRef, useState } from "react";
-import { parseCardText } from "../core/ocr-parse";
 import type { OcrProgress } from "../core/ocr-progress";
-import { readText } from "../ocr";
+import { readPhoto } from "../ocr";
 import type { Photo } from "../photo";
 import { Icon } from "./Icon";
 import { PhotoPicker } from "./PhotoPicker";
@@ -32,8 +31,8 @@ export function PhotoReview(props: PhotoReviewProps) {
     setError("");
     setPickerError("");
     try {
-      const text = await readText(photo.canvas, setProgress, controller.signal);
-      if (!controller.signal.aborted) onRead(parseCardText(text));
+      const fields = await readPhoto(photo.canvas, setProgress, controller.signal);
+      if (!controller.signal.aborted) onRead(fields);
     } catch (reason) {
       if (controller.signal.aborted) return;
       console.error("Reading the photo failed.", reason);
@@ -58,7 +57,7 @@ export function PhotoReview(props: PhotoReviewProps) {
       <div>
         <h1>Check the photo</h1>
         <p className="mt-1.5 text-[0.9375rem] text-muted">
-          Make sure the text is sharp and upright.
+          Make sure the text is sharp. A sideways card is fine.
         </p>
       </div>
       <img
