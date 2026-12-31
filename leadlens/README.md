@@ -3,7 +3,8 @@
 LeadLens turns business cards and event badges into leads.
 
 - **Free tier:** no account and no API key. Leads stay in the browser, with CSV export.
-- **Paid tier (planned):** accounts, cloud sync, AI card review, follow-up mail and team workspaces.
+- **Paid tier (in progress):** accounts, cloud sync, AI card review and an e-visiting card. Follow-up mail
+  and team workspaces are planned.
 
 ## Status
 
@@ -11,7 +12,8 @@ Early development. The web app photographs a card (or opens an image file), read
 its text on the device and fills in the contact fields for you to check. Leads are
 saved on the device, can be edited, and export as CSV from Settings. The API has Google
 sign-in and syncs leads and events. The web app can use both, but this is switched off by
-default and the API is not deployed yet.
+default and the API is not deployed yet. AI scans and payments exist in the API only: the app
+has no screens for them yet, and neither has been tried against the real Gemini or Razorpay.
 
 ## Layout
 
@@ -51,8 +53,8 @@ use "Choose a photo" instead.
 
 ## API
 
-Requests and answers are JSON. All routes except `/health` and `/auth/google` need
-`Authorization: Bearer <token>`. Errors look like `{ "error": { "code", "message" } }`.
+Requests and answers are JSON. All routes except `/health`, `/auth/google`, `/plans`, `/public/...` and
+`/webhooks/...` need `Authorization: Bearer <token>`. Errors look like `{ "error": { "code", "message" } }`.
 
 | Route                                 | What it does                                          |
 | ------------------------------------- | ----------------------------------------------------- |
@@ -77,6 +79,48 @@ How syncing behaves:
 - **Send events before their leads.** A lead in an unknown or deleted event gets `422`.
 - Deleting an event keeps its leads and takes them out of the event.
 - Images are not accepted. `photoKey` and `posterKey` stay null until photo upload exists.
+
+### Plans and payments
+
+| Route                          | What it does                                                    |
+| ------------------------------ | --------------------------------------------------------------- |
+| `GET /plans`                   | Plans with scan limits and prices                               |
+| `GET /subscription`            | Current plan, status and what follows it                        |
+| `POST /subscription/checkout`  | `{ plan }` to a Razorpay order for one month                    |
+| `POST /subscription/downgrade` | `{ plan }`; the lower plan starts when the period ends          |
+| `POST /subscription/cancel`    | Ends with the paid period                                       |
+| `POST /subscription/resume`    | Takes back a cancellation or an unpaid downgrade                |
+| `POST /webhooks/razorpay`      | `order.paid` and `payment.captured`, checked by their signature |
+
+- **Nothing renews by itself.** Each order buys one month. A renewal can be paid in the last 7 days.
+- Only the webhook starts a plan. Each order counts once, however often it is reported.
+- An upgrade starts at once; the days left on the lower plan follow after it.
+- Prices are empty and the scan limits are placeholders (`0002_plans.sql`). A plan without a price
+  cannot be bought. For testers, set `users.plan` by hand.
+- Refunds are not handled: the event is only logged.
+
+### AI scans
+
+`POST /ai/scan` takes `{ id, image: { mimeType, data } }` (base64, about 4 MB) and returns the contact,
+a score against `/company-profile` (`GET`, `PUT`) and the quota. Without a profile there is no score.
+
+- **Limit:** per calendar month (UTC) and plan, `402` when used up. Only usable results count.
+- **Repeats:** use a new `id` per photo. The same one returns the same result and counts once.
+- **AI down or slow** is `503`, a refused photo `422`, an unusable answer `502`. Each comes with a
+  message for the user and does not count.
+- The provider is chosen in `api/src/ai/provider.ts`. Gemini is the only one so far.
+
+### Visiting card
+
+`GET`, `PUT` and `DELETE /card` manage the user's own card; `PUT` needs a paid plan. Visitors use
+`GET /public/cards/:slug` and `POST /public/cards/:slug/leads`, which adds a lead to the owner's account.
+
+- `visibility` is `public`, `unlisted` (asks search engines to stay away) or `private` (looks missing).
+  `hiddenFields` never leave the API.
+- The page is `/c/<slug>` in the web app and only needs `VITE_API_URL`. The host has to serve
+  `index.html` for that address, as Cloudflare Pages does by default.
+- A card can take 500 leads a day, and 60 an hour from one network.
+- There is no editor in the app yet.
 
 ## Accounts and sync
 
@@ -163,4 +207,4 @@ then run `npm run preview -w web`.
 
 Never commit secrets. Put local API values in `api/.dev.vars`, which git ignores;
 `api/.dev.vars.example` lists them. The API refuses to sign anyone in while
-`GOOGLE_CLIENT_ID` or `SESSION_SECRET` is missing.
+`GOOGLE_CLIENT_ID` or `SESSION_SECRET` is missing, and AI scans and payments stay off without their keys.
