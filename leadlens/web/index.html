@@ -8,16 +8,10 @@
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/icon-192.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="preconnect" href="https://cdn.fontshare.com" crossorigin />
-    <!-- Fontshare answers with only the first family, so each one needs its own link. -->
-    <link
-      rel="stylesheet"
-      href="https://api.fontshare.com/v2/css?f[]=cabinet-grotesk@700,800,900&display=swap"
-    />
-    <link
-      rel="stylesheet"
-      href="https://api.fontshare.com/v2/css?f[]=satoshi@400,500,700,900&display=swap"
-    />
+    <!-- The three weights on every page. The rest load when they are used; see src/fonts.css. -->
+    <link rel="preload" href="/src/assets/fonts/Satoshi-500.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/src/assets/fonts/Satoshi-700.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/src/assets/fonts/CabinetGrotesk-800.woff2" as="font" type="font/woff2" crossorigin />
     <title>LeadLens</title>
     <script>
       // Apply the saved theme before first paint; dark is the default. Key is shared with src/theme.ts.

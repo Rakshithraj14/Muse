@@ -117,7 +117,8 @@ or heavily styled read poorly.
 
 Colours are defined once in `web/src/index.css`, with a light and a dark value each. Dark
 is the default; Settings also offers light and "Match device". Fonts (Cabinet Grotesk and
-Satoshi) load from the Fontshare CDN and fall back to system fonts when offline.
+Satoshi) are hosted with the app, in `web/src/assets/fonts`, and work offline. Their licence
+allows self-hosting but not publishing the font files, for example in a public repository.
 
 ## Photo storage
 
