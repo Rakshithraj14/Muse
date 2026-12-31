@@ -53,18 +53,29 @@ internet connection. The service worker does not cache these files, so later
 offline scans are not guaranteed. Hosting them with the app is still to do.
 
 Before reading, the photo is cropped to a card-shaped frame: the on-screen guide in the
-camera, or a frame you place yourself for a chosen photo. The crop is then turned into
-high-contrast grayscale, and enlarged if it is small. Badge mode uses an upright frame.
-"Use whole photo" skips the crop.
+camera, or a frame for a chosen photo that starts on the card if one is found. "Use whole
+photo" skips the crop. The steps after that are in `web/src/core/read-card.ts`:
 
-To see what is read from a photo without opening the app, give the path and, if
-needed, the card's region in pixels (`x y width height`):
+1. A light card on a darker surface is cut out, so the table is not read as text.
+2. Small copies are read upright, then turned 90, 270 and 180 degrees, until one is clear.
+3. The best turn is read again at full size, and the two readings are compared.
+4. An email, phone number or website that is still unsure is left empty, not guessed.
+
+If no company is printed, it is taken from the email or website domain.
+
+`ocr-check` runs the same steps in Node and prints each field with its confidence:
 
 ```sh
-npm run ocr-check -w web -- path/to/photo.jpg 0 300 1200 750
+npm run ocr-check -w web                      # the cards in test-assets/ (local only)
+npm run ocr-check -w web -- --turns           # and with each photo turned
+npm run ocr-check -w web -- path/to/photo.jpg # any photo
 ```
 
-Only English text is recognised. Blurred, tilted or heavily styled cards read poorly.
+Cards in `test-assets/` are checked against `test-assets/expected.json`, which holds the
+right fields by file name. Set `OCR_DEBUG=1` to see every word that was read.
+
+Only English text is recognised. Cards that are blurred, tilted by more than a few degrees
+or heavily styled read poorly.
 
 ## Look and feel
 
