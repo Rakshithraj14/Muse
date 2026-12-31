@@ -192,6 +192,14 @@
     @apply inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted transition-[background-color,color,transform] duration-150 hover:bg-pill hover:text-text active:scale-[0.92];
   }
 
+  .action-tile {
+    @apply flex min-h-15 min-w-0 flex-1 cursor-pointer flex-col items-center justify-center gap-1.5 rounded-[18px] border border-hairline bg-panel-subtle px-1 py-2 text-[0.75rem] font-bold text-text transition-[background-color,border-color,transform] duration-150 hover:border-border hover:bg-pill active:scale-[0.96];
+
+    & > svg {
+      color: var(--accent-text);
+    }
+  }
+
   .label {
     @apply block text-[0.8125rem] font-bold tracking-[0.01em] text-text;
   }
@@ -347,6 +355,52 @@
     animation: scanline-once 720ms var(--ease-out-expo) forwards;
   }
 
+  /* A dialog that sits at the bottom on phones, within reach of the thumb. */
+  .sheet {
+    @apply m-auto max-h-[min(92dvh,48rem)] w-full max-w-[30rem] overflow-y-auto rounded-[26px] border border-hairline bg-panel-elevated p-5 text-body sm:p-6;
+    box-shadow: var(--dock-shadow);
+
+    &[open] {
+      animation: fade-up 260ms var(--ease-out-expo) both;
+    }
+
+    &::backdrop {
+      background: rgb(7 8 6 / 0.72);
+    }
+
+    @media (width < 40rem) {
+      width: calc(100% - 1.5rem);
+      margin-bottom: max(0.75rem, env(safe-area-inset-bottom));
+    }
+  }
+
+  /* A select that looks like the other fields. */
+  .field-select {
+    @apply cursor-pointer appearance-none truncate pr-10;
+  }
+
+  .voice-bars {
+    @apply flex h-4 items-center gap-[3px];
+
+    & > span {
+      @apply h-full w-[3px] rounded-full bg-current;
+      transform: scaleY(0.3);
+      animation: voice-bar 900ms ease-in-out infinite alternate;
+    }
+
+    & > :nth-child(2) {
+      animation-delay: -300ms;
+    }
+
+    & > :nth-child(3) {
+      animation-delay: -650ms;
+    }
+
+    & > :nth-child(4) {
+      animation-delay: -150ms;
+    }
+  }
+
   .dock-nav {
     @apply border border-nav-dock-border bg-nav-dock/95 backdrop-blur-md;
     box-shadow: var(--dock-shadow);
@@ -385,6 +439,12 @@
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+@keyframes voice-bar {
+  to {
+    transform: scaleY(1);
   }
 }
 

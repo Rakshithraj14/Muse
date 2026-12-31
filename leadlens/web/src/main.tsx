@@ -2,8 +2,10 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import "./index.css";
+import { watchInstallOffer } from "./install";
 import { syncBrowserColor } from "./theme";
 
+watchInstallOffer();
 syncBrowserColor();
 window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", syncBrowserColor);
 
