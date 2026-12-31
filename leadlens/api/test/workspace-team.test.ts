@@ -314,6 +314,84 @@ describe("merging duplicates", () => {
     expect(await pool()).toHaveLength(2);
   });
 
+  it("never writes teammates' details into the lead of someone who has left", async () => {
+    await owner.send("DELETE", `/workspaces/${ws}/members/${rep.id}`);
+    const refused = await merge(theirs, [mine], { ...fieldsOf(theirs), notes: "Private" });
+    expect([refused.status, refused.body.error.code]).toEqual([409, "scanner_left"]);
+    expect((await rep.send("GET", `/leads/${idOf(1)}`)).body.notes).toBe("Wants samples");
+    expect((await merge(mine, [theirs])).status).toBe(200);
+  });
+
+  it("nor if they are removed at that very moment", async () => {
+    api.db.before("WITH", () => run("DELETE FROM workspace_members WHERE user_id = ?", rep.id));
+    expect((await merge(theirs, [mine])).status).toBe(409);
+    expect(await pool()).toHaveLength(2);
+  });
+
+  it("gives a teammate's copy back when the kept lead is withdrawn or deleted by its scanner", async () => {
+    await merge(theirs, [mine]);
+    await rep.send("DELETE", `/workspaces/${ws}/leads/${rep.id}/${idOf(1)}`);
+    expect(await pool()).toMatchObject([{ scannedBy: owner.id, mergedFrom: [] }]);
+
+    theirs = (await rep.send("POST", `/workspaces/${ws}/leads/${idOf(1)}/share`)).body.lead;
+    [mine] = (await pool()).filter((lead: any) => lead.scannedBy === owner.id);
+    await merge(theirs, [mine]);
+    const { version } = (await rep.send("GET", `/leads/${idOf(1)}`)).body;
+    // An old version deletes nothing, so nothing may come back either.
+    expect((await rep.send("DELETE", `/leads/${idOf(1)}?version=${version - 1}`)).status).toBe(409);
+    expect(await pool()).toMatchObject([{ scannedBy: rep.id }]);
+    expect((await rep.send("DELETE", `/leads/${idOf(1)}?version=${version}`)).status).toBe(200);
+    expect(await pool()).toMatchObject([{ scannedBy: owner.id }]);
+  });
+
+  it("gives a teammate's copy back when a manager withdraws their own kept lead", async () => {
+    await merge(mine, [theirs]);
+    await owner.send("DELETE", `/workspaces/${ws}/leads/${owner.id}/${idOf(1)}`);
+    expect(await pool()).toMatchObject([{ scannedBy: rep.id, mergedFrom: [] }]);
+  });
+
+  it("never puts the copy of someone who has left back into the pool", async () => {
+    for (const leaveBy of ["withdraw", "delete"]) {
+      const kept = await share(owner, idOf(leaveBy === "withdraw" ? 5 : 6));
+      const copy = await share(rep, idOf(leaveBy === "withdraw" ? 5 : 6));
+      expect((await merge(kept, [copy])).status).toBe(200);
+      await rep.send("DELETE", `/workspaces/${ws}/members/${rep.id}`);
+      if (leaveBy === "withdraw") await owner.send("DELETE", `/workspaces/${ws}/leads/${owner.id}/${kept.id}`);
+      else {
+        const { version } = (await owner.send("GET", `/leads/${kept.id}`)).body;
+        expect((await owner.send("DELETE", `/leads/${kept.id}?version=${version}`)).status).toBe(200);
+      }
+      expect((await rep.send("GET", `/leads/${copy.id}`)).body.workspaceId).toBeNull();
+      await enter(rep, "rep");
+    }
+  });
+
+  it("does not bring back the second scan of whoever withdraws or deletes the contact", async () => {
+    for (const how of ["withdraw", "delete"]) {
+      const [first, second] = how === "withdraw" ? [11, 12] : [13, 14];
+      const kept = await share(rep, idOf(first!));
+      expect((await merge(kept, [await share(rep, idOf(second!))])).status).toBe(200);
+      const { version } = (await rep.send("GET", `/leads/${kept.id}`)).body;
+      const path = how === "withdraw" ? `/workspaces/${ws}/leads/${rep.id}/${kept.id}` : `/leads/${kept.id}?version=${version}`;
+      expect((await rep.send("DELETE", path)).status).toBe(200);
+      expect((await pool()).map(({ id }: any) => id)).toEqual([idOf(1), idOf(1)]);
+      expect((await rep.send("GET", `/leads/${idOf(second!)}`)).body.workspaceId).toBeNull();
+    }
+  });
+
+  it("is left alone by a withdrawal meant for another workspace", async () => {
+    await merge(mine, [theirs]);
+    const second = (await owner.send("POST", "/workspaces", { name: "Second" })).body.workspace.id;
+    await owner.send("DELETE", `/workspaces/${second}/leads/${owner.id}/${idOf(1)}`);
+    expect(await pool()).toMatchObject([{ scannedBy: owner.id, mergedFrom: [{ userId: rep.id }] }]);
+  });
+
+  it("does not bring copies back when a manager removes the contact", async () => {
+    await merge(theirs, [mine]);
+    await owner.send("DELETE", `/workspaces/${ws}/leads/${rep.id}/${idOf(1)}`);
+    expect(await pool()).toEqual([]);
+  });
+
   it("keeps credit through a second merge", async () => {
     const third = await share(owner, idOf(3));
     await merge(mine, [theirs]);
@@ -325,11 +403,13 @@ describe("merging duplicates", () => {
 
   it("is not undone by a share request that arrives late, until the kept lead is gone", async () => {
     await merge(mine, [theirs]);
+    const theirVersion = (await rep.send("GET", `/leads/${idOf(1)}`)).body.version;
     const again = () => rep.send("POST", `/workspaces/${ws}/leads/${idOf(1)}/share`);
     expect((await again()).body.error.code).toBe("already_merged");
     const [kept] = await pool();
     await owner.send("DELETE", `/leads/${kept.id}?version=${kept.version}`);
-    expect(await pool()).toEqual([]);
+    // Theirs is back, in a newer version, and sharing it again changes nothing.
+    expect((await rep.send("GET", `/leads/${idOf(1)}`)).body.version).toBeGreaterThan(theirVersion);
     expect((await again()).status).toBe(200);
     expect(await pool()).toMatchObject([{ scannedBy: rep.id, mergedFrom: [] }]);
   });

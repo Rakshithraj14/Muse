@@ -26,6 +26,33 @@ interface LeadRow extends SyncRow {
 const CONTACT_FIELDS = ["name", "phone", "email", "company", "website"];
 const SCORE_FIELDS = ["scoreRating", "scorePoints", "scoreWhy", "scorePitch"];
 
+/**
+ * Puts what teammates scanned and was merged into a lead back into the shared pool, for when that
+ * lead is about to leave it, as they never withdrew it. Copies of the lead's own scanner and of
+ * people who have left stay personal. Only if the lead still has this version, or is in this workspace.
+ */
+export function returnMergedLeads(
+  db: D1Database,
+  userId: string,
+  id: string,
+  { version = null, workspaceId = null }: { version?: number | null; workspaceId?: string | null },
+): D1PreparedStatement {
+  return db
+    .prepare(
+      `UPDATE leads SET
+         workspace_id = (SELECT workspace_id FROM leads WHERE user_id = ?1 AND id = ?2),
+         version = (SELECT MAX(version) + 1 FROM leads own WHERE own.user_id = leads.user_id)
+       WHERE workspace_id IS NULL AND deleted_at IS NULL AND (user_id, id) IN (
+         SELECT m.user_id, m.lead_id FROM leads k
+         JOIN workspace_lead_merges m
+           ON m.workspace_id = k.workspace_id AND m.kept_user_id = k.user_id AND m.kept_lead_id = k.id
+         JOIN workspace_members w ON w.workspace_id = m.workspace_id AND w.user_id = m.user_id
+         WHERE k.user_id = ?1 AND k.id = ?2 AND k.deleted_at IS NULL AND m.user_id != ?1
+           AND (?3 IS NULL OR k.version = ?3) AND (?4 IS NULL OR k.workspace_id = ?4))`,
+    )
+    .bind(userId, id, version, workspaceId);
+}
+
 export const leads: SyncTable<SyncedLead> = {
   name: "leads",
   columns: {
@@ -52,6 +79,7 @@ export const leads: SyncTable<SyncedLead> = {
       throw new HttpError(422, "score_incomplete", "Lead score requires rating, points, reason, and pitch together.");
     }
   },
+  beforeDelete: (db, userId, id, version) => returnMergedLeads(db, userId, id, { version }),
   toItem: (row: LeadRow) => ({
     id: row.id,
     name: row.name,

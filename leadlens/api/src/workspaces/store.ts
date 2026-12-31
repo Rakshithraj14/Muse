@@ -10,7 +10,7 @@ import type {
 } from "@leadlens/shared";
 import type { WorkspaceMergeInput } from "@leadlens/shared/schemas";
 import { HttpError } from "../http";
-import { leads } from "../routes/leads";
+import { leads, returnMergedLeads } from "../routes/leads";
 import { nextVersion, type SyncRow } from "../sync/store";
 
 export const DEFAULT_SEAT_LIMIT = 5;
@@ -529,7 +529,11 @@ export async function shareLeadWithWorkspace(
   throw new HttpError(409, "already_merged", "This lead was merged into another one of the team.");
 }
 
-/** Takes a lead out of the pool. It stays in the list of the person who scanned it. */
+/**
+ * Takes a lead out of the pool. It stays in the list of the person who scanned it. Whoever
+ * scanned it only withdraws their own scan, so copies of teammates that were merged into it come
+ * back. A manager who removes the lead of somebody else removes the contact as a whole.
+ */
 export async function unshareLead(
   db: D1Database,
   actorId: string,
@@ -537,20 +541,37 @@ export async function unshareLead(
   ownerId: string,
   leadId: string,
 ): Promise<void> {
-  if (actorId === ownerId) await roleOf(db, actorId, workspaceId);
-  else await requireManager(db, actorId, workspaceId, "remove leads of others");
-  await db
-    .prepare(
-      `UPDATE leads SET workspace_id = NULL, version = ${nextVersion("leads")}
-       WHERE user_id = ?1 AND id = ?2 AND workspace_id = ?3`,
-    )
-    .bind(ownerId, leadId, workspaceId)
-    .run();
+  const role = await roleOf(db, actorId, workspaceId);
+  if (role === "member" && actorId !== ownerId) {
+    throw new HttpError(403, "forbidden", "Only owners and managers can remove leads of others.");
+  }
+  const isInPool = "EXISTS (SELECT 1 FROM leads WHERE user_id = ?1 AND id = ?2 AND workspace_id = ?3)";
+  const withdrawal = [
+    returnMergedLeads(db, ownerId, leadId, { workspaceId }),
+    db
+      .prepare(
+        `DELETE FROM workspace_lead_merges
+         WHERE kept_user_id = ?1 AND kept_lead_id = ?2 AND workspace_id = ?3 AND ${isInPool}`,
+      )
+      .bind(ownerId, leadId, workspaceId),
+  ];
+  await db.batch([
+    ...(actorId === ownerId ? withdrawal : []),
+    db
+      .prepare(
+        `UPDATE leads SET workspace_id = NULL, version = ${nextVersion("leads")}
+         WHERE user_id = ?1 AND id = ?2 AND workspace_id = ?3`,
+      )
+      .bind(ownerId, leadId, workspaceId),
+  ]);
 }
 
 /**
  * Puts the given fields on one lead of the pool and takes its duplicates out of it. All or
  * nothing: if any of the leads changed since the user saw them, nothing happens.
+ *
+ * The kept lead syncs to the person who scanned it, so it must be a current member's: somebody
+ * who has left may not get what teammates wrote down.
  */
 export async function mergeLeads(
   db: D1Database,
@@ -560,6 +581,9 @@ export async function mergeLeads(
 ): Promise<void> {
   await requireManager(db, actorId, workspaceId, "merge leads");
   leads.check?.(fields);
+  if (!(await isMember(db, keep.scannedBy, workspaceId))) {
+    throw new HttpError(409, "scanner_left", "Keep a lead of someone who is still in the team.");
+  }
   const mergeId = newId();
   const now = new Date().toISOString();
   const all = [keep, ...duplicates];
@@ -579,6 +603,7 @@ export async function mergeLeads(
          WHERE (SELECT COUNT(*) FROM given) = ?8 AND NOT (user_id = ?2 AND id = ?3)
            AND EXISTS (SELECT 1 FROM workspace_members
              WHERE workspace_id = ?1 AND user_id = ?5 AND role != 'member')
+           AND EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = ?1 AND user_id = ?2)
          ON CONFLICT (workspace_id, user_id, lead_id) DO UPDATE SET kept_user_id = excluded.kept_user_id,
            kept_lead_id = excluded.kept_lead_id, merge_id = excluded.merge_id,
            merged_by = excluded.merged_by, merged_at = excluded.merged_at`,
