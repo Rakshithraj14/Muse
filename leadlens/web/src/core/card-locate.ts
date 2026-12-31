@@ -4,8 +4,11 @@ import { fitWithin } from "./image";
 
 /** Long edge of the small copy the search runs on. */
 const SEARCH_EDGE = 240;
-/** Smaller bright shapes are more likely a label or a reflection than the card. */
-const MIN_AREA = 0.12;
+/**
+ * Smaller bright shapes are more likely a label or a reflection than the card. A card
+ * held far from the camera still covers about 4%.
+ */
+const MIN_AREA = 0.03;
 /** Anything larger is the table around a dark card, or a photo already cropped to the card. */
 const MAX_AREA = 0.9;
 /** Share of its bounding box a card fills when it is roughly level. */
@@ -25,19 +28,13 @@ const INSET = 0.012;
  */
 export function locateCard(image: GrayImage): Rect | null {
   const small = resizeGray(image, fitWithin(image, SEARCH_EDGE));
-  const threshold = otsuThreshold(small);
+  const threshold = otsuThreshold(small.data);
   if (threshold === null) return null;
-
-  const { box, count } = largestBrightArea(small, threshold);
-  const ratio = Math.max(box.width, box.height) / Math.min(box.width, box.height);
-  const isCard =
-    count >= small.data.length * MIN_AREA &&
-    box.width * box.height <= small.data.length * MAX_AREA &&
-    edgesTouched(box, small) < 2 &&
-    count >= box.width * box.height * MIN_FILL &&
-    ratio >= MIN_RATIO &&
-    ratio <= MAX_RATIO;
-  if (!isCard) return null;
+  // With a dark floor, a wooden table and a white card, the first split only parts the
+  // table from the floor. Splitting the lighter part again parts the card from the table.
+  const higher = otsuThreshold(small.data.filter((value) => value > threshold));
+  const box = findCard(small, threshold) ?? (higher === null ? null : findCard(small, higher));
+  if (!box) return null;
 
   const scaleX = image.width / small.width;
   const scaleY = image.height / small.height;
@@ -53,6 +50,20 @@ export function locateCard(image: GrayImage): Rect | null {
   );
 }
 
+/** The largest area brighter than the threshold, if it has the size and shape of a card. */
+function findCard(small: GrayImage, threshold: number): Rect | null {
+  const { box, count } = largestBrightArea(small, threshold);
+  const ratio = Math.max(box.width, box.height) / Math.min(box.width, box.height);
+  const isCard =
+    count >= small.data.length * MIN_AREA &&
+    box.width * box.height <= small.data.length * MAX_AREA &&
+    edgesTouched(box, small) < 2 &&
+    count >= box.width * box.height * MIN_FILL &&
+    ratio >= MIN_RATIO &&
+    ratio <= MAX_RATIO;
+  return isCard ? box : null;
+}
+
 /** A light area against two or more edges is likely one panel of a card that fills the photo. */
 function edgesTouched(box: Rect, { width, height }: GrayImage): number {
   return [box.x <= 1, box.y <= 1, box.x + box.width >= width - 1, box.y + box.height >= height - 1]
@@ -60,7 +71,7 @@ function edgesTouched(box: Rect, { width, height }: GrayImage): number {
 }
 
 /** Brightness that best splits the image in two, or null if the halves are too alike. */
-function otsuThreshold({ data }: GrayImage): number | null {
+function otsuThreshold(data: Uint8ClampedArray): number | null {
   const histogram = new Uint32Array(256);
   let sum = 0;
   for (const value of data) {
