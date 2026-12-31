@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Icon, type IconName } from "../components/Icon";
 import { LeadForm } from "../components/LeadForm";
 import { filterLeads, missingContact, type LeadFilter } from "../core/lead-filter";
-import { downloadCsv, leadStore, useLeads } from "../leads";
+import { leadStore, useLeads } from "../leads";
 
 const FILTERS: ReadonlyArray<{ value: LeadFilter; label: string }> = [
   { value: "all", label: "All" },
@@ -48,18 +48,7 @@ export function LeadsView() {
 
   return (
     <div className="space-y-5">
-      <div className="flex items-center justify-between gap-3">
-        <h1>Leads</h1>
-        <button
-          type="button"
-          className="btn min-h-10 px-4 text-sm"
-          title={`Exports all ${leads.length} leads`}
-          onClick={() => downloadCsv(leads)}
-        >
-          <Icon name="download" className="size-4" strokeWidth={2.2} />
-          Export CSV
-        </button>
-      </div>
+      <h1>Leads</h1>
 
       {/* Oversized CRM numeral summary */}
       <div className="grid grid-cols-[1.25fr_1fr_1fr] gap-2.5 sm:gap-3">
