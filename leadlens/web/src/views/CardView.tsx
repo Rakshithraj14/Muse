@@ -3,9 +3,11 @@ import { useEffect, useState, type ReactNode } from "react";
 import { CardLeadForm } from "../components/CardLeadForm";
 import { Icon, type IconName } from "../components/Icon";
 import { Logo } from "../components/Logo";
+import { ShareBar } from "../components/ShareBar";
 import { VisitingCard } from "../components/VisitingCard";
 import { cardUrl } from "../core/card-link";
 import { contactLinks, greetingName } from "../core/lead-actions";
+import { cardShareMessage } from "../core/social";
 import { ApiClient, ApiError } from "../core/sync/api-client";
 import { readApiUrl } from "../core/sync/config";
 import { toVcard, vcardFileName } from "../core/vcard";
@@ -111,6 +113,8 @@ async function loadCard(slug: string): Promise<Result> {
 function CardDetails({ card }: { card: PublicCard }) {
   const [isSaved, setIsSaved] = useState(false);
   const owner = greetingName(card.name);
+  const url = cardUrl(window.location.origin, card.slug);
+  const cardTitle = [card.name, card.company].filter(Boolean).join(", ") || "Visiting card";
 
   function saveContact() {
     download(new Blob([toVcard(card)], { type: "text/vcard;charset=utf-8" }), vcardFileName(card.name));
@@ -126,8 +130,8 @@ function CardDetails({ card }: { card: PublicCard }) {
       }
     >
       <div className="fade min-w-0 space-y-5 lg:sticky lg:top-12">
-        <VisitingCard card={card} url={cardUrl(window.location.origin, card.slug)} />
-        <div className="space-y-2">
+        <VisitingCard card={card} url={url} />
+        <div className="space-y-3">
           <button type="button" className="btn btn-primary min-h-14 w-full text-[1.0625rem]" onClick={saveContact}>
             <Icon name={isSaved ? "check" : "userPlus"} className="size-5" strokeWidth={2.2} />
             {isSaved ? "Contact file saved" : "Save contact"}
@@ -137,6 +141,18 @@ function CardDetails({ card }: { card: PublicCard }) {
               Open the downloaded file to add {owner} to your contacts.
             </p>
           )}
+          <div className="panel space-y-2.5 p-4">
+            <p className="text-[0.75rem] font-bold tracking-[0.04em] text-muted uppercase">
+              Share this card
+            </p>
+            <ShareBar
+              title={cardTitle}
+              message={cardShareMessage({ name: card.name, company: card.company })}
+              url={url}
+              compact
+              ariaLabel="Share visiting card"
+            />
+          </div>
         </div>
         {card.bio && <p className="px-1 text-[1.0625rem] leading-relaxed whitespace-pre-line wrap-anywhere">{card.bio}</p>}
         <ContactList card={card} />

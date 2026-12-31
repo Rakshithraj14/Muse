@@ -2,9 +2,11 @@ import type { Card, HideableField } from "@leadlens/shared";
 import { cardSchema } from "@leadlens/shared/schemas";
 import { useEffect, useState, type FormEvent } from "react";
 import { cardUrl } from "../core/card-link";
+import { cardShareMessage } from "../core/social";
 import { ApiError } from "../core/sync/api-client";
 import { sync, useSyncStatus } from "../sync";
 import { Icon } from "./Icon";
+import { ShareBar } from "./ShareBar";
 
 const EMPTY_CARD: Card = {
   slug: "",
@@ -42,7 +44,6 @@ export function CardEditorPanel() {
   const [notice, setNotice] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [copied, setCopied] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
@@ -177,17 +178,6 @@ export function CardEditorPanel() {
     }
   }
 
-  async function copyLink() {
-    if (!shareUrl || !navigator.clipboard) return;
-    try {
-      await navigator.clipboard.writeText(shareUrl);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
-    } catch {
-      // Clipboard may be blocked.
-    }
-  }
-
   return (
     <div
       className="space-y-5"
@@ -231,20 +221,29 @@ export function CardEditorPanel() {
         </div>
 
         {shareUrl && (
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            <button type="button" className="card-button min-h-10 px-3.5 text-xs" onClick={copyLink}>
-              <Icon name={copied ? "check" : "copy"} className="size-4" strokeWidth={2} />
-              {copied ? "Link copied" : `/c/${savedSlug}`}
-            </button>
-            <a
-              href={shareUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="card-button min-h-10 px-3.5 text-xs"
-            >
-              <Icon name="externalLink" className="size-4" strokeWidth={2} />
-              Open card
-            </a>
+          <div className="space-y-3 border-t border-[#2a2f24] pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="truncate font-mono text-[0.8125rem] font-semibold text-[#c9cec1]">
+                /c/{savedSlug}
+              </span>
+              <a
+                href={shareUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="card-button min-h-9 px-3 text-xs"
+              >
+                <Icon name="externalLink" className="size-3.5" strokeWidth={2} />
+                Open card
+              </a>
+            </div>
+            <ShareBar
+              title={[card.name, card.company].filter(Boolean).join(", ") || "Visiting card"}
+              message={cardShareMessage({ isOwner: true })}
+              url={shareUrl}
+              compact
+              onDarkCard
+              ariaLabel="Share your visiting card"
+            />
           </div>
         )}
       </div>

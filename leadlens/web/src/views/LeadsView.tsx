@@ -5,11 +5,13 @@ import { InstallBanner } from "../components/InstallBanner";
 import { LeadForm } from "../components/LeadForm";
 import { PillSelect } from "../components/PillSelect";
 import { SectionTabs } from "../components/SectionTabs";
+import { ShareBar } from "../components/ShareBar";
 import { sortEvents } from "../core/events";
 import { contactLinks } from "../core/lead-actions";
 import { changedFields, type LeadFields } from "../core/lead-fields";
 import { filterLeads, missingContact, type LeadFilter } from "../core/lead-filter";
 import { STATUS_LABELS, STATUSES } from "../core/lead-status";
+import { leadShareText } from "../core/social";
 import { downloadVcard, leadStore, titleOf, useEvents, useLeads } from "../leads";
 import { leadsLink, useRoute } from "../route";
 
@@ -304,6 +306,7 @@ function LeadCard({ lead, event, onEdit }: LeadCardProps) {
   const missing = missingContact(lead);
   const links = contactLinks(lead, event?.name);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const [statusError, setStatusError] = useState("");
 
   function changeStatus(status: LeadStatus) {
@@ -319,7 +322,10 @@ function LeadCard({ lead, event, onEdit }: LeadCardProps) {
     <li
       className="panel panel-interactive space-y-3.5"
       onKeyDown={(event) => {
-        if (event.key === "Escape" && confirmingDelete) setConfirmingDelete(false);
+        if (event.key === "Escape") {
+          if (confirmingDelete) setConfirmingDelete(false);
+          if (sharing) setSharing(false);
+        }
       }}
     >
       <div className="flex items-start gap-3">
@@ -352,6 +358,16 @@ function LeadCard({ lead, event, onEdit }: LeadCardProps) {
         <div className="-mt-1 -mr-1.5 flex items-center gap-0.5">
           <button
             type="button"
+            className="icon-btn aria-expanded:bg-pill aria-expanded:text-text"
+            aria-label={`Share ${title}`}
+            aria-expanded={sharing}
+            title="Share"
+            onClick={() => setSharing((open) => !open)}
+          >
+            <Icon name="share" className="size-4.5" strokeWidth={2} />
+          </button>
+          <button
+            type="button"
             id={`edit-${lead.id}`}
             className="icon-btn"
             aria-label={`Edit ${title}`}
@@ -371,6 +387,21 @@ function LeadCard({ lead, event, onEdit }: LeadCardProps) {
           </button>
         </div>
       </div>
+
+      {sharing && (
+        <div className="fade space-y-2 rounded-[18px] border border-hairline bg-input p-3">
+          <p className="text-[0.75rem] font-bold tracking-[0.04em] text-muted uppercase">
+            Share contact
+          </p>
+          <ShareBar
+            title={title}
+            message={leadShareText(lead)}
+            compact
+            copyLabel="Copy details"
+            ariaLabel={`Share ${title}`}
+          />
+        </div>
+      )}
 
       {confirmingDelete && (
         <div className="fade flex flex-wrap items-center justify-between gap-2 rounded-[18px] border border-danger/35 bg-danger/10 px-4 py-3 text-sm">
