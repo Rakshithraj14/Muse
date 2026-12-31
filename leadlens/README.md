@@ -54,8 +54,8 @@ offline scans are not guaranteed. Hosting them with the app is still to do.
 
 Before reading, the photo is cropped to a card-shaped frame: the on-screen guide in the
 camera, or a frame you place yourself for a chosen photo. The crop is then turned into
-high-contrast grayscale, and enlarged if it is small. "Use whole photo" skips the crop,
-which suits badges that are not card-shaped.
+high-contrast grayscale, and enlarged if it is small. Badge mode uses an upright frame.
+"Use whole photo" skips the crop.
 
 To see what is read from a photo without opening the app, give the path and, if
 needed, the card's region in pixels (`x y width height`):
@@ -65,6 +65,12 @@ npm run ocr-check -w web -- path/to/photo.jpg 0 300 1200 750
 ```
 
 Only English text is recognised. Blurred, tilted or heavily styled cards read poorly.
+
+## Look and feel
+
+Colours are defined once in `web/src/index.css`, with a light and a dark value each. Dark
+is the default; Settings also offers light and "Match device". Fonts (Cabinet Grotesk and
+Satoshi) load from the Fontshare CDN and fall back to system fonts when offline.
 
 ## Photo storage
 
