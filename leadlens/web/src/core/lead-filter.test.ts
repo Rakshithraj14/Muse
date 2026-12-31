@@ -11,6 +11,8 @@ function lead(fields: Partial<Lead>): Lead {
     company: "",
     website: "",
     notes: "",
+    status: "follow-up",
+    eventId: null,
     createdAt: "2026-12-31T00:00:00.000Z",
     updatedAt: "2026-12-31T00:00:00.000Z",
     workspaceId: null,
@@ -46,6 +48,13 @@ describe("filterLeads", () => {
     expect(filterLeads(leads, "", "phone")).toEqual([meera]);
     expect(filterLeads(leads, "", "email")).toEqual([sam]);
     expect(filterLeads(leads, "meera", "email")).toEqual([]);
+  });
+
+  it("filters by follow-up status", () => {
+    const connected = lead({ name: "Asha Rao", status: "connected" });
+    expect(filterLeads([...leads, connected], "", "follow-up")).toEqual(leads);
+    expect(filterLeads([...leads, connected], "", "connected")).toEqual([connected]);
+    expect(filterLeads(leads, "", "contacted")).toEqual([]);
   });
 });
 

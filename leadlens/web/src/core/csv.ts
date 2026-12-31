@@ -1,21 +1,32 @@
-import type { Lead } from "@leadlens/shared";
+import type { Lead, LeadEvent } from "@leadlens/shared";
+import { STATUS_LABELS } from "./lead-status";
 
-const COLUMNS: ReadonlyArray<readonly [header: string, field: keyof Lead]> = [
-  ["Name", "name"],
-  ["Phone", "phone"],
-  ["Email", "email"],
-  ["Company", "company"],
-  ["Website", "website"],
-  ["Notes", "notes"],
-  ["Created", "createdAt"],
+const HEADER = [
+  "Name",
+  "Phone",
+  "Email",
+  "Company",
+  "Website",
+  "Notes",
+  "Status",
+  "Event",
+  "Created",
 ];
 
-export function leadsToCsv(leads: readonly Lead[]): string {
-  const rows = [
-    COLUMNS.map(([header]) => header),
-    ...leads.map((lead) => COLUMNS.map(([, field]) => lead[field] ?? "")),
-  ];
-  return rows.map((row) => row.map(csvCell).join(",")).join("\r\n") + "\r\n";
+export function leadsToCsv(leads: readonly Lead[], events: readonly LeadEvent[]): string {
+  const eventNames = new Map(events.map(({ id, name }) => [id, name]));
+  const rows = leads.map((lead) => [
+    lead.name,
+    lead.phone,
+    lead.email,
+    lead.company,
+    lead.website,
+    lead.notes,
+    STATUS_LABELS[lead.status],
+    eventNames.get(lead.eventId ?? "") ?? "",
+    lead.createdAt,
+  ]);
+  return [HEADER, ...rows].map((row) => row.map(csvCell).join(",")).join("\r\n") + "\r\n";
 }
 
 function csvCell(value: string): string {

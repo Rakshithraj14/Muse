@@ -1,7 +1,7 @@
 import { useRef, useState, type ComponentType, type KeyboardEvent } from "react";
 import { Icon, type IconName } from "../components/Icon";
 import { Segmented } from "../components/Segmented";
-import { downloadCsv, leadStore, useLeads } from "../leads";
+import { downloadCsv, leadStore, useEvents, useLeads } from "../leads";
 import { getTheme, setTheme, type Theme } from "../theme";
 
 const THEMES: ReadonlyArray<{ value: Theme; label: string; icon: IconName }> = [
@@ -73,6 +73,7 @@ export function SettingsView() {
 
 function GeneralTab() {
   const leads = useLeads();
+  const events = useEvents();
   const [theme, setSelectedTheme] = useState(getTheme);
   const [exported, setExported] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -84,7 +85,7 @@ function GeneralTab() {
   }
 
   function exportCsv() {
-    downloadCsv(leads);
+    downloadCsv(leads, events);
     setExported(true);
     setTimeout(() => setExported(false), 2500);
   }
@@ -121,7 +122,8 @@ function GeneralTab() {
 
           <p className="text-[0.9375rem] leading-relaxed text-body">
             Leads are stored only in this browser. Clearing site data removes them, so export a CSV
-            copy when you need a backup. Card photos are not included in CSV exports.
+            copy when you need a backup. Photos and posters are not
+            included in CSV exports.
           </p>
 
           <div className="space-y-2">
@@ -160,7 +162,7 @@ function GeneralTab() {
               Delete all leads
             </p>
             <p className="text-[0.9375rem] text-body">
-              Permanently removes every saved lead and photo from this device.
+              Permanently removes every saved lead and card photo from this device. Events are kept.
             </p>
           </div>
           {confirmClear ? (
@@ -207,6 +209,18 @@ const SCANNING_ITEMS: ReadonlyArray<{ icon: IconName; num: string; title: string
     num: "03",
     title: "Tips for accurate reads",
     body: "Use sharp, evenly lit photos of English text. Lay the card on a darker surface so LeadLens can find and crop it for you.",
+  },
+  {
+    icon: "qrCode",
+    num: "04",
+    title: "QR codes too",
+    body: "Point the camera at a contact QR code and the details fill in by themselves. Codes are read on this device and links inside them are never opened.",
+  },
+  {
+    icon: "mic",
+    num: "05",
+    title: "Voice notes use your browser",
+    body: "Your browser turns speech into text and may send the audio to its own service to do so. LeadLens never records or keeps it.",
   },
 ];
 

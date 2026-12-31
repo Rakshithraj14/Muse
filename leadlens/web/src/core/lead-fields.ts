@@ -1,7 +1,14 @@
-import type { ContactFields, Lead } from "@leadlens/shared";
+import type { ContactFields, Lead, LeadStatus } from "@leadlens/shared";
+import { DEFAULT_STATUS } from "./lead-status";
 
-/** The parts of a lead a user can type. */
-export type LeadFields = ContactFields & { notes: string };
+/** The parts of a lead a user can change. */
+export type LeadFields = ContactFields & {
+  notes: string;
+  status: LeadStatus;
+  eventId: string | null;
+};
+
+export const CONTACT_KEYS = ["name", "phone", "email", "company", "website"] as const;
 
 export const EMPTY_FIELDS: LeadFields = {
   name: "",
@@ -10,6 +17,8 @@ export const EMPTY_FIELDS: LeadFields = {
   company: "",
   website: "",
   notes: "",
+  status: DEFAULT_STATUS,
+  eventId: null,
 };
 
 /** Copies only the editable fields, without surrounding spaces. */
@@ -21,18 +30,19 @@ export function cleanFields(input: LeadFields): LeadFields {
     company: input.company.trim(),
     website: input.website.trim(),
     notes: input.notes.trim(),
+    status: input.status,
+    eventId: input.eventId,
   };
 }
 
 /** A lead needs at least one contact field; notes alone are not enough. */
-export function hasContactField(fields: LeadFields): boolean {
-  const { notes: _, ...contact } = cleanFields(fields);
-  return Object.values(contact).some(Boolean);
+export function hasContactField(fields: ContactFields & { notes?: string }): boolean {
+  return CONTACT_KEYS.some((key) => fields[key].trim());
 }
 
 /** Applies edits to a saved lead. Returns the same object when nothing changed. */
-export function mergeLead(lead: Lead, edits: LeadFields, now: string): Lead {
-  const next = cleanFields(edits);
+export function mergeLead(lead: Lead, edits: Partial<LeadFields>, now: string): Lead {
+  const next = cleanFields({ ...lead, ...edits });
   const changed = (Object.keys(next) as Array<keyof LeadFields>).some(
     (key) => next[key] !== lead[key],
   );

@@ -1,21 +1,33 @@
-import type { Lead } from "@leadlens/shared";
+import type { Lead, LeadEvent, LeadStatus } from "@leadlens/shared";
 import { useEffect, useRef, useState } from "react";
 import { Icon, type IconName } from "../components/Icon";
+import { InstallBanner } from "../components/InstallBanner";
 import { LeadForm } from "../components/LeadForm";
+import { PillSelect } from "../components/PillSelect";
+import { SectionTabs } from "../components/SectionTabs";
+import { sortEvents } from "../core/events";
+import { contactLinks } from "../core/lead-actions";
 import { filterLeads, missingContact, type LeadFilter } from "../core/lead-filter";
-import { leadStore, useLeads } from "../leads";
+import { STATUS_LABELS, STATUSES } from "../core/lead-status";
+import { downloadVcard, leadStore, titleOf, useEvents, useLeads } from "../leads";
+import { leadsLink, useRoute } from "../route";
 
 const FILTERS: ReadonlyArray<{ value: LeadFilter; label: string }> = [
   { value: "all", label: "All" },
+  ...STATUSES.map((status) => ({ value: status, label: STATUS_LABELS[status] })),
   { value: "phone", label: "Has phone" },
   { value: "email", label: "Has email" },
 ];
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
 
-function titleOf(lead: Lead): string {
-  return lead.name || lead.company || lead.email || lead.phone || lead.website;
-}
+const STATUS_OPTIONS = STATUSES.map((value) => ({ value, label: STATUS_LABELS[value] }));
+
+const STATUS_COLORS: Record<LeadStatus, string> = {
+  "follow-up": "border-warning/40 bg-warning/12 text-warning",
+  contacted: "border-border bg-pill text-text",
+  connected: "border-success/40 bg-success/12 text-success",
+};
 
 function initialsOf(text: string): string {
   const words = text.trim().split(/\s+/).filter(Boolean);
@@ -23,8 +35,24 @@ function initialsOf(text: string): string {
   return text.trim().slice(0, 2).toUpperCase() || "?";
 }
 
+function breakableTitle(title: string) {
+  const at = title.indexOf("@");
+  if (at < 0 || /\s/.test(title)) return title;
+  return (
+    <>
+      {title.slice(0, at + 1)}
+      <wbr />
+      {title.slice(at + 1)}
+    </>
+  );
+}
+
 export function LeadsView() {
-  const leads = useLeads();
+  const allLeads = useLeads();
+  const events = useEvents();
+  // In the address, so an event can link here and "back" returns to it.
+  const eventId = useRoute().options.get("event");
+  const event = events.find(({ id }) => id === eventId);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<LeadFilter>("all");
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -37,9 +65,11 @@ export function LeadsView() {
     lastEdited.current = editingId;
   }, [editingId]);
 
-  const editing = leads.find((lead) => lead.id === editingId);
+  const editing = allLeads.find((lead) => lead.id === editingId);
   if (editing) return <EditLead key={editing.id} lead={editing} onClose={() => setEditingId(null)} />;
-  if (leads.length === 0) return <NoLeads />;
+  if (allLeads.length === 0) return <NoLeads />;
+
+  const leads = event ? allLeads.filter((lead) => lead.eventId === event.id) : allLeads;
 
   const visible = filterLeads(leads, search, filter);
   const readyCount = leads.filter((lead) => missingContact(lead).length === 0).length;
@@ -48,7 +78,9 @@ export function LeadsView() {
 
   return (
     <div className="space-y-5">
-      <h1>Leads</h1>
+      <SectionTabs current="Leads" />
+
+      <InstallBanner />
 
       {/* Oversized CRM numeral summary */}
       <div className="grid grid-cols-[1.25fr_1fr_1fr] gap-2.5 sm:gap-3">
@@ -103,7 +135,28 @@ export function LeadsView() {
         )}
       </div>
 
-      <div role="group" aria-label="Filter leads" className="flex flex-wrap gap-2">
+      {/* One row that scrolls to the edge of a phone screen; it wraps on larger ones. */}
+      <div
+        role="group"
+        aria-label="Filter leads"
+        className="-mx-4 flex [scrollbar-width:none] gap-2 overflow-x-auto px-4 py-1 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0"
+      >
+        {events.length > 0 && (
+          <PillSelect
+            label="Event"
+            className={`min-h-10 max-w-56 shrink-0 px-4 text-[0.875rem] ${
+              event
+                ? "border-accent bg-accent text-on-accent"
+                : "border-hairline bg-panel text-text hover:border-border"
+            }`}
+            value={event?.id ?? ""}
+            options={[
+              { value: "", label: "All events" },
+              ...sortEvents(events).map(({ id, name }) => ({ value: id, label: name })),
+            ]}
+            onChange={(id) => window.location.replace(leadsLink(id))}
+          />
+        )}
         {FILTERS.map(({ value, label }) => {
           const count = filterLeads(leads, "", value).length;
           return (
@@ -112,7 +165,7 @@ export function LeadsView() {
               type="button"
               aria-pressed={filter === value}
               onClick={() => setFilter(value)}
-              className="group inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-full border border-hairline bg-panel px-4 text-[0.875rem] font-semibold text-muted transition-[background-color,border-color,color,transform] duration-150 hover:border-border hover:text-text active:scale-[0.97] aria-pressed:border-accent aria-pressed:bg-accent aria-pressed:font-extrabold aria-pressed:text-on-accent"
+              className="group inline-flex min-h-10 shrink-0 cursor-pointer items-center gap-2 rounded-full border border-hairline bg-panel px-4 text-[0.875rem] font-semibold text-muted transition-[background-color,border-color,color,transform] duration-150 hover:border-border hover:text-text active:scale-[0.97] aria-pressed:border-accent aria-pressed:bg-accent aria-pressed:font-extrabold aria-pressed:text-on-accent"
             >
               <span>{label}</span>
               <span className="rounded-full bg-pill px-2 py-0.5 text-[0.75rem] leading-none font-bold text-text tabular-nums group-aria-pressed:bg-chip-count-active group-aria-pressed:text-on-accent">
@@ -128,11 +181,15 @@ export function LeadsView() {
           <span className="flex size-13 items-center justify-center rounded-full border border-hairline bg-panel-subtle text-muted">
             <Icon name="search" className="size-5.5" />
           </span>
-          <h2 className="mt-4">No matching leads</h2>
+          <h2 className="mt-4">
+            {hasActiveFilter ? "No matching leads" : `No leads from ${event?.name} yet`}
+          </h2>
           <p className="mt-1 max-w-[20rem] text-[0.9375rem] text-muted">
-            {filter === "all"
-              ? "Try another word or clear your search."
-              : "Try another word or switch back to All leads."}
+            {!hasActiveFilter
+              ? "Scan a card, or edit a lead and choose this event."
+              : filter === "all"
+                ? "Try another word or clear your search."
+                : "Try another word or switch back to All leads."}
           </p>
           {hasActiveFilter && (
             <button
@@ -154,7 +211,12 @@ export function LeadsView() {
           </p>
           <ul className="space-y-3.5">
             {visible.map((lead) => (
-              <LeadCard key={lead.id} lead={lead} onEdit={() => setEditingId(lead.id)} />
+              <LeadCard
+                key={lead.id}
+                lead={lead}
+                event={events.find(({ id }) => id === lead.eventId)}
+                onEdit={() => setEditingId(lead.id)}
+              />
             ))}
           </ul>
         </>
@@ -166,7 +228,7 @@ export function LeadsView() {
 function NoLeads() {
   return (
     <div className="space-y-5">
-      <h1>Leads</h1>
+      <SectionTabs current="Leads" />
       <div className="stat-hero flex flex-col items-center px-6 py-14 text-center">
         <p className="numeral text-[4.5rem] text-lime-frame">0</p>
         <h2 className="mt-3 text-[1.5rem] text-stat-hero-ink">No leads yet</h2>
@@ -191,10 +253,13 @@ function EditLead({ lead, onClose }: { lead: Lead; onClose: () => void }) {
       )}
       <LeadForm
         initial={lead}
+        editing={lead}
         submitLabel="Save changes"
         cancelLabel="Cancel"
-        onSave={(fields) => {
-          leadStore.update(lead.id, fields);
+        onSave={(fields, into) => {
+          const { thumbnail } = lead;
+          const combined = into && leadStore.combine(into.id, { ...fields, thumbnail }, lead.id);
+          if (!combined) leadStore.update(lead.id, fields);
           onClose();
         }}
         onCancel={onClose}
@@ -203,10 +268,28 @@ function EditLead({ lead, onClose }: { lead: Lead; onClose: () => void }) {
   );
 }
 
-function LeadCard({ lead, onEdit }: { lead: Lead; onEdit: () => void }) {
+interface LeadCardProps {
+  lead: Lead;
+  /** Where the lead was met. */
+  event: LeadEvent | undefined;
+  onEdit: () => void;
+}
+
+function LeadCard({ lead, event, onEdit }: LeadCardProps) {
   const title = titleOf(lead);
   const missing = missingContact(lead);
+  const links = contactLinks(lead, event?.name);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [statusError, setStatusError] = useState("");
+
+  function changeStatus(status: LeadStatus) {
+    try {
+      leadStore.update(lead.id, { status });
+      setStatusError("");
+    } catch {
+      setStatusError("The status could not be saved. Browser storage may be full or blocked.");
+    }
+  }
 
   return (
     <li
@@ -215,7 +298,7 @@ function LeadCard({ lead, onEdit }: { lead: Lead; onEdit: () => void }) {
         if (event.key === "Escape" && confirmingDelete) setConfirmingDelete(false);
       }}
     >
-      <div className="flex items-start gap-3.5">
+      <div className="flex items-start gap-3">
         {lead.thumbnail ? (
           <img
             src={lead.thumbnail}
@@ -231,9 +314,15 @@ function LeadCard({ lead, onEdit }: { lead: Lead; onEdit: () => void }) {
           </span>
         )}
         <div className="min-w-0 flex-1 wrap-anywhere">
-          <h2 className="text-[1.1875rem]">{title}</h2>
+          <h2 className="text-[1.125rem] text-pretty">{breakableTitle(title)}</h2>
           {lead.company && lead.company !== title && (
             <p className="mt-0.5 text-[0.875rem] font-medium text-muted">{lead.company}</p>
+          )}
+          {event && (
+            <p className="mt-1 flex items-center gap-1.5 text-[0.8125rem] font-semibold text-accent-text">
+              <Icon name="calendar" className="size-3.5" strokeWidth={2.2} />
+              {event.name}
+            </p>
           )}
         </div>
         <div className="-mt-1 -mr-1.5 flex items-center gap-0.5">
@@ -284,21 +373,31 @@ function LeadCard({ lead, onEdit }: { lead: Lead; onEdit: () => void }) {
       {(lead.phone || lead.email || lead.website) && (
         <div className="space-y-0.5 rounded-[18px] border border-hairline bg-panel-subtle px-2.5 py-1.5">
           {lead.phone && (
-            <ContactLine
-              icon="phone"
-              href={`tel:${lead.phone.replace(/[^+\d]/g, "")}`}
-              copyValue={lead.phone}
-            >
+            <ContactLine icon="phone" copyValue={lead.phone}>
               {lead.phone}
             </ContactLine>
           )}
           {lead.email && (
-            <ContactLine icon="mail" href={`mailto:${lead.email}`} copyValue={lead.email}>
+            <ContactLine icon="mail" copyValue={lead.email}>
               {lead.email}
             </ContactLine>
           )}
           {lead.website && <ContactLine icon="globe">{lead.website}</ContactLine>}
         </div>
+      )}
+
+      <div className="flex gap-2">
+        {links.whatsapp && <ActionTile icon="message" label="WhatsApp" href={links.whatsapp} title={title} />}
+        {links.call && <ActionTile icon="phone" label="Call" href={links.call} title={title} />}
+        {links.email && <ActionTile icon="mail" label="Email" href={links.email} title={title} />}
+        <button type="button" className="action-tile" onClick={() => downloadVcard(lead)}>
+          <Icon name="userPlus" strokeWidth={2} />
+          Save
+          <span className="sr-only"> {title} to phone contacts</span>
+        </button>
+      </div>
+      {links.call && !links.whatsapp && (
+        <p className="text-[0.8125rem] text-muted">Add the country code to message on WhatsApp.</p>
       )}
 
       {lead.notes && (
@@ -307,20 +406,26 @@ function LeadCard({ lead, onEdit }: { lead: Lead; onEdit: () => void }) {
         </p>
       )}
 
+      {statusError && (
+        <p role="alert" className="text-sm font-semibold text-danger">
+          {statusError}
+        </p>
+      )}
+
       <div className="flex flex-wrap items-center gap-2 pt-0.5">
-        {missing.length === 0 ? (
-          <span className="chip border-success/35 bg-success/12 text-success">
-            <span aria-hidden="true" className="size-1.5 rounded-full bg-success" />
-            Ready to contact
+        <PillSelect
+          label={`Status of ${title}`}
+          className={`min-h-9 px-3.5 text-[0.8125rem] ${STATUS_COLORS[lead.status]}`}
+          dot
+          value={lead.status}
+          options={STATUS_OPTIONS}
+          onChange={changeStatus}
+        />
+        {missing.map((label) => (
+          <span key={label} className="chip border-hairline text-muted">
+            {label}
           </span>
-        ) : (
-          missing.map((label) => (
-            <span key={label} className="chip border-warning/35 bg-warning/12 text-warning">
-              <span aria-hidden="true" className="size-1.5 rounded-full bg-warning" />
-              {label}
-            </span>
-          ))
-        )}
+        ))}
         <span className="ml-auto text-[0.8125rem] font-medium text-muted tabular-nums">
           Added {dateFormat.format(new Date(lead.createdAt))}
         </span>
@@ -329,14 +434,33 @@ function LeadCard({ lead, onEdit }: { lead: Lead; onEdit: () => void }) {
   );
 }
 
+interface ActionTileProps {
+  icon: IconName;
+  label: string;
+  href: string;
+  /** The lead's name, for screen readers. */
+  title: string;
+}
+
+function ActionTile({ icon, label, href, title }: ActionTileProps) {
+  // Phone and mail links open their app; a web page gets its own tab.
+  const newTab = href.startsWith("https:") ? { target: "_blank", rel: "noopener noreferrer" } : {};
+  return (
+    <a href={href} className="action-tile" {...newTab}>
+      <Icon name={icon} strokeWidth={2} />
+      {label}
+      <span className="sr-only"> {title}</span>
+    </a>
+  );
+}
+
 interface ContactLineProps {
   icon: IconName;
-  href?: string;
   copyValue?: string;
   children: string;
 }
 
-function ContactLine({ icon, href, copyValue, children }: ContactLineProps) {
+function ContactLine({ icon, copyValue, children }: ContactLineProps) {
   const [copied, setCopied] = useState(false);
 
   async function copy() {
@@ -352,20 +476,10 @@ function ContactLine({ icon, href, copyValue, children }: ContactLineProps) {
 
   return (
     <div className="flex items-center gap-1 rounded-xl">
-      {href ? (
-        <a
-          href={href}
-          className="flex min-h-10 min-w-0 flex-1 items-center gap-2.5 px-1.5 text-[0.9rem] font-semibold wrap-anywhere text-text tabular-nums transition-colors hover:text-accent-text hover:underline"
-        >
-          <Icon name={icon} className="size-4 text-accent-text" strokeWidth={2.1} />
-          <span className="min-w-0">{children}</span>
-        </a>
-      ) : (
-        <p className="flex min-h-10 min-w-0 flex-1 items-center gap-2.5 px-1.5 text-[0.9rem] font-medium wrap-anywhere text-body">
-          <Icon name={icon} className="size-4 text-muted" strokeWidth={2} />
-          <span className="min-w-0">{children}</span>
-        </p>
-      )}
+      <p className="flex min-h-10 min-w-0 flex-1 items-center gap-2.5 px-1.5 text-[0.9rem] font-semibold wrap-anywhere text-text tabular-nums">
+        <Icon name={icon} className="size-4 text-muted" strokeWidth={2} />
+        <span className="min-w-0">{children}</span>
+      </p>
       {copyValue && (
         <button
           type="button"

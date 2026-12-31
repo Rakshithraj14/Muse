@@ -1,0 +1,50 @@
+import type { Lead } from "@leadlens/shared";
+
+const MAX_LINE_BYTES = 75;
+
+/** A contact file that phones and mail apps open. Version 3.0, which all of them read. */
+export function leadToVcard(lead: Lead): string {
+  const { name, phone, email, company, website, notes } = lead;
+  const words = name.split(/\s+/).filter(Boolean);
+  const family = words.length > 1 ? words.pop()! : "";
+  const lines = [
+    "BEGIN:VCARD",
+    "VERSION:3.0",
+    `N:${escapeText(family)};${escapeText(words.join(" "))};;;`,
+    `FN:${escapeText(name || company || email || phone || website)}`,
+    company && `ORG:${escapeText(company)}`,
+    phone && `TEL;TYPE=CELL:${escapeText(phone)}`,
+    email && `EMAIL;TYPE=INTERNET:${escapeText(email)}`,
+    website && `URL:${escapeText(/^[a-z]+:\/\//i.test(website) ? website : `https://${website}`)}`,
+    notes && `NOTE:${escapeText(notes)}`,
+    "END:VCARD",
+  ];
+  return lines.filter(Boolean).map((line) => `${fold(line)}\r\n`).join("");
+}
+
+export function vcardFileName(title: string): string {
+  const slug = title.replace(/[^\p{L}\p{M}\p{N}]+/gu, "-").replace(/^-|-$/g, "").slice(0, 60);
+  return `${slug || "contact"}.vcf`;
+}
+
+/** Also keeps a line break in the text from starting a new vCard property. */
+function escapeText(text: string): string {
+  return text.replace(/[\\,;]/g, "\\$&").replace(/\r\n|\r|\n/g, "\\n");
+}
+
+/** Continues long lines on the next one after a space, without splitting a character. */
+function fold(line: string): string {
+  const encoder = new TextEncoder();
+  let result = "";
+  let used = 0;
+  for (const character of line) {
+    const size = encoder.encode(character).length;
+    if (used + size > MAX_LINE_BYTES) {
+      result += "\r\n ";
+      used = 1;
+    }
+    result += character;
+    used += size;
+  }
+  return result;
+}

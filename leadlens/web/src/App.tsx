@@ -1,13 +1,15 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect } from "react";
 import { Icon, type IconName } from "./components/Icon";
 import { Logo } from "./components/Logo";
 import { useLeads } from "./leads";
+import { useRoute, type Page } from "./route";
+import { EventsView } from "./views/EventsView";
 import { LandingView } from "./views/LandingView";
 import { LeadsView } from "./views/LeadsView";
 import { ScanView } from "./views/ScanView";
 import { SettingsView } from "./views/SettingsView";
 
-const NAV: ReadonlyArray<{ hash: string; label: string; icon: IconName }> = [
+const NAV: ReadonlyArray<{ hash: Page; label: string; icon: IconName }> = [
   { hash: "#/leads", label: "Leads", icon: "list" },
   { hash: "#/scan", label: "Scan", icon: "aperture" },
   { hash: "#/settings", label: "Settings", icon: "settings" },
@@ -16,24 +18,18 @@ const NAV: ReadonlyArray<{ hash: string; label: string; icon: IconName }> = [
 const VIEWS = {
   "#/": LandingView,
   "#/leads": LeadsView,
+  "#/events": EventsView,
   "#/scan": ScanView,
   "#/settings": SettingsView,
-};
-
-function subscribeToHash(listener: () => void): () => void {
-  window.addEventListener("hashchange", listener);
-  return () => window.removeEventListener("hashchange", listener);
-}
-
-/** The start page introduces the app until the first lead is saved, then opens Scan. */
-function currentPage(hash: string, hasLeads: boolean): keyof typeof VIEWS {
-  if (hash === "#/leads" || hash === "#/scan" || hash === "#/settings") return hash;
-  return hasLeads ? "#/scan" : "#/";
-}
+} satisfies Record<Page, unknown>;
 
 export function App() {
-  const hash = useSyncExternalStore(subscribeToHash, () => window.location.hash);
-  const page = currentPage(hash, useLeads().length > 0);
+  const { page: requested } = useRoute();
+  const hasLeads = useLeads().length > 0;
+  // The start page introduces the app until the first lead is saved, then opens Scan.
+  const page = requested === "#/" && hasLeads ? "#/scan" : requested;
+  // Events are the second half of the Leads page.
+  const section = page === "#/events" ? "#/leads" : page;
   const View = VIEWS[page];
 
   useEffect(() => {
@@ -60,7 +56,7 @@ export function App() {
                 <li key={hash}>
                   <a
                     href={hash}
-                    aria-current={page === hash ? "page" : undefined}
+                    aria-current={section === hash ? "page" : undefined}
                     className="flex h-10 items-center gap-2 rounded-full px-5 text-[0.875rem] font-semibold text-nav-dock-ink transition-[background-color,color,transform] duration-150 hover:text-[#f5f7f0] active:scale-[0.97] aria-[current=page]:bg-accent aria-[current=page]:font-bold aria-[current=page]:text-on-accent"
                   >
                     <Icon name={icon} className="size-4" strokeWidth={2} />
@@ -101,7 +97,7 @@ export function App() {
             <li key={hash} className="flex-1">
               <a
                 href={hash}
-                aria-current={page === hash ? "page" : undefined}
+                aria-current={section === hash ? "page" : undefined}
                 className="flex h-13 w-full items-center justify-center gap-2 rounded-full px-3 text-[0.875rem] font-semibold text-nav-dock-ink transition-[background-color,color,transform] duration-200 hover:text-[#f5f7f0] active:scale-[0.95] aria-[current=page]:bg-accent aria-[current=page]:font-extrabold aria-[current=page]:text-on-accent"
               >
                 <Icon name={icon} className="size-[1.15rem]" strokeWidth={2} />

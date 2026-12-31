@@ -10,9 +10,27 @@ export interface ContactFields {
   website: string;
 }
 
+/** Where a lead stands after the first meeting. */
+export type LeadStatus = "follow-up" | "contacted" | "connected";
+
+/** A trade show, conference or meeting where leads are collected. */
+export interface LeadEvent {
+  id: string;
+  name: string;
+  /** Calendar day without a time zone, e.g. "2026-12-31". */
+  date: string;
+  location: string;
+  /** Small JPEG of the poster as a data URL. Missing when there is none. */
+  poster?: string;
+  createdAt: IsoDateTime;
+}
+
 export interface Lead extends ContactFields {
   id: string;
   notes: string;
+  status: LeadStatus;
+  /** The event where the lead was met, or null. */
+  eventId: string | null;
   /** Small JPEG of the card as a data URL. Missing when there is no photo. */
   thumbnail?: string;
   createdAt: IsoDateTime;

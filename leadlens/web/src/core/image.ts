@@ -15,12 +15,22 @@ export function fitWithin({ width, height }: Size, maxEdge: number): Size {
 /** Longest data URL kept with a lead, in characters. */
 export const MAX_THUMBNAIL_LENGTH = 24_000;
 
+type EncodeStep = { maxEdge: number; quality: number };
+
 /** Best quality first; each step gives a smaller file than the one before. */
-const THUMBNAIL_STEPS: ReadonlyArray<{ maxEdge: number; quality: number }> = [
+const THUMBNAIL_STEPS: readonly EncodeStep[] = [
   { maxEdge: 360, quality: 0.75 },
   { maxEdge: 360, quality: 0.55 },
   { maxEdge: 280, quality: 0.5 },
   { maxEdge: 200, quality: 0.4 },
+];
+
+/** Posters are shown larger than cards. */
+export const POSTER_STEPS: readonly EncodeStep[] = [
+  { maxEdge: 640, quality: 0.7 },
+  { maxEdge: 560, quality: 0.55 },
+  { maxEdge: 420, quality: 0.5 },
+  { maxEdge: 300, quality: 0.4 },
 ];
 
 /**
@@ -31,8 +41,9 @@ export function encodeThumbnail(
   source: Size,
   encode: (size: Size, quality: number) => string,
   maxLength = MAX_THUMBNAIL_LENGTH,
+  steps = THUMBNAIL_STEPS,
 ): string | undefined {
-  for (const { maxEdge, quality } of THUMBNAIL_STEPS) {
+  for (const { maxEdge, quality } of steps) {
     const dataUrl = encode(fitWithin(source, maxEdge), quality);
     // Browsers return "data:," when a canvas cannot be encoded.
     if (dataUrl.startsWith("data:image/") && dataUrl.length <= maxLength) return dataUrl;

@@ -1,4 +1,4 @@
-import type { ContactFields } from "@leadlens/shared";
+import type { ContactFields, Lead } from "@leadlens/shared";
 import { useState } from "react";
 import { Brackets } from "../components/Brackets";
 import { CameraCapture } from "../components/CameraCapture";
@@ -7,22 +7,19 @@ import { LeadForm } from "../components/LeadForm";
 import { PhotoCrop } from "../components/PhotoCrop";
 import { PhotoPicker } from "../components/PhotoPicker";
 import { PhotoReading } from "../components/PhotoReading";
-import { EMPTY_FIELDS, hasContactField, type LeadFields } from "../core/lead-fields";
-import { parseCardText } from "../core/ocr-parse";
+import { likelyEventId } from "../core/events";
+import { CONTACT_KEYS, EMPTY_FIELDS, hasContactField, type LeadFields } from "../core/lead-fields";
+import { fillBlanks, parseQrText, type QrContact } from "../core/qr-contact";
 import type { CardReading } from "../core/read-card";
-import { leadStore } from "../leads";
+import { eventStore, leadStore, titleOf } from "../leads";
 import { createThumbnail, withoutCard, type Photo } from "../photo";
-
-const CONTACT_KEYS: ReadonlyArray<keyof ContactFields> = [
-  "name",
-  "phone",
-  "email",
-  "company",
-  "website",
-];
 
 function countFoundFields(fields: LeadFields): number {
   return CONTACT_KEYS.filter((key) => fields[key].trim().length > 0).length;
+}
+
+function suggestedEventId(): string | null {
+  return likelyEventId(eventStore.list(), leadStore.list(), new Date());
 }
 
 export function ScanView() {
@@ -66,14 +63,22 @@ export function ScanView() {
     setPhoto(next);
   }
 
-  function reviewReading({ fields, located }: CardReading) {
+  function reviewReading(reading: CardReading | null, code: QrContact | null) {
     // The card that was cut out had no text, so the whole photo was read instead.
-    if (photo?.card && !located) {
+    if (reading && photo?.card && !reading.located) {
       const whole = withoutCard(photo);
       setPhoto(whole);
       setAdjustable((current) => current ?? whole);
     }
-    reviewFields(fields);
+    if (reading) reviewFields(code ? fillBlanks(reading.fields, code.fields) : reading.fields, code?.notes);
+    else if (code) reviewCode(code);
+  }
+
+  function reviewCode({ fields, notes }: QrContact) {
+    // The code was read, so the edges of the card do not matter.
+    setAdjustable(null);
+    setCameraOpen(false);
+    reviewFields(fields, notes);
   }
 
   function closeDraft() {
@@ -88,11 +93,11 @@ export function ScanView() {
     setPickerError("");
     setHint("");
     setFromScan(false);
-    setDraft(EMPTY_FIELDS);
+    setDraft({ ...EMPTY_FIELDS, eventId: suggestedEventId() });
   }
 
-  function reviewFields(fields: ContactFields) {
-    const next = { ...fields, notes: "" };
+  function reviewFields(fields: ContactFields, notes = "") {
+    const next = { ...EMPTY_FIELDS, ...fields, notes, eventId: suggestedEventId() };
     setStatus("");
     setFromScan(true);
     setHint(
@@ -103,12 +108,15 @@ export function ScanView() {
     setDraft(next);
   }
 
-  function save(fields: LeadFields) {
+  function save(fields: LeadFields, into: Lead | null) {
     const thumbnail = photo ? createThumbnail(photo) : undefined;
-    const lead = leadStore.add({ ...fields, thumbnail });
+    // If the chosen lead was deleted in another tab meanwhile, this becomes a new one.
+    const updated = into && leadStore.combine(into.id, { ...fields, thumbnail });
+    const lead = updated ?? leadStore.add({ ...fields, thumbnail });
     closeDraft();
     setCardText("");
     setPasting(false);
+    if (updated) return setStatus(`${titleOf(updated)} was updated.`);
     setStatus(
       photo && !lead.thumbnail
         ? "Lead saved on this device, without its photo because photo storage is full."
@@ -196,6 +204,7 @@ export function ScanView() {
     return (
       <CameraCapture
         onPhoto={showPhoto}
+        onQr={reviewCode}
         onCancel={() => setCameraOpen(false)}
       />
     );
@@ -222,7 +231,7 @@ export function ScanView() {
         <div>
           <h1>Scan</h1>
           <p className="mt-1.5 text-[0.9375rem] text-muted">
-            Cards and badges are read on this device and never uploaded.
+            Cards, badges and QR codes are read on this device and never uploaded.
           </p>
         </div>
       </div>
@@ -346,7 +355,7 @@ export function ScanView() {
             type="button"
             className="btn btn-primary w-full"
             disabled={!cardText.trim()}
-            onClick={() => reviewFields(parseCardText(cardText))}
+            onClick={() => reviewCode(parseQrText(cardText))}
           >
             Read text
             <Icon name="arrowRight" className="size-4" strokeWidth={2.2} />
@@ -374,7 +383,7 @@ function AdaptiveViewfinder() {
     <div className="viewfinder flex aspect-[16/10.4] items-center justify-center">
       <div className="absolute top-3.5 left-4 z-10 inline-flex items-center gap-1.5 rounded-full bg-white/10 px-2.5 py-1 text-[0.6875rem] font-bold tracking-[0.06em] text-[#e8ece0] uppercase backdrop-blur-sm">
         <span aria-hidden="true" className="size-1.5 rounded-full bg-lime-frame" />
-        Auto · Card &amp; Badge
+        Auto · Card, Badge, QR
       </div>
 
       <Brackets className="inset-4 top-11 sm:inset-5 sm:top-12" />
@@ -391,7 +400,7 @@ function AdaptiveViewfinder() {
         </span>
         <div className="space-y-0.5">
           <p className="font-heading text-[0.9375rem] font-extrabold text-[#f5f7f0]">
-            Frame a card or badge
+            Frame a card, badge or QR
           </p>
           <p className="text-[0.75rem] text-[#a5ac9a]">Auto-crops landscape or portrait</p>
         </div>

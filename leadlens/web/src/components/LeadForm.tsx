@@ -1,7 +1,14 @@
-import type { ContactFields } from "@leadlens/shared";
-import { useState, type FormEvent } from "react";
+import type { ContactFields, Lead, LeadStatus } from "@leadlens/shared";
+import { useState, type FormEvent, type ReactNode } from "react";
+import { findDuplicates, type Duplicate } from "../core/duplicates";
+import { sortEvents } from "../core/events";
 import { hasContactField, type LeadFields } from "../core/lead-fields";
+import { STATUS_LABELS, STATUSES } from "../core/lead-status";
+import { leadStore, useEvents } from "../leads";
+import { DuplicateNotice } from "./DuplicateNotice";
+import { EventDialog } from "./EventDialog";
 import { Icon } from "./Icon";
+import { NotesField } from "./NotesField";
 
 const FIELDS: ReadonlyArray<{
   key: keyof ContactFields;
@@ -19,17 +26,23 @@ const FIELDS: ReadonlyArray<{
 
 interface LeadFormProps {
   initial: LeadFields;
+  /** The saved lead that is being edited, if any. */
+  editing?: Lead;
   submitLabel: string;
   cancelLabel: string;
   /** Animates populated OCR fields into place and tags them until edited. */
   revealScanned?: boolean;
-  /** May throw when the browser refuses to store the lead. */
-  onSave: (fields: LeadFields) => void;
+  /**
+   * `into` is a saved lead of the same person that the user chose to add these details to.
+   * May throw when the browser refuses to store the lead.
+   */
+  onSave: (fields: LeadFields, into: Lead | null) => void;
   onCancel: () => void;
 }
 
 export function LeadForm({
   initial,
+  editing,
   submitLabel,
   cancelLabel,
   revealScanned = false,
@@ -47,34 +60,48 @@ export function LeadForm({
     return found;
   });
   const [error, setError] = useState("");
+  const [duplicates, setDuplicates] = useState<Duplicate[]>([]);
+  const [addingEvent, setAddingEvent] = useState(false);
+  const [posterDropped, setPosterDropped] = useState(false);
+  const events = useEvents();
 
-  function update(key: keyof LeadFields, value: string) {
-    setDraft((current) => ({ ...current, [key]: value }));
-    if (key !== "notes" && scanned.has(key)) {
-      setScanned((current) => {
-        const next = new Set(current);
-        next.delete(key);
-        return next;
-      });
-    }
-    if (error) setError("");
+  function change(edits: Partial<LeadFields>) {
+    setDraft((current) => ({ ...current, ...edits }));
+    setError("");
+    setDuplicates([]);
   }
 
-  function save(event: FormEvent) {
+  function changeContact(key: keyof ContactFields, value: string) {
+    change({ [key]: value });
+    if (!scanned.has(key)) return;
+    setScanned((current) => {
+      const next = new Set(current);
+      next.delete(key);
+      return next;
+    });
+  }
+
+  function submit(event: FormEvent) {
     event.preventDefault();
     if (!hasContactField(draft)) {
       setError("Fill in at least one contact field before saving.");
       return;
     }
+    const found = findDuplicates(leadStore.list(), draft, editing);
+    if (found.length > 0) setDuplicates(found);
+    else save(null);
+  }
+
+  function save(into: Lead | null) {
     try {
-      onSave(draft);
+      onSave(draft, into);
     } catch {
       setError("This lead could not be saved. Browser storage may be full or blocked.");
     }
   }
 
   return (
-    <form onSubmit={save} noValidate className="panel space-y-4">
+    <form onSubmit={submit} noValidate className="panel space-y-4">
       <div className="grid gap-4 sm:grid-cols-2">
         {FIELDS.map(({ key, label, type, placeholder }, index) => {
           const isPopulated = revealScanned && initial[key].trim().length > 0;
@@ -106,26 +133,66 @@ export function LeadForm({
                 placeholder={placeholder}
                 aria-invalid={Boolean(error && !hasContactField(draft))}
                 value={draft[key]}
-                onChange={(event) => update(key, event.target.value)}
+                onChange={(event) => changeContact(key, event.target.value)}
               />
             </label>
           );
         })}
       </div>
 
-      <label
-        className={`label ${revealScanned ? "field-materialize" : ""}`}
+      <NotesField
+        className={revealScanned ? "field-materialize" : ""}
         style={revealScanned ? { animationDelay: `${FIELDS.length * 65}ms` } : undefined}
-      >
-        Notes
-        <textarea
-          className="field mt-1.5 resize-none"
-          rows={3}
-          placeholder="Met at booth 14, send pricing..."
-          value={draft.notes}
-          onChange={(event) => update("notes", event.target.value)}
+        value={draft.notes}
+        onChange={(notes) => change({ notes })}
+      />
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        <SelectField
+          label="Status"
+          value={draft.status}
+          onChange={(value) => change({ status: value as LeadStatus })}
+        >
+          {STATUSES.map((status) => (
+            <option key={status} value={status}>
+              {STATUS_LABELS[status]}
+            </option>
+          ))}
+        </SelectField>
+        <SelectField
+          label="Event"
+          value={events.some(({ id }) => id === draft.eventId) ? draft.eventId! : ""}
+          onChange={(value) => {
+            if (value === NEW_EVENT) setAddingEvent(true);
+            else change({ eventId: value || null });
+          }}
+        >
+          <option value="">No event</option>
+          {sortEvents(events).map(({ id, name }) => (
+            <option key={id} value={id}>
+              {name}
+            </option>
+          ))}
+          <option value={NEW_EVENT}>New event...</option>
+        </SelectField>
+      </div>
+
+      {posterDropped && (
+        <p role="status" className="text-[0.8125rem] font-semibold text-warning">
+          The event was created without its poster because poster storage is full.
+        </p>
+      )}
+
+      {addingEvent && (
+        <EventDialog
+          onSaved={(event, dropped) => {
+            change({ eventId: event.id });
+            setPosterDropped(dropped);
+            setAddingEvent(false);
+          }}
+          onCancel={() => setAddingEvent(false)}
         />
-      </label>
+      )}
 
       {error && (
         <p
@@ -137,15 +204,58 @@ export function LeadForm({
         </p>
       )}
 
-      <div className="flex gap-3 pt-2">
-        <button type="submit" className="btn btn-primary flex-1">
-          <Icon name="check" className="size-4.5" strokeWidth={2.4} />
-          {submitLabel}
-        </button>
-        <button type="button" className="btn" onClick={onCancel}>
-          {cancelLabel}
-        </button>
-      </div>
+      {duplicates.length > 0 ? (
+        <DuplicateNotice
+          duplicates={duplicates}
+          draft={draft}
+          editing={Boolean(editing)}
+          onCombine={save}
+          onKeepBoth={() => save(null)}
+          onBack={() => setDuplicates([])}
+        />
+      ) : (
+        <div className="flex gap-3 pt-2">
+          <button type="submit" className="btn btn-primary flex-1">
+            <Icon name="check" className="size-4.5" strokeWidth={2.4} />
+            {submitLabel}
+          </button>
+          <button type="button" className="btn" onClick={onCancel}>
+            {cancelLabel}
+          </button>
+        </div>
+      )}
     </form>
+  );
+}
+
+/** Not an id: those are hexadecimal. */
+const NEW_EVENT = "new";
+
+interface SelectFieldProps {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  children: ReactNode;
+}
+
+function SelectField({ label, value, onChange, children }: SelectFieldProps) {
+  return (
+    <label className="label min-w-0">
+      {label}
+      <span className="relative mt-1.5 block">
+        <select
+          className="field field-select"
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+        >
+          {children}
+        </select>
+        <Icon
+          name="chevronDown"
+          className="pointer-events-none absolute top-1/2 right-4 size-4 -translate-y-1/2 text-muted"
+          strokeWidth={2.2}
+        />
+      </span>
+    </label>
   );
 }

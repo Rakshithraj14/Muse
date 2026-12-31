@@ -1,14 +1,20 @@
 import { useEffect, useRef, useState } from "react";
 import { PREPARING, type OcrProgress } from "../core/ocr-progress";
+import { isFullContact, type QrContact } from "../core/qr-contact";
 import type { CardReading } from "../core/read-card";
 import { readPhoto } from "../ocr";
 import type { Photo } from "../photo";
+import { readQr } from "../qr";
 import { Icon } from "./Icon";
 import { PhotoPicker } from "./PhotoPicker";
 
 interface PhotoReadingProps {
   photo: Photo;
-  onRead: (reading: CardReading) => void;
+  /**
+   * Called with what was printed, what a QR code held, or both. The print is null when the
+   * code was enough, or when only the code could be read.
+   */
+  onRead: (reading: CardReading | null, code: QrContact | null) => void;
   /** Given only when the card was not found, so cropping by hand may help. */
   onAdjust?: () => void;
   onRetake: () => void;
@@ -36,11 +42,18 @@ export function PhotoReading(props: PhotoReadingProps) {
     setError("");
     setPickerError("");
     setProgress(PREPARING);
+    const code = await readQr(photo.canvas).catch((reason: unknown) => {
+      console.warn("Looking for a QR code failed.", reason);
+      return null;
+    });
+    if (controller.signal.aborted) return;
+    if (code && isFullContact(code)) return onRead(null, code);
     try {
       const result = await readPhoto(photo, setProgress, controller.signal);
-      if (!controller.signal.aborted) onRead(result);
+      if (!controller.signal.aborted) onRead(result, code);
     } catch (reason) {
       if (controller.signal.aborted) return;
+      if (code) return onRead(null, code);
       console.error("Reading the photo failed.", reason);
       setProgress(null);
       setError(

@@ -3,7 +3,9 @@ import { cameraErrorMessage } from "../core/camera-error";
 import { focusContinuously, openSharpestStream, takeStill, type StillCamera } from "../core/camera";
 import { adaptiveCropRatio, centredCardRect, DEFAULT_CROP_SCALE } from "../core/crop";
 import type { Size } from "../core/image";
+import { isFullContact, type QrContact } from "../core/qr-contact";
 import { MAX_PHOTO_EDGE, photoFromFile, photoFromVideo, type Photo } from "../photo";
+import { readQr } from "../qr";
 import { CropFrame } from "./CropFrame";
 import { Icon } from "./Icon";
 import { PhotoPicker } from "./PhotoPicker";
@@ -11,16 +13,24 @@ import { PhotoPicker } from "./PhotoPicker";
 interface CameraCaptureProps {
   /** Called with a photo taken here or opened from a file. */
   onPhoto: (photo: Photo) => void;
+  /** Called with a QR code seen by the camera. */
+  onQr: (code: QrContact) => void;
   onCancel: () => void;
 }
 
-export function CameraCapture({ onPhoto, onCancel }: CameraCaptureProps) {
+const QR_PAUSE_MS = 250;
+/** Offline, the QR reader may not be downloaded yet; photos still work without it. */
+const MAX_QR_FAILURES = 3;
+
+export function CameraCapture({ onPhoto, onQr, onCancel }: CameraCaptureProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [attempt, setAttempt] = useState(0);
   // Replaced once the video reports its real size, and again when the phone is turned.
   const [frame, setFrame] = useState<Size>({ width: 4, height: 3 });
   const [ready, setReady] = useState(false);
   const [capturing, setCapturing] = useState(false);
+  /** A code that may only be the company's website, so using it is up to the user. */
+  const [code, setCode] = useState<QrContact | null>(null);
   const [error, setError] = useState("");
   const [pickerError, setPickerError] = useState("");
 
@@ -53,6 +63,33 @@ export function CameraCapture({ onPhoto, onCancel }: CameraCaptureProps) {
     };
   }, [attempt]);
 
+  useEffect(() => {
+    if (!ready || capturing) return;
+    let stopped = false;
+    let timer = 0;
+    let failures = 0;
+
+    async function look() {
+      try {
+        const found = videoRef.current && (await readQr(videoRef.current));
+        if (stopped) return;
+        if (found && isFullContact(found)) return onQr(found);
+        if (found) setCode(found);
+      } catch (reason) {
+        failures++;
+        console.warn("Looking for a QR code failed.", reason);
+      }
+      if (!stopped && failures < MAX_QR_FAILURES) timer = window.setTimeout(look, QR_PAUSE_MS);
+    }
+
+    void look();
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
+    // onQr only starts the next step, so a new function does not restart the search.
+  }, [ready, capturing]);
+
   async function capture() {
     const video = videoRef.current;
     if (!video || capturing) return;
@@ -80,6 +117,7 @@ export function CameraCapture({ onPhoto, onCancel }: CameraCaptureProps) {
     setError("");
     setPickerError("");
     setReady(false);
+    setCode(null);
     setAttempt((count) => count + 1);
   }
 
@@ -124,7 +162,7 @@ export function CameraCapture({ onPhoto, onCancel }: CameraCaptureProps) {
             {capturing
               ? "Hold steady."
               : ready
-                ? "Fill the frame with the card or badge. Sideways is fine."
+                ? "Fill the frame with the card or badge. QR codes are read by themselves."
                 : "Starting camera. Allow access if your browser asks."}
           </p>
         </div>
@@ -150,6 +188,21 @@ export function CameraCapture({ onPhoto, onCancel }: CameraCaptureProps) {
           </div>
         )}
       </CropFrame>
+      {code && (
+        <div
+          role="status"
+          className="fade flex items-center gap-3 rounded-[22px] border border-hairline bg-panel py-2.5 pr-2.5 pl-4"
+        >
+          <Icon name="qrCode" className="size-5 text-accent-text" strokeWidth={2} />
+          <p className="min-w-0 flex-1">
+            <span className="block text-[0.75rem] font-semibold text-muted">QR code</span>
+            <span className="block truncate text-[0.875rem] font-bold text-text">{previewOf(code)}</span>
+          </p>
+          <button type="button" className="btn min-h-11 px-4 text-sm" onClick={() => onQr(code)}>
+            Use code
+          </button>
+        </div>
+      )}
       <div className="flex gap-3">
         <button
           type="button"
@@ -166,6 +219,10 @@ export function CameraCapture({ onPhoto, onCancel }: CameraCaptureProps) {
       </div>
     </div>
   );
+}
+
+function previewOf({ fields, notes }: QrContact): string {
+  return fields.name || fields.phone || fields.email || fields.website || notes;
 }
 
 async function openRearCamera(): Promise<MediaStream> {

@@ -1,7 +1,8 @@
 import { locateCard } from "./core/card-locate";
 import { toPixels, type Rect } from "./core/crop";
+import { MAX_POSTER_LENGTH } from "./core/events";
 import { sharpness, toGray, toRgba, type GrayImage } from "./core/gray-image";
-import { encodeThumbnail, fitWithin, type Size } from "./core/image";
+import { encodeThumbnail, fitWithin, POSTER_STEPS, type Size } from "./core/image";
 
 /**
  * Long edge kept of a photo. A card that spans only a third of it still has the
@@ -81,6 +82,16 @@ export function canvasFromGray(image: GrayImage): HTMLCanvasElement {
 export function createThumbnail({ canvas, card }: Photo): string | undefined {
   return encodeThumbnail(card ?? canvas, (size, quality) =>
     draw(canvas, size, card).toDataURL("image/jpeg", quality),
+  );
+}
+
+/** The whole picture, small enough to keep with an event. Undefined if that is not possible. */
+export function createPoster({ canvas }: Photo): string | undefined {
+  return encodeThumbnail(
+    canvas,
+    (size, quality) => draw(canvas, size).toDataURL("image/jpeg", quality),
+    MAX_POSTER_LENGTH,
+    POSTER_STEPS,
   );
 }
 

@@ -1,27 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
+import { EMPTY_FIELDS } from "./lead-fields";
 import { LeadStore, PHOTO_BUDGET, type NewLead } from "./lead-store";
-
-function memoryStorage(): Storage {
-  const data = new Map<string, string>();
-  return {
-    get length() {
-      return data.size;
-    },
-    key: (index) => [...data.keys()][index] ?? null,
-    getItem: (key) => data.get(key) ?? null,
-    setItem: (key, value) => void data.set(key, value),
-    removeItem: (key) => void data.delete(key),
-    clear: () => data.clear(),
-  };
-}
+import { memoryStorage } from "./memory-storage";
 
 const input: NewLead = {
+  ...EMPTY_FIELDS,
   name: "Priya Sharma",
   phone: "+91 98450 12345",
   email: "priya@zenith.in",
   company: "Zenith",
-  website: "",
-  notes: "",
 };
 
 describe("LeadStore", () => {
@@ -110,5 +97,53 @@ describe("LeadStore", () => {
     };
     expect(() => store.add(input)).toThrow();
     expect(store.list()).toHaveLength(1);
+  });
+
+  it("gives leads from before statuses and events the defaults", () => {
+    const storage = memoryStorage();
+    const { status: _, eventId: __, ...old } = new LeadStore(memoryStorage()).add(input);
+    storage.setItem("leadlens.leads.v1", JSON.stringify([old, { ...old, id: "2", status: "odd" }]));
+    const leads = new LeadStore(storage).list();
+    expect(leads.map(({ status }) => status)).toEqual(["follow-up", "follow-up"]);
+    expect(leads.map(({ eventId }) => eventId)).toEqual([null, null]);
+  });
+
+  it("starts new leads at needs follow-up and changes only the status", () => {
+    const store = new LeadStore(memoryStorage());
+    const lead = store.add(input);
+    expect(lead.status).toBe("follow-up");
+    store.update(lead.id, { status: "connected" });
+    expect(store.list()[0]).toMatchObject({ ...input, status: "connected" });
+  });
+
+  it("combines into a saved lead without adding another", () => {
+    const store = new LeadStore(memoryStorage());
+    const saved = store.add(input);
+    const result = store.combine(saved.id, { ...input, website: "zenith.in", thumbnail: "photo" });
+    expect(store.list()).toEqual([result]);
+    expect(result).toMatchObject({ id: saved.id, website: "zenith.in", thumbnail: "photo" });
+  });
+
+  it("removes the lead that was combined into another", () => {
+    const store = new LeadStore(memoryStorage());
+    const kept = store.add({ ...input, thumbnail: "own photo" });
+    const other = store.add({ ...input, phone: "" });
+    store.combine(kept.id, { ...other, thumbnail: "other photo" }, other.id);
+    expect(store.list()).toMatchObject([{ id: kept.id, thumbnail: "own photo" }]);
+  });
+
+  it("combines nothing when the saved lead is gone", () => {
+    const store = new LeadStore(memoryStorage());
+    const lead = store.add(input);
+    expect(store.combine("gone", input, lead.id)).toBeNull();
+    expect(store.list()).toEqual([lead]);
+  });
+
+  it("takes leads out of a deleted event", () => {
+    const store = new LeadStore(memoryStorage());
+    store.add({ ...input, eventId: "a" });
+    store.add({ ...input, eventId: "b" });
+    store.leaveEvent("a");
+    expect(store.list().map(({ eventId }) => eventId)).toEqual(["b", null]);
   });
 });

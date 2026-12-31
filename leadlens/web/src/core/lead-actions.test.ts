@@ -1,0 +1,37 @@
+import type { Lead } from "@leadlens/shared";
+import { describe, expect, it } from "vitest";
+import { contactLinks, introMessage } from "./lead-actions";
+
+const lead = { name: "Dr. Meera Nair", phone: "98450 12345", email: "meera@northline.example" } as Lead;
+
+describe("introMessage", () => {
+  it("greets by first name and mentions the event", () => {
+    expect(introMessage("Dr. Meera Nair", "Textile Expo")).toMatch(/^Hi Meera, .* at Textile Expo\./);
+    expect(introMessage("A. Kumar")).toMatch(/^Hi A\. Kumar, it was great meeting you\./);
+    expect(introMessage("")).toMatch(/^Hi, /);
+  });
+});
+
+describe("contactLinks", () => {
+  it("builds each link", () => {
+    const links = contactLinks(lead, "R&D #1");
+    expect(links.whatsapp).toMatch(/^https:\/\/wa\.me\/919845012345\?text=Hi%20Meera/);
+    expect(new URL(links.whatsapp!).searchParams.get("text")).toContain("at R&D #1.");
+    expect(links.call).toBe("tel:9845012345");
+    expect(links.email).toBe("mailto:meera@northline.example");
+  });
+
+  it("dials the first number without its extension", () => {
+    expect(contactLinks({ ...lead, phone: "+91 80 4123 4567 ext 12" }).call).toBe("tel:+918041234567");
+  });
+
+  it("does not let an address add mail headers", () => {
+    const { email } = contactLinks({ ...lead, email: "a@b.example?bcc=x@y.example" });
+    expect(email).toBe("mailto:a@b.example%3Fbcc%3Dx@y.example");
+  });
+
+  it("leaves out what the lead lacks", () => {
+    expect(contactLinks({ ...lead, phone: "", email: "" })).toEqual({ whatsapp: null, call: null, email: null });
+    expect(contactLinks({ ...lead, phone: "(415) 555-0100" }).whatsapp).toBeNull();
+  });
+});
