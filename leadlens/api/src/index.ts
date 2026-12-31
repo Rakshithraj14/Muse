@@ -6,6 +6,7 @@ import { billingRoutes } from "./routes/billing";
 import { cardRoutes } from "./routes/cards";
 import { eventRoutes } from "./routes/events";
 import { healthRoutes } from "./routes/health";
+import { integrationRoutes } from "./routes/integrations";
 import { leadRoutes } from "./routes/leads";
 import { photoRoutes } from "./routes/photos";
 import { planRoutes } from "./routes/plans";
@@ -25,6 +26,7 @@ const routes: Route[] = [
   ...cardRoutes,
   ...sequenceRoutes,
   ...workspaceRoutes,
+  ...integrationRoutes,
 ];
 
 export default {
