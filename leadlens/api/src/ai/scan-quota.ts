@@ -1,13 +1,25 @@
-import type { ScanQuota } from "@leadlens/shared";
+import type { LeadScore, ScanQuota } from "@leadlens/shared";
 import { planAt } from "../billing/entitlement";
 import type { CardReading } from "./answer";
+
+export interface StoredLeadScore {
+  kind: "score_lead";
+  score: LeadScore;
+  profileHash: string;
+}
+
+export type StoredScanResult = CardReading | StoredLeadScore;
+
+export function isStoredLeadScore(value: StoredScanResult): value is StoredLeadScore {
+  return "kind" in value && value.kind === "score_lead";
+}
 
 /** Longer than a scan can take. A pending scan older than this was cut off. */
 const PENDING_MS = 90_000;
 
 export type Reservation =
   | { kind: "reserved"; quota: ScanQuota; startedAt: string }
-  | { kind: "done"; quota: ScanQuota; reading: CardReading }
+  | { kind: "done"; quota: ScanQuota; reading: StoredScanResult }
   | { kind: "pending" }
   | { kind: "limit"; quota: ScanQuota };
 
@@ -54,7 +66,7 @@ export async function reserveScan(db: D1Database, userId: string, id: string): P
   const row = state!.results[0]!;
   const quota = { used: row.used, limit: row.quota, resetsAt: startOfNextMonth(now) };
   if (added!.results.length > 0) return { kind: "reserved", quota, startedAt };
-  if (row.status === "done") return { kind: "done", quota, reading: JSON.parse(row.result!) as CardReading };
+  if (row.status === "done") return { kind: "done", quota, reading: JSON.parse(row.result!) as StoredScanResult };
   if (row.status === "pending" && row.started_at! > oldest) return { kind: "pending" };
   return { kind: "limit", quota };
 }
@@ -68,7 +80,7 @@ export async function settleScan(
   userId: string,
   id: string,
   startedAt: string,
-  reading: CardReading | null,
+  reading: StoredScanResult | null,
 ): Promise<void> {
   await db
     .prepare(

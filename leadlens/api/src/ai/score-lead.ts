@@ -1,0 +1,128 @@
+import type { AiScoreLead, ContactFields, ScanQuota, User } from "@leadlens/shared";
+import { companyProfileFingerprint } from "@leadlens/shared/schemas";
+import { HttpError } from "../http";
+import type { Env } from "../router";
+import { checkLeadScore } from "./answer";
+import { findProfile } from "./company-profile";
+import { leadScorer, ProviderError, type LeadScorer } from "./provider";
+import {
+  getScanQuota,
+  isStoredLeadScore,
+  reserveScan,
+  settleScan,
+  type StoredLeadScore,
+} from "./scan-quota";
+
+const FALLBACK = "This request was not counted.";
+
+function newScanId(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * Scores an existing lead against the user's saved company profile using the GPUNET scoring model.
+ * Shares the monthly AI scan quota with `POST /ai/scan`; only a usable score counts as 1 scan.
+ */
+export async function scoreLead(
+  env: Env,
+  user: User,
+  input: { id?: string } & ContactFields,
+): Promise<AiScoreLead> {
+  const quota = await getScanQuota(env.DB, user.id);
+  if (quota.limit === 0) throw limitReached(quota);
+
+  const profile = await findProfile(env.DB, user.id);
+  if (!profile) {
+    throw new HttpError(
+      422,
+      "profile_required",
+      `Save your company profile in Settings before scoring leads. ${FALLBACK}`,
+    );
+  }
+
+  const scoreWithAi = leadScorer(env);
+  if (!scoreWithAi) {
+    console.error("AI lead scoring is off: set GPUNET_API_KEY.");
+    throw new HttpError(503, "ai_unavailable", `AI scoring is not available right now. ${FALLBACK}`);
+  }
+
+  const id = input.id ?? newScanId();
+  const reservation = await reserveScan(env.DB, user.id, id);
+  if (reservation.kind === "limit") throw limitReached(reservation.quota);
+  if (reservation.kind === "pending") {
+    throw new HttpError(409, "scan_running", "This lead is already being scored.", {}, { "Retry-After": "3" });
+  }
+  if (reservation.kind === "done") {
+    if (!isStoredLeadScore(reservation.reading)) {
+      throw new HttpError(409, "id_conflict", "This request ID was already used for another operation.");
+    }
+    return {
+      id,
+      score: reservation.reading.score,
+      profileHash: reservation.reading.profileHash,
+      quota: reservation.quota,
+    };
+  }
+
+  const settle = async (result: StoredLeadScore | null) => {
+    try {
+      await settleScan(env.DB, user.id, id, reservation.startedAt, result);
+    } catch (error) {
+      // Return the score to the user even if D1 blips; the pending row expires on its own.
+      console.error("A lead score could not be settled.", error);
+    }
+  };
+
+  const contact: ContactFields = {
+    name: input.name,
+    phone: input.phone,
+    email: input.email,
+    company: input.company,
+    website: input.website,
+  };
+  const profileHash = companyProfileFingerprint(profile);
+
+  try {
+    const score = checkLeadScore(await ask(scoreWithAi, contact, profile));
+    if (!score) {
+      throw new HttpError(502, "ai_bad_answer", `The AI's answer could not be used. ${FALLBACK}`);
+    }
+    await settle({ kind: "score_lead", score, profileHash });
+    return { id, score, profileHash, quota: reservation.quota };
+  } catch (error) {
+    await settle(null);
+    throw error;
+  }
+}
+
+async function ask(
+  scoreWithAi: LeadScorer,
+  contact: ContactFields,
+  profile: Parameters<LeadScorer>[1],
+): Promise<unknown> {
+  try {
+    return await scoreWithAi(contact, profile);
+  } catch (error) {
+    if (!(error instanceof ProviderError)) throw error;
+    console.error(`AI lead scoring failed (${error.kind}).`, error);
+    if (error.kind === "refused") {
+      throw new HttpError(422, "lead_refused", `The AI could not score this lead. ${FALLBACK}`);
+    }
+    if (error.kind === "auth") {
+      throw new HttpError(503, "ai_unavailable", `AI scoring is not available right now. ${FALLBACK}`);
+    }
+    const [code, message] =
+      error.kind === "timeout"
+        ? ["ai_timeout", "AI scoring took too long."]
+        : ["ai_unavailable", "AI scoring is not available right now."];
+    throw new HttpError(503, code!, `${message} ${FALLBACK}`, {}, { "Retry-After": "30" });
+  }
+}
+
+function limitReached(quota: ScanQuota): HttpError {
+  return quota.limit === 0
+    ? new HttpError(402, "plan_required", "AI lead scoring is part of the paid plans.", { quota })
+    : new HttpError(402, "scan_limit_reached", `All ${quota.limit} AI scans of this month are used.`, { quota });
+}

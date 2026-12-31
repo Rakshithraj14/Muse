@@ -1,4 +1,4 @@
-import type { CompanyProfile } from "@leadlens/shared";
+import type { CompanyProfile, ContactFields } from "@leadlens/shared";
 import type { Env } from "../router";
 import { geminiReader } from "./gemini";
 import {
@@ -6,6 +6,7 @@ import {
   DEFAULT_GPUNET_SCORING_MODEL,
   DEFAULT_GPUNET_VISION_MODEL,
   gpunetCompanyProfiler,
+  gpunetLeadScorer,
   gpunetReader,
 } from "./gpunet";
 
@@ -20,6 +21,12 @@ export interface CardImage {
  * be anything: `scan.ts` checks it. Throws a ProviderError if there is no answer.
  */
 export type CardReader = (image: CardImage, profile: CompanyProfile | null) => Promise<unknown>;
+
+/**
+ * Asks the GPUNET scoring model to score an existing lead against the seller's profile.
+ * Returns the model's raw JSON answer, which `score-lead.ts` validates with Zod.
+ */
+export type LeadScorer = (contact: ContactFields, profile: CompanyProfile) => Promise<unknown>;
 
 export interface CompanyProfileContext {
   websiteUrl?: string;
@@ -87,6 +94,22 @@ export function cardReader(env: Env): CardReader | null {
   }
 
   return makeGpunet() ?? makeGemini();
+}
+
+/** GPUNET scoring model scorer for existing leads, or null if not configured. */
+export function leadScorer(env: Env): LeadScorer | null {
+  const choice = env.AI_PROVIDER?.trim().toLowerCase();
+  if (choice && choice !== "gpunet") {
+    console.error(`AI lead scoring is off: AI_PROVIDER "${choice}" is not "gpunet".`);
+    return null;
+  }
+  const gpunetKey = env.GPUNET_API_KEY?.trim();
+  if (!gpunetKey) return null;
+  return gpunetLeadScorer({
+    apiKey: gpunetKey,
+    baseUrl: env.GPUNET_BASE_URL?.trim() || DEFAULT_GPUNET_BASE_URL,
+    scoringModel: env.GPUNET_SCORING_MODEL?.trim() || DEFAULT_GPUNET_SCORING_MODEL,
+  });
 }
 
 /** GPUNET scoring model fetcher for company profile drafts, or null if not configured. */

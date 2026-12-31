@@ -23,6 +23,14 @@ const answerSchema = z.object({
     .nullish(),
 });
 
+const scoreOnlySchema = z.object({
+  score: z.object({
+    points: z.number().min(0).max(100),
+    why: text(1000).min(1),
+    pitch: text(1000).min(1),
+  }),
+});
+
 export interface CardReading {
   contact: ContactFields;
   /** Fields that were read but make no sense, so they were left empty. */
@@ -52,6 +60,21 @@ export function checkAnswer(answer: unknown, wantsScore: boolean): CardReading |
   }
   const points = Math.round(score.points);
   return { contact, unclear, score: { rating: ratingOf(points), points, why: score.why, pitch: score.pitch } };
+}
+
+/** Validates a standalone `{ score: { points, why, pitch } }` answer. Null if unusable. */
+export function checkLeadScore(answer: unknown): LeadScore | null {
+  const result = scoreOnlySchema.safeParse(answer);
+  if (!result.success) {
+    console.warn(
+      "AI score answer refused:",
+      result.error.issues.map(({ path, code }) => `${path.join(".")} ${code}`).join(", "),
+    );
+    return null;
+  }
+  const { score } = result.data;
+  const points = Math.round(score.points);
+  return { rating: ratingOf(points), points, why: score.why, pitch: score.pitch };
 }
 
 const PLAUSIBLE = {

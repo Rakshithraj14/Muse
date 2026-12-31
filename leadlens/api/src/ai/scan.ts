@@ -4,7 +4,7 @@ import type { Env } from "../router";
 import { checkAnswer, type CardReading } from "./answer";
 import { findProfile } from "./company-profile";
 import { cardReader, ProviderError, type CardImage, type CardReader } from "./provider";
-import { reserveScan, settleScan } from "./scan-quota";
+import { isStoredLeadScore, reserveScan, settleScan } from "./scan-quota";
 
 const FALLBACK = "The details read on your device are still there to check and save. This scan was not counted.";
 
@@ -25,7 +25,12 @@ export async function scanCard(
   if (reservation.kind === "pending") {
     throw new HttpError(409, "scan_running", "This card is already being read.", {}, { "Retry-After": "3" });
   }
-  if (reservation.kind === "done") return { id, ...reservation.reading, quota: reservation.quota };
+  if (reservation.kind === "done") {
+    if (isStoredLeadScore(reservation.reading)) {
+      throw new HttpError(409, "id_conflict", "This scan ID was already used for another operation.");
+    }
+    return { id, ...reservation.reading, quota: reservation.quota };
+  }
 
   const settle = async (reading: CardReading | null) => {
     try {

@@ -8,7 +8,7 @@ import {
   VISION_INSTRUCTIONS,
   visionRequestText,
 } from "./prompt";
-import { ProviderError, type CardReader, type CompanyProfileFetcher } from "./provider";
+import { ProviderError, type CardReader, type CompanyProfileFetcher, type LeadScorer } from "./provider";
 
 export const DEFAULT_GPUNET_BASE_URL = "https://ai.gpunet.dev/api/v1";
 export const DEFAULT_GPUNET_VISION_MODEL = "z.ai/glm-5v-turbo";
@@ -155,6 +155,27 @@ export function gpunetReader({
         ? (scoringAnswer as { score: unknown }).score
         : undefined;
     return { contact, score };
+  };
+}
+
+export function gpunetLeadScorer({
+  apiKey,
+  baseUrl = DEFAULT_GPUNET_BASE_URL,
+  scoringModel = DEFAULT_GPUNET_SCORING_MODEL,
+  timeoutMs = TIMEOUT_MS,
+}: Omit<GpunetOptions, "visionModel">): LeadScorer {
+  const { complete } = makeGpunetClient({ apiKey, baseUrl, timeoutMs });
+
+  return async (contact, profile) => {
+    return complete(
+      scoringModel,
+      [
+        { role: "system", content: SCORING_INSTRUCTIONS },
+        { role: "user", content: scoringRequestText({ ...contact }, profile) },
+      ],
+      Date.now() + timeoutMs,
+      "scoring",
+    );
   };
 }
 
