@@ -13,20 +13,15 @@ port = 8787
 # OAuth client id of the web app, from the Google Cloud console. Not a secret.
 GOOGLE_CLIENT_ID = "455171984594-8eavm5jo42753sbn9d8iqmu8og590f3a.apps.googleusercontent.com"
 # Web origins that may call the API, separated by commas, e.g. "https://app.example.com".
-ALLOWED_ORIGINS = ""
+ALLOWED_ORIGINS = "https://leadlens-app.leadlens-ravana.workers.dev"
 
 [[d1_databases]]
 binding = "DB"
 database_name = "leadlens"
 # Printed by `wrangler d1 create leadlens`.
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "56bbad7c-016c-48ea-bed3-a283c4304b26"
 migrations_dir = "migrations"
 
-[[r2_buckets]]
-# Card photos and event posters. Not used by the API yet.
-binding = "PHOTOS"
-# Create it with `wrangler r2 bucket create leadlens-photos`, or put the real name here.
-bucket_name = "leadlens-photos"
 
 # Secrets never go in this file. They are set in `.dev.vars` locally (git-ignored) and with
 # `wrangler secret put <name>` when deployed. `.dev.vars.example` lists them.
