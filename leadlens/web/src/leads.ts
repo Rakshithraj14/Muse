@@ -3,7 +3,8 @@ import { useSyncExternalStore } from "react";
 import { leadsToCsv } from "./core/csv";
 import { EventStore } from "./core/events";
 import { LeadStore } from "./core/lead-store";
-import { leadToVcard, vcardFileName } from "./core/vcard";
+import { toVcard, vcardFileName } from "./core/vcard";
+import { download } from "./download";
 import { browserStorage } from "./storage";
 
 export const leadStore = new LeadStore(browserStorage);
@@ -45,15 +46,6 @@ export function downloadCsv(leads: readonly Lead[], events: readonly LeadEvent[]
 
 /** Phones offer to add the downloaded file to the contacts. */
 export function downloadVcard(lead: Lead): void {
-  const blob = new Blob([leadToVcard(lead)], { type: "text/vcard;charset=utf-8" });
+  const blob = new Blob([toVcard(lead)], { type: "text/vcard;charset=utf-8" });
   download(blob, vcardFileName(titleOf(lead)));
-}
-
-function download(blob: Blob, name: string): void {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = name;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

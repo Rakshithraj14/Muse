@@ -1,10 +1,16 @@
-import type { Lead } from "@leadlens/shared";
+import type { ContactFields } from "@leadlens/shared";
 
 const MAX_LINE_BYTES = 75;
 
+interface VcardFields extends ContactFields {
+  title?: string;
+  location?: string;
+  notes?: string;
+}
+
 /** A contact file that phones and mail apps open. Version 3.0, which all of them read. */
-export function leadToVcard(lead: Lead): string {
-  const { name, phone, email, company, website, notes } = lead;
+export function toVcard(contact: VcardFields): string {
+  const { name, title, phone, email, company, website, location, notes = "" } = contact;
   const words = name.split(/\s+/).filter(Boolean);
   const family = words.length > 1 ? words.pop()! : "";
   const lines = [
@@ -13,13 +19,15 @@ export function leadToVcard(lead: Lead): string {
     `N:${escapeText(family)};${escapeText(words.join(" "))};;;`,
     `FN:${escapeText(name || company || email || phone || website)}`,
     company && `ORG:${escapeText(company)}`,
+    title && `TITLE:${escapeText(title)}`,
     phone && `TEL;TYPE=CELL:${escapeText(phone)}`,
     email && `EMAIL;TYPE=INTERNET:${escapeText(email)}`,
     website && `URL:${escapeText(/^[a-z]+:\/\//i.test(website) ? website : `https://${website}`)}`,
+    location && `ADR;TYPE=WORK:;;${escapeText(location)};;;;`,
     notes && `NOTE:${escapeText(notes)}`,
     "END:VCARD",
   ];
-  return lines.filter(Boolean).map((line) => `${fold(line)}\r\n`).join("");
+  return lines.flatMap((line) => (line ? `${fold(line)}\r\n` : [])).join("");
 }
 
 export function vcardFileName(title: string): string {
