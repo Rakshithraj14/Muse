@@ -39,7 +39,6 @@ export interface TeamStatus {
 }
 
 interface Saved {
-  userId: string;
   active: { id: string; name: string } | null;
   outbox: Array<{ workspaceId: string; leadId: string }>;
   keptApart: string[];
@@ -50,19 +49,28 @@ interface Options {
   api: ApiClient;
   /** The signed-in user, or null. */
   session: () => { token: string; userId: string } | null;
+  /** Also set once the session has run out by itself, so that scans still get noted for the team. */
+  accountId: () => string | null;
   /** Whether a lead is still on this device. */
   hasLead: (id: string) => boolean;
   /** The API no longer accepts the session. */
   onSignedOut: () => void;
+  /** Leads of this user got a new version in the account, which the sync has to know. */
+  onLeadsChanged: () => void;
 }
 
 /** The user signed out, or someone else signed in, while a request was on its way. */
 class TeamStopped extends Error {}
 
-const isSaved = (value: unknown) => {
-  const saved = value as Saved | null;
-  return typeof saved?.userId === "string" && Array.isArray(saved.outbox) && Array.isArray(saved.keptApart);
-};
+/** By user id, as several people may use one browser. */
+type SavedByUser = Record<string, Saved>;
+
+const isSaved = (value: unknown) =>
+  typeof value === "object" &&
+  value !== null &&
+  Object.values(value as SavedByUser).every(
+    (saved) => Array.isArray(saved?.outbox) && Array.isArray(saved.keptApart),
+  );
 
 /**
  * The teams of the signed-in user. Only the choice of workspace and what still has to be
@@ -70,7 +78,7 @@ const isSaved = (value: unknown) => {
  */
 export class TeamStore {
   readonly #options: Options;
-  readonly #saved: StoredValue<Saved>;
+  readonly #saved: StoredValue<SavedByUser>;
   readonly #listeners = new Set<() => void>();
   #token: string | null = null;
   /** The session that workspaces were asked for. */
@@ -85,7 +93,7 @@ export class TeamStore {
 
   constructor(options: Options) {
     this.#options = options;
-    this.#saved = new StoredValue<Saved>(options.storage, "leadlens.team.v1", isSaved);
+    this.#saved = new StoredValue<SavedByUser>(options.storage, "leadlens.team.v1", isSaved);
     this.#saved.subscribe(() => this.#changed());
   }
 
@@ -137,6 +145,8 @@ export class TeamStore {
     if (!this.#token) return;
     this.#refreshedFor = this.#token;
     const load = ++this.#refreshes;
+    const before = this.#mine();
+    const known = new Set([before?.active?.id, ...(before?.outbox ?? []).map(({ workspaceId }) => workspaceId)]);
     this.#set({ phase: "loading" });
     try {
       const [workspaces, invitations] = await this.#call((api, token) =>
@@ -144,7 +154,7 @@ export class TeamStore {
       );
       if (load !== this.#refreshes) return;
       this.#set({ workspaces, invitations, isOff: false, phase: "ready" });
-      this.#checkAccess(workspaces);
+      this.#checkAccess(workspaces, known);
     } catch (error) {
       if (error instanceof TeamStopped || load !== this.#refreshes) return;
       if (error instanceof ApiError && error.code === "feature_disabled") {
@@ -159,6 +169,10 @@ export class TeamStore {
     await this.#load("leads", "leadsPhase", () => ++this.#leadLoads, () => this.#leadLoads, (api, token, id) =>
       api.listWorkspaceLeads(token, id),
     );
+    // Somebody has joined since the members were loaded, or has left.
+    const { leads, workspace } = this.getStatus();
+    const members = new Set(workspace?.members.map(({ userId }) => userId));
+    if (workspace && leads?.some(({ scannedBy }) => scannedBy && !members.has(scannedBy))) await this.refresh();
   }
 
   /** Only for owners and managers. Never throws. */
@@ -179,17 +193,17 @@ export class TeamStore {
     ]);
   }
 
-  /** Null for the personal space. Throws if the browser refuses to remember it. */
+  /** Null for the personal space, also possible once the session has run out. Throws if the browser refuses to remember it. */
   select(workspaceId: string | null): void {
-    const session = this.#options.session();
-    if (!session) return;
+    const before = this.#mine()?.active ?? null;
     const workspace = this.#loaded.workspaces?.find(({ id }) => id === workspaceId);
     const active = workspace ? { id: workspace.id, name: workspace.name } : null;
-    const before = this.#mine()?.active ?? null;
-    if (active?.id === before?.id) {
+    if (workspaceId === (before?.id ?? null)) {
       if (this.#loaded.lostAccessTo) this.#set({ lostAccessTo: null });
       return;
     }
+    // Not loaded, so nobody could have chosen it.
+    if (workspaceId && !active) return;
     this.#forgetLeads();
     this.#set({ lostAccessTo: null });
     this.#save((saved) => (saved.active = active));
@@ -257,10 +271,12 @@ export class TeamStore {
 
   async unshare({ scannedBy, id: leadId }: WorkspaceLead): Promise<void> {
     await this.#act((api, token, id) => api.unshareLead(token, id, scannedBy ?? "", leadId), () => this.loadLeads());
+    this.#options.onLeadsChanged();
   }
 
   async merge(merge: WorkspaceMergeInput): Promise<void> {
     await this.#act((api, token, id) => api.mergeLeads(token, id, merge), () => this.loadLeads());
+    this.#options.onLeadsChanged();
   }
 
   keepApart(key: string): void {
@@ -271,12 +287,15 @@ export class TeamStore {
     this.#set({ notice: "", lostAccessTo: null });
   }
 
+  /** The workspace that scans go to. Also known once the session has run out. */
+  destination = (): { id: string; name: string } | null => (this.#loaded.isOff ? null : (this.#mine()?.active ?? null));
+
   /**
    * Notes leads of this device for sharing with the workspace in use, then sends them. What
    * cannot be sent now stays noted. Throws if the browser refuses to store that.
    */
   share(leadIds: readonly string[]): void {
-    const { active } = this.getStatus();
+    const active = this.destination();
     if (!active) return;
     this.#save((saved) => {
       const isNoted = (id: string) => saved.outbox.some((item) => item.workspaceId === active.id && item.leadId === id);
@@ -307,6 +326,7 @@ export class TeamStore {
 
   async #drain(): Promise<void> {
     this.#followSession();
+    if (!this.#token || this.#loaded.isOff) return;
     let hasShared = false;
     try {
       for (const item of this.#mine()?.outbox ?? []) {
@@ -334,12 +354,15 @@ export class TeamStore {
           else if (error.code === "already_merged") done();
           else if (error.code === "shared_elsewhere") {
             done();
-            this.#set({ notice: "A lead was not shared, because it already belongs to another team." });
+            this.#set({ notice: "Some leads were not shared, because they already belong to another team. That is also so if you have left it." });
           } else throw error;
         }
       }
     } finally {
-      if (hasShared) void this.loadLeads();
+      if (hasShared) {
+        this.#options.onLeadsChanged();
+        void this.loadLeads();
+      }
     }
   }
 
@@ -394,13 +417,15 @@ export class TeamStore {
     }
   }
 
-  #checkAccess(workspaces: WorkspaceDetail[]): void {
+  /** `known` are the workspaces in use when the list was asked for. Another tab may have joined one since. */
+  #checkAccess(workspaces: WorkspaceDetail[], known: ReadonlySet<string | undefined>): void {
     const saved = this.#mine();
     if (!saved) return;
     const { active } = saved;
-    const isIn = (id: string) => workspaces.some((workspace) => workspace.id === id);
-    for (const { workspaceId } of saved.outbox) if (!isIn(workspaceId)) this.#dropWorkspace(workspaceId);
-    if (!active || isIn(active.id)) return;
+    const isLost = (id: string) => known.has(id) && !workspaces.some((workspace) => workspace.id === id);
+    for (const { workspaceId } of saved.outbox) if (isLost(workspaceId)) this.#dropWorkspace(workspaceId);
+    if (active && !known.has(active.id) && !workspaces.some(({ id }) => id === active.id)) void this.refresh();
+    if (!active || !isLost(active.id)) return;
     this.#dropWorkspace(active.id);
     this.#set({ lostAccessTo: active.name });
   }
@@ -437,18 +462,18 @@ export class TeamStore {
     }
   }
 
-  /** What is stored for the signed-in user. Of anyone else, it counts as nothing. */
+  /** What is stored for the user of this account, and for nobody else. */
   #mine(): Saved | null {
-    const saved = this.#saved.get();
-    return saved && saved.userId === this.#options.session()?.userId ? saved : null;
+    const id = this.#options.accountId();
+    return (id && this.#saved.get()?.[id]) || null;
   }
 
   #save(edit: (saved: Saved) => void): void {
-    const session = this.#options.session();
-    if (!session) return;
-    const saved = structuredClone(this.#mine()) ?? { userId: session.userId, active: null, outbox: [], keptApart: [] };
+    const id = this.#options.accountId();
+    if (!id) return;
+    const saved = structuredClone(this.#mine()) ?? { active: null, outbox: [], keptApart: [] };
     edit(saved);
-    this.#saved.set(saved);
+    this.#saved.set({ ...this.#saved.get(), [id]: saved });
   }
 
   /** Nothing loaded for one session may be shown in another. */

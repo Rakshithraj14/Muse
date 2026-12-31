@@ -29,24 +29,31 @@ async function person(sub: string, storage = memoryStorage()) {
   const { id, send } = await api.signIn(sub);
   let session: { token: string; userId: string } | null = { token: (await createSession(id, api.env)).token, userId: id };
   const leads = new Set<string>();
+  let account = id;
   const onSignedOut = vi.fn();
+  const onLeadsChanged = vi.fn();
   const open = () =>
     new TeamStore({
       storage,
       api: new ApiClient("https://api.example.com", fakeFetch),
       session: () => session,
+      accountId: () => account,
       hasLead: (lead) => leads.has(lead),
       onSignedOut,
+      onLeadsChanged,
     });
   return {
-    id, send, storage, open, onSignedOut, leads,
+    id, send, storage, open, onSignedOut, onLeadsChanged, leads,
     store: open(),
     /** Saves a lead on the device, and in the account unless it is still waiting for the sync. */
     async scan(lead: string, isSynced = true) {
       leads.add(lead);
       if (isSynced) await send("POST", "/leads", leadInput(lead));
     },
-    use: (next: typeof session) => (session = next),
+    use(next: typeof session) {
+      session = next;
+      if (next) account = next.userId;
+    },
   };
 }
 type Person = Awaited<ReturnType<typeof person>>;
@@ -240,7 +247,88 @@ describe("offline", () => {
   });
 });
 
+describe("a session that has run out", () => {
+  it("still notes scans for the team, and sends them after signing in again", async () => {
+    const { rep } = await pair();
+    const token = (await createSession(rep.id, api.env)).token;
+    rep.use(null);
+    expect(rep.store.getStatus().isAvailable).toBe(false);
+    expect(rep.store.destination()?.name).toBe("Expo");
+    await rep.scan(idOf(1));
+    rep.store.share([idOf(1)]);
+    await rep.store.drain();
+    rep.use({ token, userId: rep.id });
+    await rep.store.drain();
+    expect(rep.store.getStatus().waiting).toEqual([]);
+    // Sharing gave the lead a new version, which the sync has to fetch.
+    expect(rep.onLeadsChanged).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("where scans go", () => {
+  it("can be the personal space again after the session has run out", async () => {
+    const { rep } = await pair();
+    rep.use(null);
+    rep.store.select(null);
+    expect(rep.store.destination()).toBeNull();
+    rep.store.share([idOf(1)]);
+    expect(rep.storage.getItem("leadlens.team.v1")).toContain('"outbox":[]');
+  });
+
+  it("is personal while the API has teams switched off, and the team again after", async () => {
+    const { rep } = await pair();
+    api.env.WORKSPACES_ENABLED = "false";
+    await rep.store.refresh();
+    expect(rep.store.destination()).toBeNull();
+    rep.store.share([idOf(1)]);
+    requests = [];
+    await rep.store.drain();
+    expect(requests).toEqual([]);
+    api.env.WORKSPACES_ENABLED = "true";
+    await rep.store.refresh();
+    expect(rep.store.getStatus()).toMatchObject({ active: { name: "Expo" }, waiting: [] });
+  });
+
+  it("stays the team when it is chosen again before the list has loaded", async () => {
+    const { owner, rep } = await pair();
+    before = offline;
+    const restarted = rep.open();
+    await restarted.refresh();
+    restarted.select(teamId(owner));
+    expect(restarted.destination()?.name).toBe("Expo");
+  });
+});
+
+describe("somebody who has just joined", () => {
+  it("is known as a member as soon as their leads show", async () => {
+    const { owner } = await pair();
+    const late = await person("late");
+    await owner.store.invite("late@example.com", "member");
+    await late.store.refresh();
+    await late.store.acceptInvitation(teamId(owner));
+    await late.scan(idOf(1));
+    late.store.share([idOf(1)]);
+    await late.store.drain();
+    expect(owner.store.getStatus().workspace?.members.map(({ userId }) => userId)).not.toContain(late.id);
+    await owner.store.loadLeads();
+    expect(owner.store.getStatus().workspace?.members.map(({ userId }) => userId)).toContain(late.id);
+  });
+});
+
 describe("two sessions", () => {
+  it("of two people on one device keep what each still has to share", async () => {
+    const { owner, rep } = await pair();
+    await rep.scan(idOf(1), false);
+    rep.store.share([idOf(1)]);
+    await rep.store.drain();
+    rep.use({ token: (await createSession(owner.id, api.env)).token, userId: owner.id });
+    await rep.store.refresh();
+    rep.store.select(teamId(owner));
+    expect(rep.store.getStatus().waiting).toEqual([]);
+    rep.use({ token: (await createSession(rep.id, api.env)).token, userId: rep.id });
+    expect(rep.store.getStatus()).toMatchObject({ waiting: [idOf(1)], active: { name: "Expo" } });
+  });
+
   it("never show or send what belongs to the other person", async () => {
     const { owner, rep } = await pair();
     await owner.scan(idOf(1), false);
@@ -270,6 +358,27 @@ describe("two sessions", () => {
 });
 
 describe("another tab", () => {
+  it("joining a team while an older list is on its way loses neither the team nor its leads", async () => {
+    const { owner } = await pair();
+    const late = await person("late");
+    await owner.store.invite("late@example.com", "member");
+    const tab = late.open();
+    let release = nothing;
+    after = (request) =>
+      request === "GET /workspaces" && release === nothing
+        ? new Promise<void>((resolve) => (release = resolve))
+        : undefined;
+    const slow = late.store.refresh();
+    await vi.waitFor(() => expect(release).not.toBe(nothing));
+    await tab.acceptInvitation(teamId(owner));
+    await late.scan(idOf(1), false);
+    tab.share([idOf(1)]);
+    release();
+    await slow;
+    await vi.waitFor(() => expect(late.store.getStatus().workspace?.name).toBe("Expo"));
+    expect(late.store.getStatus()).toMatchObject({ lostAccessTo: null, waiting: [idOf(1)] });
+  });
+
   it("switching the workspace does not leave the old leads under the new name", async () => {
     const { owner } = await pair();
     await owner.scan(idOf(1));

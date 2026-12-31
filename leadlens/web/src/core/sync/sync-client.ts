@@ -11,6 +11,8 @@ import { newSyncData, openSyncState, type Conflict, type SyncState } from "./syn
 export interface SyncStatus {
   /** Null when signed out. */
   user: User | null;
+  /** Whose session ended by itself, or who is signed in. Null after signing out. */
+  accountId: string | null;
   /** Whose records are on this device, also while signed out. */
   ownerEmail: string | null;
   /** The session ended by itself, so new leads are no longer saved in the account. */
@@ -94,6 +96,7 @@ export class SyncClient {
       const data = this.#state.get();
       this.#status = {
         user,
+        accountId: user?.id ?? (data && !data.signedOut ? data.userId : null),
         ownerEmail: data?.email ?? null,
         hasLapsed: !user && data !== null && !data.signedOut,
         phase: user ? this.#phase : "idle",

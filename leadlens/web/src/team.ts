@@ -16,9 +16,11 @@ function startTeam(client: NonNullable<typeof sync>): TeamStore {
       const token = client.getToken();
       return user && token ? { token, userId: user.id } : null;
     },
+    accountId: () => client.getStatus().accountId,
     hasLead: (id) => leadStore.list().some((lead) => lead.id === id),
     // Notices that the session is no longer accepted, and asks to sign in again.
     onSignedOut: () => client.syncNow(),
+    onLeadsChanged: () => client.syncNow(),
   });
   let lastSyncedAt: number | null = null;
   client.subscribe(() => {
@@ -45,6 +47,11 @@ const noChanges = () => () => {};
 export function useTeam(): TeamStatus | null {
   const status = useSyncExternalStore(team?.subscribe ?? noChanges, () => team?.getStatus() ?? null);
   return status?.isAvailable ? status : null;
+}
+
+/** The team that scans go to, or null for the personal space. */
+export function useScanTeam(): { id: string; name: string } | null {
+  return useSyncExternalStore(team?.subscribe ?? noChanges, () => team?.destination() ?? null);
 }
 
 /** Switches to a workspace, or to the personal space with null. */
