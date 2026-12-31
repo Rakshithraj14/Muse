@@ -1,5 +1,3 @@
-import { useEffect } from "react";
-import { selectSpace } from "../team";
 import { SpaceSwitcher } from "./team/SpaceSwitcher";
 
 const SECTIONS = [
@@ -10,13 +8,9 @@ const SECTIONS = [
 
 /** The page title, next to its sister pages. All of them show the personal space. */
 export function SectionTabs({ current }: { current: (typeof SECTIONS)[number]["label"] }) {
-  useEffect(() => {
-    selectSpace(null);
-  }, []);
-
   return (
     <div className="space-y-4">
-      <SpaceSwitcher />
+      <SpaceSwitcher showsPersonal />
       <div className="flex items-baseline gap-5">
       {SECTIONS.map(({ href, label }) =>
         label === current ? (

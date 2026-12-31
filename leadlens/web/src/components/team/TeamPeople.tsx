@@ -394,11 +394,21 @@ function InviteSheet({ status, workspace, onClose }: { status: TeamStatus; works
             </div>
             <p className="text-[0.8125rem] font-medium text-muted">{endsText(current)}. A new link stops this one.</p>
           </>
+        ) : !invites && invitesPhase !== "loading" ? (
+          // A link may exist, and creating one would stop it.
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p role="alert" className="min-w-0 flex-1 basis-44 text-[0.875rem] font-semibold text-text">
+              The current link could not be loaded.
+            </p>
+            <button type="button" className="btn min-h-11 px-4 text-sm" onClick={() => void team!.loadInvites()}>
+              Try again
+            </button>
+          </div>
         ) : (
           <button
             type="button"
             className="btn w-full"
-            disabled={link.isBusy || (!invites && invitesPhase === "loading")}
+            disabled={link.isBusy || !invites}
             onClick={() => void link.run(() => team!.replaceLink())}
           >
             <Icon name="link" className="size-4.5" strokeWidth={2} />

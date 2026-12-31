@@ -5,7 +5,7 @@ import { ROLE_LABELS, roleIn } from "../../core/team-leads";
 import type { TeamStatus } from "../../core/team-store";
 import { useLeads } from "../../leads";
 import { useSyncStatus } from "../../sync";
-import { selectSpace, team, useTeam } from "../../team";
+import { selectSpace, team, useScanTeam, useTeam } from "../../team";
 import { Icon } from "../Icon";
 import { Sheet } from "../Sheet";
 import { Avatar, endsText, ErrorText, useAction } from "./shared";
@@ -15,14 +15,35 @@ interface SpaceSwitcherProps {
   prefix?: string;
   /** Stays on the page after switching, instead of opening the leads of that space. */
   stays?: boolean;
+  /** On the personal pages, whichever space scans go to. */
+  showsPersonal?: boolean;
 }
 
 /** Which leads are shown and where scans go: the personal space or a team. */
-export function SpaceSwitcher({ prefix, stays = false }: SpaceSwitcherProps) {
+export function SpaceSwitcher({ prefix, stays = false, showsPersonal = false }: SpaceSwitcherProps) {
   const status = useTeam();
   const [open, setOpen] = useState(false);
-  if (!status) return null;
-  const { active } = status;
+  const destination = useScanTeam();
+  if (!status) {
+    // The session has run out. Scans are still noted for the team, unless the user says otherwise.
+    if (!destination) return null;
+    if (!prefix) return <ScansGoTo name={destination.name} />;
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="inline-flex min-h-11 max-w-full items-center gap-2 rounded-full border border-hairline bg-panel px-4 text-[0.875rem] font-bold text-text">
+          <Icon name="users" className="size-4 text-accent-text" strokeWidth={2.2} />
+          <span className="min-w-0 truncate">
+            <span className="font-medium text-muted">{prefix} </span>
+            {destination.name}
+          </span>
+        </p>
+        <button type="button" className="btn min-h-11 px-4 text-sm" onClick={() => selectSpace(null)}>
+          Save to Personal instead
+        </button>
+      </div>
+    );
+  }
+  const active = showsPersonal ? null : status.active;
   const invitations = status.invitations.filter(({ expired }) => !expired);
 
   function close(next?: string | null) {
@@ -33,7 +54,7 @@ export function SpaceSwitcher({ prefix, stays = false }: SpaceSwitcherProps) {
   }
 
   return (
-    <>
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
       <button
         type="button"
         aria-haspopup="dialog"
@@ -57,20 +78,45 @@ export function SpaceSwitcher({ prefix, stays = false }: SpaceSwitcherProps) {
         )}
         <Icon name="chevronDown" className="size-3.5 text-muted" strokeWidth={2.4} />
       </button>
-      {open && <SpacesSheet status={status} onClose={close} />}
-    </>
+      {showsPersonal && destination && <ScansGoTo name={destination.name} />}
+      {open && <SpacesSheet status={status} active={active} onClose={close} />}
+    </div>
   );
 }
 
-function SpacesSheet({ status, onClose }: { status: TeamStatus; onClose: (next?: string | null) => void }) {
+/** On the personal pages while a team is selected, so that nobody shares a scan by mistake. */
+function ScansGoTo({ name }: { name: string }) {
+  return (
+    <p className="min-w-0 text-[0.8125rem] font-medium wrap-anywhere text-muted">
+      New scans go to <span className="font-bold text-text">{name}</span>
+    </p>
+  );
+}
+
+interface SpacesSheetProps {
+  status: TeamStatus;
+  /** The space on screen. */
+  active: TeamStatus["active"];
+  onClose: (next?: string | null) => void;
+}
+
+function SpacesSheet({ status, active, onClose }: SpacesSheetProps) {
   const [creating, setCreating] = useState(false);
   const leadCount = useLeads().length;
   const userId = useSyncStatus()?.user?.id;
-  const { active, invitations, phase } = status;
+  const { invitations, phase } = status;
 
   if (creating) return <CreateTeam onCancel={() => setCreating(false)} onDone={(id) => onClose(id)} />;
   return (
-    <Sheet title="Switch space" description="New scans go to the space you choose." onClose={() => onClose()}>
+    <Sheet
+      title="Switch space"
+      description={
+        !active && status.active
+          ? `You see your personal leads, but new scans go to ${status.active.name}. Choose Personal to keep them to yourself.`
+          : "New scans go to the space you choose."
+      }
+      onClose={() => onClose()}
+    >
       <ul className="space-y-2">
         <Space
           name="Personal"
@@ -90,8 +136,14 @@ function SpacesSheet({ status, onClose }: { status: TeamStatus; onClose: (next?:
             onSelect={() => onClose(workspace.id)}
           />
         ))}
-        {!status.workspaces && active && (
-          <Space name={active.name} detail="Not loaded yet" isTeam isActive onSelect={() => onClose(active.id)} />
+        {!status.workspaces && status.active && (
+          <Space
+            name={status.active.name}
+            detail="Not loaded yet"
+            isTeam
+            isActive={Boolean(active)}
+            onSelect={() => onClose(status.active!.id)}
+          />
         )}
       </ul>
       {(phase === "offline" || phase === "failed") && (

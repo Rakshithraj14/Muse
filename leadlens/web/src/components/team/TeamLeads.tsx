@@ -216,7 +216,7 @@ export function TeamLeads({ status, userId, canManage, scannedBy }: TeamLeadsPro
       )}
 
       {sheet === "share" && <ShareSheet leads={leads} waiting={waiting} userId={userId} onClose={() => setSheet(null)} />}
-      {sheet === "merge" && <MergeSheet groups={duplicates} onClose={() => setSheet(null)} />}
+      {sheet === "merge" && <MergeSheet groups={duplicates} memberIds={workspace?.members.map((member) => member.userId) ?? []} onClose={() => setSheet(null)} />}
     </div>
   );
 }
@@ -230,6 +230,8 @@ interface TeamLeadCardProps {
 function TeamLeadCard({ lead, isMine, canRemove }: TeamLeadCardProps) {
   const title = titleOf(lead);
   const event = lead.eventName ?? undefined;
+  // Whoever withdraws their own scan does not withdraw those of teammates.
+  const bringsBack = isMine && lead.mergedFrom.some(({ userId }) => userId !== lead.scannedBy);
   const links = contactLinks(lead, event);
   const score = getLeadScore(lead);
   const site = websiteUrl(lead.website);
@@ -295,6 +297,7 @@ function TeamLeadCard({ lead, isMine, canRemove }: TeamLeadCardProps) {
         <div className="fade space-y-3 rounded-[18px] border border-danger/35 bg-danger/10 px-4 py-3">
           <p className="text-[0.875rem] font-semibold text-text">
             Take this lead out of the team? It stays in {isMine ? "your" : `${lead.scannedByName}'s`} personal leads.
+            {bringsBack && " Teammates who scanned this contact and are still in the team get their own lead back here."}
           </p>
           <div className="flex gap-2">
             <button

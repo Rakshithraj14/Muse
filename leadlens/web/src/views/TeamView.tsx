@@ -22,17 +22,17 @@ export function TeamView() {
   const user = useSyncStatus()?.user ?? null;
   const { options } = useRoute();
   const activeId = status?.active?.id;
-  const firstId = status?.workspaces?.[0]?.id;
   const lost = status?.lostAccessTo;
 
   useEffect(() => {
     if (activeId) void team!.loadLeads();
   }, [activeId]);
 
-  // Opened from a bookmark or with "back" while in the personal space.
+  // Such as from a person far down the overview to their leads.
+  const address = options.toString();
   useEffect(() => {
-    if (!activeId && firstId && !lost) selectSpace(firstId);
-  }, [activeId, firstId, lost]);
+    window.scrollTo(0, 0);
+  }, [address]);
 
   if (!user) {
     return (
@@ -81,7 +81,16 @@ export function TeamView() {
       <div className="mx-auto max-w-[44rem] space-y-5">
         <SpaceSwitcher />
         <h1>Team</h1>
-        {status?.workspaces && !firstId ? (
+        {/* Opened from a bookmark. Not switched by itself, as that would also share the next scans. */}
+        {status?.workspaces?.length ? (
+          <EmptyState icon="users" title="Open a team" body="You are in your personal space. New scans go to the team you open.">
+            {status.workspaces.map(({ id, name }) => (
+              <button key={id} type="button" className="btn btn-primary" onClick={() => selectSpace(id)}>
+                {name}
+              </button>
+            ))}
+          </EmptyState>
+        ) : status?.workspaces ? (
           <EmptyState
             icon="users"
             title="You are not in a team yet"

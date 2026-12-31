@@ -23,8 +23,14 @@ const LABELS: Record<ContactKey, string> = {
   website: "Website",
 };
 
+interface MergeSheetProps {
+  groups: DuplicateGroup[];
+  memberIds: readonly string[];
+  onClose: () => void;
+}
+
 /** Goes through the duplicates one after the other, until none are left. */
-export function MergeSheet({ groups, onClose }: { groups: DuplicateGroup[]; onClose: () => void }) {
+export function MergeSheet({ groups, memberIds, onClose }: MergeSheetProps) {
   const group = groups[0];
   if (!group) {
     return (
@@ -43,18 +49,20 @@ export function MergeSheet({ groups, onClose }: { groups: DuplicateGroup[]; onCl
       description={`These leads have ${shared}${group.matches.length === 2 ? "" : " in common"}.${groups.length > 1 ? ` ${groups.length} to check.` : ""}`}
       onClose={onClose}
     >
-      <MergeForm key={group.key} group={group} />
+      <MergeForm key={group.key} group={group} memberIds={memberIds} />
     </Sheet>
   );
 }
 
-function MergeForm({ group }: { group: DuplicateGroup }) {
-  const [keepKey, setKeepKey] = useState(() => leadKey(group.leads[0]!));
+function MergeForm({ group, memberIds }: { group: DuplicateGroup; memberIds: readonly string[] }) {
+  // The kept lead syncs to who scanned it, so it cannot be one of somebody who has left.
+  const canKeep = (lead: DuplicateGroup["leads"][number]) => memberIds.includes(lead.scannedBy ?? "");
+  const [keepKey, setKeepKey] = useState<string | null>(null);
   const [leftOut, setLeftOut] = useState<ReadonlySet<string>>(new Set());
   const [picked, setPicked] = useState<Partial<Record<ContactKey, string>>>({});
   const { isBusy, error, setError, run } = useAction();
 
-  const keep = group.leads.find((lead) => leadKey(lead) === keepKey) ?? group.leads[0]!;
+  const keep = group.leads.find((lead) => leadKey(lead) === keepKey) ?? group.leads.find(canKeep) ?? group.leads[0]!;
   const others = group.leads.filter((lead) => lead !== keep && !leftOut.has(leadKey(lead)));
   const included = [keep, ...others];
   const proposal = proposeMerge(keep, others);
@@ -99,7 +107,7 @@ function MergeForm({ group }: { group: DuplicateGroup }) {
                     name="keep"
                     className="sr-only"
                     checked={lead === keep}
-                    disabled={isOut}
+                    disabled={isOut || !canKeep(lead)}
                     onChange={() => setKeepKey(key)}
                   />
                   <Avatar name={titleOf(lead)} />
@@ -110,6 +118,7 @@ function MergeForm({ group }: { group: DuplicateGroup }) {
                     )}
                     <span className="mt-1 block text-[0.8125rem] font-medium text-muted">
                       {lead.scannedByName}, {shortDate(lead.createdAt)}
+                      {!canKeep(lead) && ". Has left the team"}
                     </span>
                   </span>
                   {lead === keep && <Icon name="check" className="size-5 text-accent-text" strokeWidth={2.5} />}
@@ -180,9 +189,14 @@ function MergeForm({ group }: { group: DuplicateGroup }) {
           ? `${otherPeople.join(" and ")} ${otherPeople.length === 1 ? "keeps a personal copy" : "keep personal copies"} and credit for the scan.`
           : "The other copy stays in the personal leads of who scanned it."}
       </p>
+      {!canKeep(keep) && (
+        <p className="text-[0.875rem] font-semibold text-warning">
+          Everyone who scanned this contact has left the team, so these leads cannot be merged.
+        </p>
+      )}
       <ErrorText>{error}</ErrorText>
       <div className="flex flex-wrap gap-2.5">
-        <button type="button" className="btn btn-primary flex-1" disabled={isBusy || others.length === 0} onClick={merge}>
+        <button type="button" className="btn btn-primary flex-1" disabled={isBusy || others.length === 0 || !canKeep(keep)} onClick={merge}>
           <Icon name="merge" className="size-4.5" strokeWidth={2.2} />
           {isBusy ? "Merging" : `Merge ${included.length} leads`}
         </button>

@@ -32,7 +32,7 @@ import { ApiError } from "../core/sync/api-client";
 import { eventStore, leadStore, titleOf } from "../leads";
 import { createThumbnail, withoutCard, type Photo } from "../photo";
 import { sync, useSyncStatus } from "../sync";
-import { team, useTeam } from "../team";
+import { team, useScanTeam } from "../team";
 
 function countFoundFields(fields: LeadFields, typed: Partial<LeadFields>): number {
   return CONTACT_KEYS.filter((key) => fields[key].trim() && !(key in typed)).length;
@@ -75,7 +75,7 @@ export function ScanView() {
   const [pickerError, setPickerError] = useState("");
   const [status, setStatus] = useState("");
   const [hint, setHint] = useState("");
-  const activeTeam = useTeam()?.active ?? null;
+  const activeTeam = useScanTeam();
   const account = useSyncStatus();
   const user = account?.user ?? null;
   const token = user && sync ? sync.getToken() : null;
@@ -427,7 +427,7 @@ export function ScanView() {
           </span>
           <div className="flex items-center gap-1">
             <a
-              href={activeTeam ? "#/team" : "#/leads"}
+              href={activeTeam && user ? "#/team" : "#/leads"}
               className="inline-flex min-h-11 items-center gap-1 rounded-full px-3 text-sm font-bold text-success hover:bg-success/15"
             >
               View leads
