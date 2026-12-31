@@ -1,6 +1,7 @@
 import { contactSchema } from "./answer";
 import {
   COMPANY_PROFILE_INSTRUCTIONS,
+  COMPANY_PROFILE_WEBSITE_INSTRUCTIONS,
   companyProfileRequestText,
   SCORING_INSTRUCTIONS,
   scoringRequestText,
@@ -165,16 +166,21 @@ export function gpunetCompanyProfiler({
 }: Omit<GpunetOptions, "visionModel">): CompanyProfileFetcher {
   const { complete } = makeGpunetClient({ apiKey, baseUrl, timeoutMs });
 
-  return async (company) =>
-    complete(
+  return async (company, context) => {
+    const hasWebsiteText = Boolean(context?.websiteText);
+    return complete(
       scoringModel,
       [
-        { role: "system", content: COMPANY_PROFILE_INSTRUCTIONS },
-        { role: "user", content: companyProfileRequestText(company) },
+        {
+          role: "system",
+          content: hasWebsiteText ? COMPANY_PROFILE_WEBSITE_INSTRUCTIONS : COMPANY_PROFILE_INSTRUCTIONS,
+        },
+        { role: "user", content: companyProfileRequestText(company, context) },
       ],
       Date.now() + timeoutMs,
       "company_profile",
     );
+  };
 }
 
 function extractContact(value: unknown): Record<string, string> | null {

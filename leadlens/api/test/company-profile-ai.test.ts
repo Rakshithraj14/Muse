@@ -9,6 +9,7 @@ import {
   gpunetCompanyProfiler,
 } from "../src/ai/gpunet";
 import { companyProfileFetcher } from "../src/ai/provider";
+import { DOH_ENDPOINT } from "../src/ai/website-fetch";
 import { createApi, idOf } from "./helpers";
 
 const KNOWN_DRAFT = {
@@ -43,8 +44,8 @@ const says = (content: unknown, finishReason = "stop") =>
 let api: ReturnType<typeof createApi>;
 let user: Awaited<ReturnType<typeof api.signIn>>;
 
-const lookup = (company: unknown = "Stripe", sender = user) =>
-  sender.send("POST", "/ai/company-profile", { company });
+const lookup = (company: unknown = "Stripe", sender = user, website?: unknown) =>
+  sender.send("POST", "/ai/company-profile", website === undefined ? { company } : { company, website });
 
 const insertDoneScans = (userId: string, count: number) => {
   const period = new Date().toISOString().slice(0, 7);
@@ -364,5 +365,145 @@ describe("gpunetCompanyProfiler over a real HTTP connection", () => {
     });
     await expect(fetchDraft("Stripe")).resolves.toEqual(KNOWN_DRAFT);
     expect(seenUa).toBe(GPUNET_USER_AGENT);
+  });
+});
+
+describe("POST /ai/company-profile website grounding & SSRF protection", () => {
+  const GPUNET_DRAFT = {
+    company: "GPU.net",
+    what_they_sell: "Decentralized GPU compute cloud for training and running AI workloads.",
+    ideal_customer: "AI startups, ML engineers, and enterprises needing on-demand GPU clusters.",
+    industries: ["Cloud Computing", "AI Infrastructure"],
+    confidence: "high",
+    notes: "Grounded in fetched homepage. Review before saving.",
+  };
+
+  function routeWebsiteFetch(options: {
+    doh?: (url: URL) => Response;
+    site?: (url: URL, init?: RequestInit) => Response | Promise<Response>;
+    ai?: (url: string, init: RequestInit) => Response | Promise<Response>;
+  }) {
+    gpunet.mockImplementation(async (input: string, init: RequestInit) => {
+      const url = new URL(input);
+      if (`${url.origin}${url.pathname}` === DOH_ENDPOINT) {
+        if (options.doh) return options.doh(url);
+        const type = url.searchParams.get("type");
+        return Response.json({
+          Status: 0,
+          Answer: type === "A" ? [{ type: 1, data: "104.21.10.20" }] : [],
+        });
+      }
+      if (url.origin === new URL(DEFAULT_GPUNET_BASE_URL).origin) {
+        return options.ai ? options.ai(input, init) : says(GPUNET_DRAFT);
+      }
+      if (options.site) return options.site(url, init);
+      return new Response(
+        `<html><head><title>GPU.net</title><style>body{margin:0}</style></head><body><h1>GPU.net</h1><p>Decentralized GPU cloud for AI.</p><script>console.log(1)</script></body></html>`,
+        { headers: { "Content-Type": "text/html; charset=utf-8" } },
+      );
+    });
+  }
+
+  it("fetches public homepage, strips HTML, and grounds GPUNET prompt strictly on website text", async () => {
+    routeWebsiteFetch({});
+    const { status, body } = await lookup("GPU.net", user, "https://www.gpu.net/");
+    expect(status).toBe(200);
+    expect(body.draft).toEqual(GPUNET_DRAFT);
+
+    const aiCall = gpunet.mock.calls.find(([u]) => u.startsWith(DEFAULT_GPUNET_BASE_URL));
+    expect(aiCall).toBeDefined();
+    const reqBody = JSON.parse(aiCall![1].body as string);
+    expect(reqBody.messages[0].content).toContain("Base every field strictly on the provided website text");
+    expect(reqBody.messages[1].content).toContain("https://www.gpu.net/");
+    expect(reqBody.messages[1].content).toContain("Decentralized GPU cloud for AI.");
+    expect(reqBody.messages[1].content).not.toContain("console.log");
+    expect(reqBody.messages[1].content).not.toContain("margin:0");
+  });
+
+  it("treats empty website string as omitted without DNS or homepage fetch", async () => {
+    const { status } = await lookup("Stripe", user, "   ");
+    expect(status).toBe(200);
+    expect(gpunet).toHaveBeenCalledTimes(1);
+    expect(gpunet.mock.calls[0]![0]).toBe(`${DEFAULT_GPUNET_BASE_URL}/chat/completions`);
+  });
+
+  it.each([
+    ["http URL", "http://www.gpu.net/"],
+    ["ftp URL", "ftp://www.gpu.net/"],
+    ["javascript URL", "javascript:alert(1)"],
+    ["plain text", "not-a-url"],
+    ["missing scheme", "www.gpu.net"],
+    ["credentials in URL", "https://user:pass@www.gpu.net/"],
+    ["custom port", "https://www.gpu.net:8443/"],
+    ["non-string", 42],
+  ])("rejects invalid website URL (%s) with 400 invalid_request without outbound calls", async (_name, website) => {
+    const res = await lookup("GPU.net", user, website);
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe("invalid_request");
+    expect(gpunet).not.toHaveBeenCalled();
+    expect(api.db.sqlite.prepare("SELECT COUNT(*) AS n FROM company_profile_lookups").get()).toMatchObject({ n: 0 });
+  });
+
+  it.each([
+    ["localhost", "https://localhost/"],
+    ["loopback IPv4", "https://127.0.0.1/"],
+    ["private 10.x", "https://10.0.0.1/"],
+    ["private 192.168.x", "https://192.168.1.1/"],
+    ["metadata IP", "https://169.254.169.254/latest/meta-data/"],
+    ["loopback IPv6", "https://[::1]/"],
+    ["metadata hostname", "https://metadata.google.internal/"],
+  ])("rejects blocked host (%s) with 400 blocked_website without outbound calls or rate-limit hit", async (_name, website) => {
+    const res = await lookup("Acme", user, website);
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe("blocked_website");
+    expect(gpunet).not.toHaveBeenCalled();
+    expect(api.db.sqlite.prepare("SELECT COUNT(*) AS n FROM company_profile_lookups").get()).toMatchObject({ n: 0 });
+  });
+
+  it("blocks a redirect to cloud metadata IP with 400 blocked_website and never calls GPUNET", async () => {
+    const visited: string[] = [];
+    routeWebsiteFetch({
+      site: (url) => {
+        visited.push(url.toString());
+        return new Response(null, {
+          status: 302,
+          headers: { Location: "https://169.254.169.254/latest/meta-data/" },
+        });
+      },
+    });
+    const res = await lookup("Evil", user, "https://public.example/");
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe("blocked_website");
+    expect(visited).toEqual(["https://public.example/"]);
+    expect(gpunet.mock.calls.some(([u]) => u.startsWith(DEFAULT_GPUNET_BASE_URL))).toBe(false);
+  });
+
+  it("falls back to name-only profile with explanatory note when website is unreachable", async () => {
+    routeWebsiteFetch({
+      site: () => {
+        throw new TypeError("fetch failed");
+      },
+      ai: () => says({ ...KNOWN_DRAFT, company: "Stripe" }),
+    });
+    const { status, body } = await lookup("Stripe", user, "https://down.example/");
+    expect(status).toBe(200);
+    expect(body.draft.notes).toContain("Could not fetch down.example");
+    expect(body.draft.notes).toContain("Drafted from company name instead.");
+
+    const aiCall = gpunet.mock.calls.find(([u]) => u.startsWith(DEFAULT_GPUNET_BASE_URL));
+    const reqBody = JSON.parse(aiCall![1].body as string);
+    expect(reqBody.messages[0].content).toContain("from a company name");
+    expect(reqBody.messages[1].content).toBe(`Draft a company profile for:\n${JSON.stringify({ company: "Stripe" })}`);
+  });
+
+  it("falls back to name-only when website returns non-HTML or exceeds 500KB and keeps notes <= 1000 chars", async () => {
+    routeWebsiteFetch({
+      site: () => new Response('{"hello":"world"}', { headers: { "Content-Type": "application/json" } }),
+      ai: () => says({ ...KNOWN_DRAFT, notes: "n".repeat(995) }),
+    });
+    const res = await lookup("Stripe", user, "https://api.example/");
+    expect(res.status).toBe(200);
+    expect(res.body.draft.notes).toContain("Could not fetch api.example");
+    expect(res.body.draft.notes.length).toBeLessThanOrEqual(1000);
   });
 });

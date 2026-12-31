@@ -31,8 +31,8 @@ export const scanRoutes: Route[] = [
     method: "POST",
     path: "/ai/company-profile",
     handler: signedIn(async ({ request, env }, user) => {
-      const { company } = await readBody(request, companyProfileLookupSchema);
-      return json(await fetchCompanyProfile(env, user, company));
+      const { company, website } = await readBody(request, companyProfileLookupSchema);
+      return json(await fetchCompanyProfile(env, user, company, website));
     }),
   },
   {

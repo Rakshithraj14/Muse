@@ -21,11 +21,20 @@ export interface CardImage {
  */
 export type CardReader = (image: CardImage, profile: CompanyProfile | null) => Promise<unknown>;
 
+export interface CompanyProfileContext {
+  websiteUrl?: string;
+  websiteText?: string;
+}
+
 /**
- * Asks the GPUNET scoring model to draft a company profile from a company name.
+ * Asks the GPUNET scoring model to draft a company profile from a company name
+ * and optional grounded homepage text.
  * Returns the model's raw JSON answer, which `company-profile-ai.ts` validates with Zod.
  */
-export type CompanyProfileFetcher = (company: string) => Promise<unknown>;
+export type CompanyProfileFetcher = (
+  company: string,
+  context?: CompanyProfileContext,
+) => Promise<unknown>;
 
 export type ProviderErrorKind =
   | "unavailable"

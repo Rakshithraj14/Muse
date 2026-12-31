@@ -2,8 +2,14 @@ import type { CompanyProfileDraft, ScanQuota, User } from "@leadlens/shared";
 import { companyProfileDraftSchema } from "@leadlens/shared/schemas";
 import { HttpError } from "../http";
 import type { Env } from "../router";
-import { companyProfileFetcher, ProviderError, type CompanyProfileFetcher } from "./provider";
+import {
+  companyProfileFetcher,
+  ProviderError,
+  type CompanyProfileContext,
+  type CompanyProfileFetcher,
+} from "./provider";
 import { getScanQuota } from "./scan-quota";
+import { fetchCompanyWebsite, parseAndCheckWebsiteUrl } from "./website-fetch";
 
 const HOUR_MS = 3_600_000;
 /** Limits repeated lookups per signed-in user without touching the monthly scan counter. */
@@ -36,6 +42,7 @@ export async function fetchCompanyProfile(
   env: Env,
   user: User,
   company: string,
+  website?: string,
 ): Promise<{ draft: CompanyProfileDraft; quota: ScanQuota }> {
   const fetchDraft = companyProfileFetcher(env);
   if (!fetchDraft) {
@@ -65,9 +72,23 @@ export async function fetchCompanyProfile(
     );
   }
 
+  // Reject invalid/blocked hosts synchronously before consuming a rate-limit slot.
+  const validatedWebsite = website ? parseAndCheckWebsiteUrl(website).toString() : undefined;
+
   await reserveLookup(env.DB, user.id);
 
-  const raw = await ask(fetchDraft, company);
+  let context: CompanyProfileContext | undefined;
+  let fallbackNote: string | null = null;
+  if (validatedWebsite) {
+    const fetched = await fetchCompanyWebsite(validatedWebsite);
+    if (fetched.ok) {
+      context = { websiteUrl: fetched.url, websiteText: fetched.text };
+    } else {
+      fallbackNote = `Could not fetch ${fetched.host} (${fetched.reason}). Drafted from company name instead.`;
+    }
+  }
+
+  const raw = await ask(fetchDraft, company, context);
   const draft = checkCompanyProfileDraft(raw);
   if (!draft) {
     throw new HttpError(
@@ -76,7 +97,15 @@ export async function fetchCompanyProfile(
       "The AI's answer could not be used. Enter your details manually or try again.",
     );
   }
-  return { draft, quota };
+  return {
+    draft: fallbackNote ? withWebsiteFallbackNote(draft, fallbackNote) : draft,
+    quota,
+  };
+}
+
+function withWebsiteFallbackNote(draft: CompanyProfileDraft, fallbackNote: string): CompanyProfileDraft {
+  const combined = draft.notes ? `${fallbackNote} ${draft.notes}` : fallbackNote;
+  return { ...draft, notes: combined.slice(0, 1000) };
 }
 
 /** Atomic sliding-window check and insert so parallel requests cannot exceed the limit. */
@@ -113,9 +142,13 @@ async function reserveLookup(db: D1Database, userId: string): Promise<void> {
   );
 }
 
-async function ask(fetchDraft: CompanyProfileFetcher, company: string): Promise<unknown> {
+async function ask(
+  fetchDraft: CompanyProfileFetcher,
+  company: string,
+  context?: CompanyProfileContext,
+): Promise<unknown> {
   try {
-    return await fetchDraft(company);
+    return await fetchDraft(company, context);
   } catch (error) {
     if (!(error instanceof ProviderError)) throw error;
     console.error(`AI company profile lookup failed (${error.kind}).`, error);
