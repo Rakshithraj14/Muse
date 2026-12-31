@@ -11,6 +11,10 @@ export interface Env {
   /** AI scans are off unless both are set. */
   GEMINI_API_KEY?: string;
   GEMINI_MODEL?: string;
+  /** Payments are off unless both are set. */
+  RAZORPAY_KEY_ID?: string;
+  RAZORPAY_KEY_SECRET?: string;
+  RAZORPAY_WEBHOOK_SECRET?: string;
 }
 
 export interface RouteContext {

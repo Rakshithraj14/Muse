@@ -12,3 +12,10 @@ ALLOWED_ORIGINS=http://localhost:5173
 # Key and model names: https://ai.google.dev/gemini-api/docs/models
 GEMINI_API_KEY=
 GEMINI_MODEL=
+
+# Payments. Use test keys (rzp_test_...) for development.
+RAZORPAY_KEY_ID=
+RAZORPAY_KEY_SECRET=
+# Chosen by you when adding the webhook in the Razorpay dashboard; not the key secret.
+# Events: order.paid, payment.captured. Address: <api>/webhooks/razorpay
+RAZORPAY_WEBHOOK_SECRET=

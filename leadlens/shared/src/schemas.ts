@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { CompanyProfile, Lead, LeadEvent, LeadStatus } from "./index";
+import type { CompanyProfile, Lead, LeadEvent, LeadStatus, PaidPlan } from "./index";
 
 /** For the API to use the same copy of Zod as these schemas. */
 export { z };
@@ -46,6 +46,8 @@ export const eventPatchSchema = eventFields.partial().extend(edited);
 
 /** The ID token that Google Sign-In gives the web app. */
 export const googleSignInSchema = z.strictObject({ credential: z.string().min(1).max(10_000) });
+
+export const paidPlanSchema = z.strictObject({ plan: z.enum(["pro", "team"] satisfies PaidPlan[]) });
 
 export const companyProfileSchema = z.strictObject({
   company: text(200).min(1),

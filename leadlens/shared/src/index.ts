@@ -105,6 +105,25 @@ export interface Session {
   user: User;
 }
 
+export interface SubscriptionInfo {
+  /** What the user can use right now. */
+  plan: Plan;
+  status: "none" | "active" | "canceling" | "expired";
+  periodEnd: IsoDateTime | null;
+  /** The plan after this period. Already paid for if `nextPeriodEnd` is set. */
+  nextPlan: PaidPlan | null;
+  nextPeriodEnd: IsoDateTime | null;
+}
+
+/** What Razorpay's checkout needs to collect one payment. */
+export interface Checkout {
+  orderId: string;
+  amountPaise: number;
+  currency: string;
+  /** Public half of the API key. */
+  keyId: string;
+}
+
 /** What the user sells and to whom. AI scans score leads against it. */
 export interface CompanyProfile {
   company: string;
