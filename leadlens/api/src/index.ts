@@ -7,6 +7,7 @@ import { cardRoutes } from "./routes/cards";
 import { eventRoutes } from "./routes/events";
 import { healthRoutes } from "./routes/health";
 import { leadRoutes } from "./routes/leads";
+import { photoRoutes } from "./routes/photos";
 import { planRoutes } from "./routes/plans";
 import { scanRoutes } from "./routes/scan";
 
@@ -14,6 +15,7 @@ const routes: Route[] = [
   ...healthRoutes,
   ...authRoutes,
   ...leadRoutes,
+  ...photoRoutes,
   ...eventRoutes,
   ...planRoutes,
   ...billingRoutes,
