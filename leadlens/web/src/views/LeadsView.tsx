@@ -79,6 +79,7 @@ export function LeadsView() {
   const event = events.find(({ id }) => id === eventId);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<LeadFilter>("all");
+  const [filtersOpen, setFiltersOpen] = useState(false);
   /** As it was when opened. The form stays open even if the lead is deleted elsewhere. */
   const [editing, setEditing] = useState<Lead | null>(null);
   const editingId = editing?.id ?? null;
@@ -162,6 +163,8 @@ export function LeadsView() {
   const visible = filterLeads(leads, search, filter);
   const readyCount = leads.filter((lead) => missingContact(lead).length === 0).length;
   const incompleteCount = leads.length - readyCount;
+  // Shown on the button, as the filters themselves may be hidden.
+  const filterCount = Number(filter !== "all") + Number(Boolean(event));
   const hasActiveFilter = search.trim().length > 0 || filter !== "all";
 
   return (
@@ -197,72 +200,100 @@ export function LeadsView() {
         </div>
       </div>
 
-      <div className="relative">
-        <Icon
-          name="search"
-          className="pointer-events-none absolute top-1/2 left-4 size-4.5 -translate-y-1/2 text-muted"
-          strokeWidth={2}
-        />
-        <input
-          type="search"
-          aria-label="Search leads"
-          placeholder="Search name, company, email..."
-          className="field field-pill pr-12 pl-11"
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-        />
-        {search && (
-          <button
-            type="button"
-            className="icon-btn absolute top-1/2 right-1 -translate-y-1/2"
-            aria-label="Clear search"
-            onClick={() => setSearch("")}
-          >
-            <Icon name="x" className="size-4" />
-          </button>
-        )}
+      <div className="flex items-center gap-2">
+        <div className="relative min-w-0 flex-1">
+          <Icon
+            name="search"
+            className="pointer-events-none absolute top-1/2 left-4 size-4.5 -translate-y-1/2 text-muted"
+            strokeWidth={2}
+          />
+          <input
+            type="search"
+            aria-label="Search leads"
+            placeholder="Search name, company, email..."
+            className="field field-pill pr-12 pl-11"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+          {search && (
+            <button
+              type="button"
+              className="icon-btn absolute top-1/2 right-1 -translate-y-1/2"
+              aria-label="Clear search"
+              onClick={() => setSearch("")}
+            >
+              <Icon name="x" className="size-4" />
+            </button>
+          )}
+        </div>
+        <button
+          type="button"
+          className={`relative inline-flex size-12 shrink-0 cursor-pointer items-center justify-center rounded-full border transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.95] ${
+            filtersOpen || filterCount > 0
+              ? "border-accent-text bg-accent-soft text-accent-text"
+              : "border-border bg-input text-muted hover:border-muted hover:text-text"
+          }`}
+          aria-label={filterCount > 0 ? `Filters, ${filterCount} active` : "Filters"}
+          aria-expanded={filtersOpen}
+          aria-controls={filtersOpen ? "lead-filters" : undefined}
+          title="Filters"
+          onClick={() => setFiltersOpen((open) => !open)}
+        >
+          <Icon name="slidersHorizontal" className="size-5" strokeWidth={2} />
+          {filterCount > 0 && (
+            <span
+              aria-hidden="true"
+              className="absolute -top-1 -right-1 flex size-5 items-center justify-center rounded-full bg-accent text-[0.6875rem] leading-none font-extrabold text-on-accent tabular-nums ring-2 ring-bg"
+            >
+              {filterCount}
+            </span>
+          )}
+        </button>
       </div>
 
-      {/* One row that scrolls to the edge of a phone screen; it wraps on larger ones. */}
-      <div
-        role="group"
-        aria-label="Filter leads"
-        className="-mx-4 flex [scrollbar-width:none] gap-2 overflow-x-auto px-4 py-1 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0"
-      >
-        {events.length > 0 && (
-          <PillSelect
-            label="Event"
-            className={`min-h-11 max-w-56 shrink-0 px-4 text-[0.875rem] ${
-              event
-                ? "border-accent bg-accent text-on-accent"
-                : "border-hairline bg-panel text-text hover:border-border"
-            }`}
-            value={event?.id ?? ""}
-            options={[
-              { value: "", label: "All events" },
-              ...sortEvents(events).map(({ id, name }) => ({ value: id, label: name })),
-            ]}
-            onChange={(id) => window.location.replace(leadsLink(id))}
-          />
-        )}
-        {FILTERS.map(({ value, label }) => {
-          const count = filterLeads(leads, "", value).length;
-          return (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={filter === value}
-              onClick={() => setFilter(value)}
-              className="group inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 rounded-full border border-hairline bg-panel px-4 text-[0.875rem] font-semibold text-muted transition-[background-color,border-color,color,transform] duration-150 hover:border-border hover:text-text active:scale-[0.97] aria-pressed:border-accent aria-pressed:bg-accent aria-pressed:font-extrabold aria-pressed:text-on-accent"
-            >
-              <span>{label}</span>
-              <span className="rounded-full bg-pill px-2 py-0.5 text-[0.75rem] leading-none font-bold text-text tabular-nums group-aria-pressed:bg-chip-count-active group-aria-pressed:text-on-accent">
-                {count}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+      {/* Wraps rather than scrolls, which would cut off the event menu; z-10 keeps that menu above the leads. */}
+      {filtersOpen && (
+        <div
+          id="lead-filters"
+          role="group"
+          aria-label="Filter leads"
+          className="fade relative z-10 flex flex-wrap gap-2"
+        >
+          {events.length > 0 && (
+            <PillSelect
+              label="Event"
+              className={`max-w-56 px-4 text-[0.875rem] ${
+                event
+                  ? "border-accent bg-accent text-on-accent"
+                  : "border-hairline bg-panel text-text hover:border-border"
+              }`}
+              value={event?.id ?? ""}
+              options={[
+                { value: "", label: "All events" },
+                ...sortEvents(events).map(({ id, name }) => ({ value: id, label: name })),
+              ]}
+              onChange={(id) => window.location.replace(leadsLink(id))}
+            />
+          )}
+          {FILTERS.map(({ value, label }) => {
+            const count = filterLeads(leads, "", value).length;
+            return (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={filter === value}
+                onClick={() => setFilter(value)}
+                className="group inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 rounded-full border border-hairline bg-panel px-4 text-[0.875rem] font-semibold text-muted transition-[background-color,border-color,color,transform] duration-150 hover:border-border hover:text-text active:scale-[0.97] aria-pressed:border-accent aria-pressed:bg-accent aria-pressed:font-extrabold aria-pressed:text-on-accent"
+              >
+                <span>{label}</span>
+                <span className="rounded-full bg-pill px-2 py-0.5 text-[0.75rem] leading-none font-bold text-text tabular-nums group-aria-pressed:bg-chip-count-active group-aria-pressed:text-on-accent">
+                  {count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {visible.length === 0 ? (
         <div role="status" className="panel flex flex-col items-center px-6 py-12 text-center">
@@ -277,7 +308,7 @@ export function LeadsView() {
               ? "Scan a card, or edit a lead and choose this event."
               : filter === "all"
                 ? "Try another word or clear your search."
-                : "Try another word or switch back to All leads."}
+                : "Try another word or clear the filters."}
           </p>
           {hasActiveFilter && (
             <button
