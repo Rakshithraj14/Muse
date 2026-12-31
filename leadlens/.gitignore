@@ -13,3 +13,4 @@ dist/
 !.dev.vars.example
 *.tsbuildinfo
 test-assets/
+web/src/assets/fonts/
