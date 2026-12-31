@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { LeadStore, type NewLead } from "./lead-store";
+import { LeadStore, PHOTO_BUDGET, type NewLead } from "./lead-store";
 
 function memoryStorage(): Storage {
   const data = new Map<string, string>();
@@ -65,6 +65,40 @@ describe("LeadStore", () => {
     store.add(input);
     expect(store.list()).toHaveLength(1);
     expect(storage.getItem("leadlens.leads.unreadable")).toBe("{broken");
+  });
+
+  it("updates one lead and keeps its photo, id and position", () => {
+    const store = new LeadStore(memoryStorage());
+    const older = store.add({ ...input, thumbnail: "data:image/jpeg;base64,AA" });
+    const newer = store.add(input);
+    store.update(older.id, { ...input, name: "Priya S." });
+    expect(store.list()[0]).toEqual(newer);
+    expect(store.list()[1]).toMatchObject({
+      id: older.id,
+      name: "Priya S.",
+      createdAt: older.createdAt,
+      thumbnail: older.thumbnail,
+    });
+  });
+
+  it("drops the photo once the photo budget is used up", () => {
+    const store = new LeadStore(memoryStorage());
+    const half = "x".repeat(PHOTO_BUDGET / 2);
+    expect(store.add({ ...input, thumbnail: half }).thumbnail).toBe(half);
+    expect(store.add({ ...input, thumbnail: half }).thumbnail).toBeUndefined();
+    expect(store.list()).toHaveLength(2);
+  });
+
+  it("saves the lead without its photo when the browser refuses the larger write", () => {
+    const storage = memoryStorage();
+    const { setItem } = storage;
+    storage.setItem = (key, value) => {
+      if (value.length > 1000) throw new Error("QuotaExceededError");
+      setItem(key, value);
+    };
+    const store = new LeadStore(storage);
+    expect(store.add({ ...input, thumbnail: "x".repeat(1000) }).thumbnail).toBeUndefined();
+    expect(store.list()).toHaveLength(1);
   });
 
   it("keeps existing leads when a write fails", () => {

@@ -13,6 +13,8 @@ export interface ContactFields {
 export interface Lead extends ContactFields {
   id: string;
   notes: string;
+  /** Small JPEG of the card as a data URL. Missing when there is no photo. */
+  thumbnail?: string;
   createdAt: IsoDateTime;
   updatedAt: IsoDateTime;
   /** Null while the lead exists only on the device (free tier). */

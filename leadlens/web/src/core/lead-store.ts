@@ -1,10 +1,17 @@
-import type { ContactFields, Lead } from "@leadlens/shared";
+import type { Lead } from "@leadlens/shared";
+import { cleanFields, mergeLead, type LeadFields } from "./lead-fields";
 
 const STORAGE_KEY = "leadlens.leads.v1";
 /** Unreadable data is moved here instead of being overwritten by the next save. */
 const RECOVERY_KEY = "leadlens.leads.unreadable";
 
-export type NewLead = ContactFields & { notes: string };
+/**
+ * Photos are only stored while all leads together stay below this many characters.
+ * Browsers allow roughly 2.5 to 5 million, so the rest stays free for contact details.
+ */
+export const PHOTO_BUDGET = 2_000_000;
+
+export type NewLead = LeadFields & { thumbnail?: string | undefined };
 
 /** Free-tier lead storage: everything stays in this browser. Newest lead first. */
 export class LeadStore {
@@ -24,19 +31,39 @@ export class LeadStore {
     return this.#cachedLeads;
   };
 
-  /** Throws if the browser refuses the write, for example when storage is full. */
-  add(input: NewLead): Lead {
+  /**
+   * Saves the lead without its photo when there is no room for it.
+   * Throws if the browser refuses even that, for example when storage is blocked.
+   */
+  add({ thumbnail, ...fields }: NewLead): Lead {
     const now = new Date().toISOString();
     const lead: Lead = {
-      ...input,
+      ...cleanFields(fields),
       id: createId(),
       createdAt: now,
       updatedAt: now,
       workspaceId: null,
       scannedBy: null,
     };
-    this.#write([lead, ...this.list()]);
+    const saved = this.list();
+    const usedLength = this.#cachedRaw?.length ?? 0;
+    if (thumbnail && usedLength + thumbnail.length <= PHOTO_BUDGET) {
+      const withPhoto = { ...lead, thumbnail };
+      try {
+        this.#write([withPhoto, ...saved]);
+        return withPhoto;
+      } catch {
+        // Contact details matter more than the photo, so try again without it.
+      }
+    }
+    this.#write([lead, ...saved]);
     return lead;
+  }
+
+  /** Does nothing if the lead is gone. Throws if the browser refuses the write. */
+  update(id: string, edits: LeadFields): void {
+    const now = new Date().toISOString();
+    this.#write(this.list().map((lead) => (lead.id === id ? mergeLead(lead, edits, now) : lead)));
   }
 
   remove(id: string): void {
