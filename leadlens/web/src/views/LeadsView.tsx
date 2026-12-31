@@ -1,20 +1,31 @@
-import type { Lead, LeadEvent, LeadStatus } from "@leadlens/shared";
+import type { CompanyProfile, Lead, LeadEvent, LeadStatus, ScanQuota } from "@leadlens/shared";
 import { useEffect, useRef, useState } from "react";
 import { EmailAction } from "../components/EmailAction";
 import { Icon, type IconName } from "../components/Icon";
 import { InstallBanner } from "../components/InstallBanner";
 import { LeadForm } from "../components/LeadForm";
+import { LeadScoreSection, type LeadAiContext } from "../components/LeadScoreSection";
 import { PillSelect } from "../components/PillSelect";
 import { SectionTabs } from "../components/SectionTabs";
 import { ShareBar } from "../components/ShareBar";
+import {
+  accountCacheKey,
+  beginAccountRead,
+  commitAccountRead,
+  getCachedAccount,
+  invalidateAccountCache,
+} from "../core/account-cache";
 import { sortEvents } from "../core/events";
 import { contactLinks, introMessage, introSubject } from "../core/lead-actions";
 import { changedFields, type LeadFields } from "../core/lead-fields";
 import { filterLeads, missingContact, type LeadFilter } from "../core/lead-filter";
+import { profileHashOf } from "../core/lead-score";
 import { STATUS_LABELS, STATUSES } from "../core/lead-status";
 import { leadShareText } from "../core/social";
+import { ApiError } from "../core/sync/api-client";
 import { downloadVcard, leadStore, titleOf, useEvents, useLeads } from "../leads";
 import { leadsLink, useRoute } from "../route";
+import { sync, useSyncStatus } from "../sync";
 
 const FILTERS: ReadonlyArray<{ value: LeadFilter; label: string }> = [
   { value: "all", label: "All" },
@@ -53,6 +64,16 @@ function breakableText(text: string) {
 export function LeadsView() {
   const allLeads = useLeads();
   const events = useEvents();
+  const account = useSyncStatus();
+  const user = account?.user ?? null;
+  const token = user && sync ? sync.getToken() : null;
+  const cacheKey = accountCacheKey(user?.id, token);
+  const [quota, setQuota] = useState<ScanQuota | null>(
+    () => getCachedAccount(cacheKey, "quota") ?? null,
+  );
+  const [companyProfile, setCompanyProfile] = useState<CompanyProfile | null | undefined>(() =>
+    getCachedAccount(cacheKey, "companyProfile"),
+  );
   // In the address, so an event can link here and "back" returns to it.
   const eventId = useRoute().options.get("event");
   const event = events.find(({ id }) => id === eventId);
@@ -63,6 +84,59 @@ export function LeadsView() {
   const editingId = editing?.id ?? null;
   const lastEdited = useRef<string | null>(null);
 
+  useEffect(() => {
+    if (!user || !sync || !token) {
+      setQuota(null);
+      setCompanyProfile(undefined);
+      return;
+    }
+    setQuota(getCachedAccount(cacheKey, "quota") ?? null);
+    setCompanyProfile(getCachedAccount(cacheKey, "companyProfile"));
+    let active = true;
+    const api = sync.getApi();
+    const quotaSeq = beginAccountRead();
+    const profileSeq = beginAccountRead();
+    api
+      .getScanQuota(token)
+      .then((loaded) => {
+        const committed = commitAccountRead(cacheKey, "quota", loaded, quotaSeq);
+        if (active && committed) setQuota(loaded);
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        if (error instanceof ApiError && error.status === 401) {
+          invalidateAccountCache(cacheKey, "quota");
+          setQuota(null);
+        }
+      });
+    api
+      .getCompanyProfile(token)
+      .then((loaded) => {
+        const committed = commitAccountRead(cacheKey, "companyProfile", loaded, profileSeq);
+        if (active && committed) setCompanyProfile(loaded);
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        if (error instanceof ApiError && error.status === 401) {
+          invalidateAccountCache(cacheKey, "companyProfile");
+          setCompanyProfile(undefined);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [user?.id, token, cacheKey]);
+
+  const ai: LeadAiContext = {
+    isSignedIn: Boolean(user && token && sync),
+    userId: user?.id ?? null,
+    token,
+    quota,
+    hasProfile: companyProfile === undefined ? null : companyProfile !== null,
+    profileHash: profileHashOf(companyProfile),
+    onQuotaUpdate: setQuota,
+  };
+
   // Opens the form at the top, and returns to the same lead afterwards.
   useEffect(() => {
     if (editingId) window.scrollTo(0, 0);
@@ -71,7 +145,15 @@ export function LeadsView() {
   }, [editingId]);
 
   if (editing) {
-    return <EditLead key={editing.id} opened={editing} leads={allLeads} onClose={() => setEditing(null)} />;
+    return (
+      <EditLead
+        key={editing.id}
+        opened={editing}
+        leads={allLeads}
+        ai={ai}
+        onClose={() => setEditing(null)}
+      />
+    );
   }
   if (allLeads.length === 0) return <NoLeads />;
 
@@ -221,6 +303,7 @@ export function LeadsView() {
                 key={lead.id}
                 lead={lead}
                 event={events.find(({ id }) => id === lead.eventId)}
+                ai={ai}
                 onEdit={() => setEditing(lead)}
               />
             ))}
@@ -254,10 +337,11 @@ interface EditLeadProps {
   /** The lead as it was when the form was opened. */
   opened: Lead;
   leads: readonly Lead[];
+  ai: LeadAiContext;
   onClose: () => void;
 }
 
-function EditLead({ opened, leads, onClose }: EditLeadProps) {
+function EditLead({ opened, leads, ai, onClose }: EditLeadProps) {
   const events = useEvents();
   // It may change or go while the form is open, in another tab or through sync.
   const latest = leads.find(({ id }) => id === opened.id);
@@ -301,6 +385,7 @@ function EditLead({ opened, leads, onClose }: EditLeadProps) {
       {thumbnail && (
         <img src={thumbnail} alt={`Photo of ${titleOf(opened)}`} className="photo max-h-56" />
       )}
+      <LeadScoreSection lead={current} ai={ai} variant="detail" />
       <LeadForm
         initial={opened}
         editing={opened}
@@ -317,10 +402,11 @@ interface LeadCardProps {
   lead: Lead;
   /** Where the lead was met. */
   event: LeadEvent | undefined;
+  ai: LeadAiContext;
   onEdit: () => void;
 }
 
-function LeadCard({ lead, event, onEdit }: LeadCardProps) {
+function LeadCard({ lead, event, ai, onEdit }: LeadCardProps) {
   const title = titleOf(lead);
   const missing = missingContact(lead);
   const links = contactLinks(lead, event?.name);
@@ -461,6 +547,8 @@ function LeadCard({ lead, event, onEdit }: LeadCardProps) {
           {lead.notes}
         </p>
       )}
+
+      <LeadScoreSection lead={lead} ai={ai} variant="card" />
 
       {statusError && (
         <p role="alert" className="text-sm font-semibold text-danger">
