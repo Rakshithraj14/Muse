@@ -59,7 +59,10 @@ export function ScanView() {
     setCameraOpen(true);
   }
 
+  /** A new photo may show someone else's card, so nothing typed for the last one is kept. */
   function showPhoto(next: Photo) {
+    setTyped({});
+    setInterrupted(null);
     setStatus("");
     setPickerError("");
     setCameraOpen(false);
@@ -106,11 +109,11 @@ export function ScanView() {
     else if (code) reviewCode(code);
   }
 
-  function reviewCode({ fields, notes }: QrContact) {
+  function reviewCode({ fields, notes }: QrContact, kept = typed) {
     // The code was read, so the edges of the card do not matter.
     setAdjustable(null);
     setCameraOpen(false);
-    reviewFields(fields, notes);
+    reviewFields(fields, notes, kept);
   }
 
   function closeDraft() {
@@ -129,8 +132,9 @@ export function ScanView() {
     setDraft({ ...EMPTY_FIELDS, eventId: suggestedEventId() });
   }
 
-  function reviewFields(fields: ContactFields, notes = "") {
-    const next = { ...EMPTY_FIELDS, ...fields, notes, eventId: suggestedEventId(), ...typed };
+  function reviewFields(fields: ContactFields, notes = "", kept = typed) {
+    const next = { ...EMPTY_FIELDS, ...fields, notes, eventId: suggestedEventId(), ...kept };
+    setTyped(kept);
     setInterrupted(null);
     setStatus("");
     setFromScan(true);
@@ -242,7 +246,7 @@ export function ScanView() {
     return (
       <CameraCapture
         onPhoto={showPhoto}
-        onQr={reviewCode}
+        onQr={(code) => reviewCode(code, {})}
         onCancel={leaveReading}
       />
     );
