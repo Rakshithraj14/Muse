@@ -1,12 +1,32 @@
-import type { CompanyProfile, ScanQuota } from "@leadlens/shared";
-import { companyProfileSchema } from "@leadlens/shared/schemas";
+import type { CompanyProfile, CompanyProfileDraft, ScanQuota } from "@leadlens/shared";
+import { companyProfileLookupSchema, companyProfileSchema } from "@leadlens/shared/schemas";
 import { useEffect, useState, type FormEvent } from "react";
+import {
+  applyCompanyProfileDraft,
+  companyProfileDraftNote,
+  describeProfileLookupError,
+} from "../core/company-profile-draft";
 import { ApiError } from "../core/sync/api-client";
 import { sync, useSyncStatus } from "../sync";
 import { Icon } from "./Icon";
 
 const EMPTY_PROFILE: CompanyProfile = { company: "", offering: "", idealCustomer: "" };
 const resetFormat = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
+
+const CONFIDENCE_STYLE: Record<CompanyProfileDraft["confidence"], { label: string; className: string }> = {
+  high: {
+    label: "High confidence",
+    className: "border-success/40 bg-success/12 text-success",
+  },
+  medium: {
+    label: "Medium confidence",
+    className: "border-warning/45 bg-warning/12 text-warning",
+  },
+  low: {
+    label: "Low confidence",
+    className: "border-danger/40 bg-danger/10 text-danger",
+  },
+};
 
 /** Company profile form and monthly AI scan quota meter. */
 export function CompanyProfilePanel() {
@@ -19,6 +39,11 @@ export function CompanyProfilePanel() {
   const [saveMessage, setSaveMessage] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<keyof CompanyProfile, string>>>({});
   const [attempt, setAttempt] = useState(0);
+
+  const [isFilling, setIsFilling] = useState(false);
+  const [draft, setDraft] = useState<CompanyProfileDraft | null>(null);
+  const [fillError, setFillError] = useState<{ message: string; showPlansLink: boolean } | null>(null);
+  const [fillRevision, setFillRevision] = useState(0);
 
   useEffect(() => {
     if (!user || !sync) return;
@@ -76,6 +101,41 @@ export function CompanyProfilePanel() {
     );
   }
 
+  async function fillWithAi() {
+    setSaveMessage("");
+    setFillError(null);
+    const parsed = companyProfileLookupSchema.safeParse({ company: profile.company });
+    if (!parsed.success) {
+      setFieldErrors((prev) => ({
+        ...prev,
+        company: parsed.error.issues[0]?.message ?? "Enter a company name",
+      }));
+      return;
+    }
+    const token = sync?.getToken();
+    if (!token || !sync) {
+      setFillError({
+        message: "Your session expired. Sign in again on the General tab.",
+        showPlansLink: false,
+      });
+      return;
+    }
+
+    setFieldErrors((prev) => ({ ...prev, company: undefined, offering: undefined }));
+    setIsFilling(true);
+    try {
+      const result = await sync.getApi().fetchCompanyProfile(token, parsed.data.company);
+      setProfile((current) => applyCompanyProfileDraft(current, result.draft));
+      setQuota(result.quota);
+      setDraft(result.draft);
+      setFillRevision((n) => n + 1);
+    } catch (error) {
+      setFillError(describeProfileLookupError(error));
+    } finally {
+      setIsFilling(false);
+    }
+  }
+
   async function save(event: FormEvent) {
     event.preventDefault();
     setSaveMessage("");
@@ -97,6 +157,8 @@ export function CompanyProfilePanel() {
     try {
       const saved = await sync.getApi().saveCompanyProfile(token, parsed.data);
       setProfile(saved);
+      setDraft(null);
+      setFillError(null);
       setSaveMessage("Company profile saved. New AI scans will score leads against it.");
       setPhase("ready");
     } catch (error) {
@@ -107,6 +169,12 @@ export function CompanyProfilePanel() {
 
   const remaining = quota ? Math.max(0, quota.limit - quota.used) : 0;
   const usedPercent = quota && quota.limit > 0 ? Math.min(100, Math.round((quota.used / quota.limit) * 100)) : 0;
+  const isPaidPlan = quota ? quota.limit > 0 : true;
+  const hasQuotaLeft = quota ? quota.used < quota.limit : true;
+  const draftNote = draft ? companyProfileDraftNote(draft) : "";
+  const isLowConfidence = draft?.confidence === "low";
+  const hasFilledOffering = Boolean(draft?.what_they_sell);
+  const hasFilledCustomer = Boolean(draft?.ideal_customer);
 
   return (
     <div className="space-y-5">
@@ -177,35 +245,134 @@ export function CompanyProfilePanel() {
         </div>
 
         <div>
-          <label className="label">
+          <label htmlFor="company-profile-name" className="label">
             Company name
+          </label>
+          <div className="mt-1.5 flex flex-wrap items-center gap-2">
             <input
-              className={`field ${fieldErrors.company ? "border-danger" : ""}`}
+              id="company-profile-name"
+              className={`field min-w-[10rem] flex-1 ${fieldErrors.company ? "border-danger" : ""}`}
               value={profile.company}
               aria-invalid={Boolean(fieldErrors.company)}
               placeholder="Northline Textiles"
               onChange={(event) => {
                 setProfile((p) => ({ ...p, company: event.target.value }));
                 setFieldErrors((e) => ({ ...e, company: undefined }));
+                setFillError(null);
+                setSaveMessage("");
               }}
             />
-          </label>
+            <button
+              type="button"
+              className="btn min-h-12 shrink-0 gap-1.5 border-accent/55 bg-accent-soft px-3.5 text-[0.8125rem] font-bold text-accent-text hover:border-accent hover:bg-accent/25 sm:px-4 sm:text-[0.875rem]"
+              aria-busy={isFilling}
+              disabled={isFilling || phase === "loading" || phase === "saving" || !isPaidPlan || !hasQuotaLeft}
+              onClick={fillWithAi}
+            >
+              <Icon
+                name="sparkles"
+                className={`size-4 ${isFilling ? "animate-pulse" : ""}`}
+                strokeWidth={2.2}
+              />
+              {isFilling ? "Filling..." : "Fill with AI"}
+            </button>
+          </div>
           {fieldErrors.company && (
             <p className="mt-1.5 text-[0.8125rem] font-semibold text-danger">{fieldErrors.company}</p>
           )}
+          {quota && !isPaidPlan && (
+            <p className="mt-1.5 text-[0.8125rem] text-muted">
+              Fill with AI is part of the paid plans.{" "}
+              <a href="#/plans" className="font-bold text-accent-text underline underline-offset-2">
+                Upgrade
+              </a>
+            </p>
+          )}
+          {quota && isPaidPlan && !hasQuotaLeft && (
+            <p className="mt-1.5 text-[0.8125rem] text-muted">
+              Monthly AI quota reached. You can still edit and save your profile manually.
+            </p>
+          )}
+          {fillError && (
+            <div
+              role="alert"
+              className="fade mt-2.5 flex items-start gap-2 rounded-[18px] border border-danger/35 bg-danger/8 px-3.5 py-2.5 text-[0.8125rem] font-semibold text-danger"
+            >
+              <Icon name="alertCircle" className="mt-0.5 size-4 shrink-0" strokeWidth={2.2} />
+              <div className="space-y-1">
+                <p>{fillError.message}</p>
+                {fillError.showPlansLink && (
+                  <a href="#/plans" className="inline-block font-bold underline underline-offset-2">
+                    Compare plans
+                  </a>
+                )}
+              </div>
+            </div>
+          )}
         </div>
+
+        {draft && (
+          <div
+            role="status"
+            aria-live="polite"
+            className={`fade space-y-2.5 rounded-[18px] border px-4 py-3 ${
+              isLowConfidence
+                ? "border-warning/45 bg-warning/10"
+                : "border-accent/40 bg-accent-soft"
+            }`}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className={`chip ${CONFIDENCE_STYLE[draft.confidence].className}`}>
+                  {isLowConfidence && <Icon name="alertCircle" className="size-3.5" strokeWidth={2.2} />}
+                  {CONFIDENCE_STYLE[draft.confidence].label}
+                </span>
+                <span className="text-[0.8125rem] font-bold text-text">
+                  {isLowConfidence ? "Could not verify details" : "Review and edit before saving"}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="icon-btn -mt-2 -mr-2"
+                aria-label="Dismiss AI draft note"
+                onClick={() => setDraft(null)}
+              >
+                <Icon name="x" className="size-4" strokeWidth={2} />
+              </button>
+            </div>
+            {draftNote && (
+              <p className="text-[0.8125rem] leading-relaxed text-body">{draftNote}</p>
+            )}
+            {draft.industries.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 pt-0.5" aria-label="Suggested industries">
+                {draft.industries.map((industry) => (
+                  <span
+                    key={industry}
+                    className="chip border-hairline bg-panel text-[0.75rem] font-semibold text-body"
+                  >
+                    {industry}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         <div>
           <label className="label">
             What you sell
             <textarea
-              className={`field min-h-24 resize-y ${fieldErrors.offering ? "border-danger" : ""}`}
+              key={hasFilledOffering ? `offering-${fillRevision}` : "offering"}
+              className={`field min-h-24 resize-y ${fieldErrors.offering ? "border-danger" : ""} ${
+                hasFilledOffering ? "field-materialize-input" : ""
+              }`}
               value={profile.offering}
               aria-invalid={Boolean(fieldErrors.offering)}
               placeholder="Organic woven fabrics for apparel brands and hospitality buyers."
               onChange={(event) => {
                 setProfile((p) => ({ ...p, offering: event.target.value }));
                 setFieldErrors((e) => ({ ...e, offering: undefined }));
+                setSaveMessage("");
               }}
             />
           </label>
@@ -218,10 +385,14 @@ export function CompanyProfilePanel() {
           <label className="label">
             Ideal customer (optional)
             <textarea
-              className="field min-h-20 resize-y"
+              key={hasFilledCustomer ? `customer-${fillRevision}` : "customer"}
+              className={`field min-h-20 resize-y ${hasFilledCustomer ? "field-materialize-input" : ""}`}
               value={profile.idealCustomer}
               placeholder="Procurement leads, brand founders and export buyers."
-              onChange={(event) => setProfile((p) => ({ ...p, idealCustomer: event.target.value }))}
+              onChange={(event) => {
+                setProfile((p) => ({ ...p, idealCustomer: event.target.value }));
+                setSaveMessage("");
+              }}
             />
           </label>
         </div>
@@ -237,7 +408,11 @@ export function CompanyProfilePanel() {
           </p>
         )}
 
-        <button type="submit" className="btn btn-primary w-full" disabled={phase === "saving" || phase === "loading"}>
+        <button
+          type="submit"
+          className="btn btn-primary w-full"
+          disabled={phase === "saving" || phase === "loading" || isFilling}
+        >
           <Icon name="check" className="size-4.5" strokeWidth={2.2} />
           {phase === "saving" ? "Saving profile" : "Save company profile"}
         </button>

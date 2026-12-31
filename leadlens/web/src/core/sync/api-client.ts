@@ -4,6 +4,7 @@ import type {
   Card,
   Checkout,
   CompanyProfile,
+  CompanyProfileDraft,
   CrmProviderId,
   CrmPushResult,
   EnrichmentResult,
@@ -18,6 +19,7 @@ import type {
   SyncedLead,
   SyncPage,
 } from "@leadlens/shared";
+import { companyProfileDraftSchema } from "@leadlens/shared/schemas";
 
 export type SyncedRecord = SyncedLead | SyncedEvent;
 
@@ -117,6 +119,21 @@ export class ApiClient {
   async saveCompanyProfile(token: string, profile: CompanyProfile): Promise<CompanyProfile> {
     const data = (await this.#send("PUT", "/company-profile", { token, body: profile })) as { profile: CompanyProfile };
     return data.profile;
+  }
+
+  async fetchCompanyProfile(
+    token: string,
+    company: string,
+  ): Promise<{ draft: CompanyProfileDraft; quota: ScanQuota }> {
+    const data = (await this.#send("POST", "/ai/company-profile", {
+      token,
+      body: { company },
+    })) as { draft?: unknown; quota?: ScanQuota };
+    const parsed = companyProfileDraftSchema.safeParse(data?.draft);
+    if (!parsed.success || !data?.quota || typeof data.quota.limit !== "number") {
+      throw new NetworkError("Not a company profile draft.");
+    }
+    return { draft: parsed.data, quota: data.quota };
   }
 
   async getScanQuota(token: string): Promise<ScanQuota> {
