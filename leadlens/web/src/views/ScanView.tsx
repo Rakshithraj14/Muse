@@ -12,12 +12,25 @@ import { parseCardText } from "../core/ocr-parse";
 import { leadStore } from "../leads";
 import { createThumbnail, type Photo } from "../photo";
 
+const CONTACT_KEYS: ReadonlyArray<keyof ContactFields> = [
+  "name",
+  "phone",
+  "email",
+  "company",
+  "website",
+];
+
+function countFoundFields(fields: LeadFields): number {
+  return CONTACT_KEYS.filter((key) => fields[key].trim().length > 0).length;
+}
+
 export function ScanView() {
   const [pasting, setPasting] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [photo, setPhoto] = useState<Photo | null>(null);
   const [uncropped, setUncropped] = useState<Photo | null>(null);
   const [draft, setDraft] = useState<LeadFields | null>(null);
+  const [fromScan, setFromScan] = useState(false);
   const [cardText, setCardText] = useState("");
   const [pickerError, setPickerError] = useState("");
   const [status, setStatus] = useState("");
@@ -49,15 +62,17 @@ export function ScanView() {
     setStatus("");
     setPickerError("");
     setHint("");
+    setFromScan(false);
     setDraft(EMPTY_FIELDS);
   }
 
   function reviewFields(fields: ContactFields) {
     const next = { ...fields, notes: "" };
     setStatus("");
+    setFromScan(true);
     setHint(
       hasContactField(next)
-        ? "Compare these details with your photo and fix anything that was misread."
+        ? "Check each captured field and fix anything that was misread."
         : "No contact details were found. Fill them in below, or go back and try a clearer photo.",
     );
     setDraft(next);
@@ -67,6 +82,7 @@ export function ScanView() {
     const thumbnail = photo ? createThumbnail(photo) : undefined;
     const lead = leadStore.add({ ...fields, thumbnail });
     setDraft(null);
+    setFromScan(false);
     setPhoto(null);
     setCardText("");
     setPasting(false);
@@ -78,25 +94,66 @@ export function ScanView() {
   }
 
   if (draft) {
+    const found = countFoundFields(draft);
     return (
       <div key="draft" className="fade space-y-5">
-        <div>
-          <h1>Check the details</h1>
-          {hint && <p className="mt-1 text-[0.9375rem]">{hint}</p>}
+        <div className="flex items-end justify-between gap-3">
+          <div>
+            <h1>{fromScan ? "Scan captured" : "New lead"}</h1>
+            {hint && <p className="mt-1.5 text-[0.9375rem] text-muted">{hint}</p>}
+          </div>
         </div>
-        {photo && (
+
+        {fromScan && (
+          <div className="stat-hero card-lock-flash flex items-center justify-between gap-4">
+            <div className="flex items-center gap-4">
+              <div className="flex items-baseline gap-1">
+                <span className="numeral text-[3rem] text-lime-frame">{found}</span>
+                <span className="numeral text-[1.5rem] text-stat-hero-muted">
+                  /{CONTACT_KEYS.length}
+                </span>
+              </div>
+              <div className="space-y-0.5">
+                <p className="font-heading text-[1.0625rem] font-extrabold text-stat-hero-ink">
+                  {found === 0 ? "No fields found" : found === 1 ? "Field captured" : "Fields captured"}
+                </p>
+                <p className="text-[0.8125rem] text-stat-hero-muted">
+                  {found > 0 ? "Tagged below until you edit" : "Add details manually below"}
+                </p>
+              </div>
+            </div>
+            {photo ? (
+              <img
+                src={photo.previewUrl}
+                alt="The scanned photo"
+                className="h-14 w-18 shrink-0 rounded-[14px] border border-white/15 object-cover"
+              />
+            ) : (
+              <span className="flex size-12 shrink-0 items-center justify-center rounded-2xl bg-lime-frame/15 text-lime-frame">
+                <Icon name="checkCircle" className="size-6" strokeWidth={2} />
+              </span>
+            )}
+          </div>
+        )}
+
+        {!fromScan && photo && (
           <img
             src={photo.previewUrl}
             alt="The scanned photo"
             className="photo max-h-56"
           />
         )}
+
         <LeadForm
           initial={draft}
+          revealScanned={fromScan}
           submitLabel="Save lead"
           cancelLabel="Back"
           onSave={save}
-          onCancel={() => setDraft(null)}
+          onCancel={() => {
+            setDraft(null);
+            setFromScan(false);
+          }}
         />
       </div>
     );
@@ -136,30 +193,32 @@ export function ScanView() {
   }
 
   return (
-    <div key="start" className="fade space-y-6">
-      <div>
-        <h1>Scan</h1>
-        <p className="mt-1 text-[0.9375rem]">
-          Cards and badges are read on this device and never uploaded.
-        </p>
+    <div key="start" className="fade space-y-5">
+      <div className="flex items-end justify-between gap-3">
+        <div>
+          <h1>Scan</h1>
+          <p className="mt-1.5 text-[0.9375rem] text-muted">
+            Cards and badges are read on this device and never uploaded.
+          </p>
+        </div>
       </div>
 
       {status && (
         <div
           role="status"
-          className="fade flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-success/35 bg-success/10 px-4 py-3 text-text"
+          className="fade flex flex-wrap items-center justify-between gap-3 rounded-[22px] border border-success/35 bg-success/12 px-4 py-3.5 text-text"
         >
-          <span className="flex items-center gap-2.5 text-[0.9375rem] font-medium">
-            <Icon name="checkCircle" className="size-5 shrink-0 text-success" />
+          <span className="flex items-center gap-2.5 text-[0.9375rem] font-semibold">
+            <Icon name="checkCircle" className="size-5 shrink-0 text-success" strokeWidth={2.2} />
             {status}
           </span>
           <div className="flex items-center gap-1">
             <a
               href="#/leads"
-              className="inline-flex min-h-9 items-center gap-1 rounded-lg px-2.5 text-sm font-bold text-success hover:bg-success/15"
+              className="inline-flex min-h-9 items-center gap-1 rounded-full px-3 text-sm font-bold text-success hover:bg-success/15"
             >
               View leads
-              <Icon name="arrowRight" className="size-4" />
+              <Icon name="arrowRight" className="size-4" strokeWidth={2.2} />
             </a>
             <button
               type="button"
@@ -177,12 +236,17 @@ export function ScanView() {
 
       <div className="space-y-2.5">
         <div className="grid grid-cols-1 gap-3 min-[340px]:grid-cols-2">
-          <button type="button" className="btn btn-primary w-full" onClick={openCamera}>
-            <Icon name="camera" />
+          <button
+            type="button"
+            className="btn btn-primary min-h-14 w-full text-[1rem]"
+            onClick={openCamera}
+          >
+            <Icon name="camera" className="size-5" strokeWidth={2.2} />
             Open camera
           </button>
           <PhotoPicker
             label="Choose photo"
+            size="lg"
             className="w-full"
             onPick={startCrop}
             onError={setPickerError}
@@ -191,7 +255,7 @@ export function ScanView() {
         {pickerError && (
           <p
             role="alert"
-            className="flex items-center gap-2 rounded-xl border border-danger/30 bg-danger/8 px-3.5 py-2.5 text-sm text-danger"
+            className="flex items-center gap-2 rounded-[18px] border border-danger/35 bg-danger/10 px-4 py-3 text-sm font-semibold text-danger"
           >
             <Icon name="alertCircle" className="size-4 shrink-0" />
             {pickerError}
@@ -199,71 +263,80 @@ export function ScanView() {
         )}
       </div>
 
-      <div className="space-y-4 border-t border-hairline pt-4">
-        <div className="flex flex-wrap items-center justify-center gap-2">
-          <button
-            type="button"
-            className="btn btn-quiet gap-1.5 text-[0.875rem]"
-            aria-expanded={pasting}
-            onClick={() => setPasting(!pasting)}
-          >
-            <Icon name="clipboard" className="size-4" />
-            Paste text
-          </button>
-          <span aria-hidden="true" className="h-4 w-px bg-hairline" />
-          <button
-            type="button"
-            className="btn btn-quiet gap-1.5 text-[0.875rem]"
-            onClick={enterByHand}
-          >
-            <Icon name="pencil" className="size-4" />
-            Enter by hand
-          </button>
-        </div>
+      <div className="grid grid-cols-2 gap-3">
+        <button
+          type="button"
+          className="panel panel-interactive flex cursor-pointer items-center gap-3 rounded-[22px] p-4 text-left"
+          aria-expanded={pasting}
+          onClick={() => setPasting(!pasting)}
+        >
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-panel-subtle text-text">
+            <Icon name="clipboard" className="size-4.5" strokeWidth={2} />
+          </span>
+          <span className="min-w-0">
+            <span className="block text-[0.875rem] font-bold text-text">Paste text</span>
+            <span className="block text-[0.75rem] text-muted">Card or email</span>
+          </span>
+        </button>
 
-        {pasting && (
-          <div className="fade panel space-y-3.5">
-            <div className="flex items-center justify-between gap-2">
-              <label htmlFor="paste-text-input" className="label">
-                Paste contact text
-              </label>
-              <button
-                type="button"
-                className="icon-btn size-8"
-                aria-label="Close paste text"
-                onClick={() => setPasting(false)}
-              >
-                <Icon name="x" className="size-4" />
-              </button>
-            </div>
-            <textarea
-              id="paste-text-input"
-              className="field leading-relaxed"
-              rows={5}
-              autoFocus
-              placeholder={"Meera Nair\nNorthline Textiles\n+91 98450 12345\nmeera@northline.example"}
-              value={cardText}
-              onChange={(event) => setCardText(event.target.value)}
-            />
-            <button
-              type="button"
-              className="btn btn-primary w-full"
-              disabled={!cardText.trim()}
-              onClick={() => reviewFields(parseCardText(cardText))}
-            >
-              Read text
-            </button>
-          </div>
-        )}
+        <button
+          type="button"
+          className="panel panel-interactive flex cursor-pointer items-center gap-3 rounded-[22px] p-4 text-left"
+          onClick={enterByHand}
+        >
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-panel-subtle text-text">
+            <Icon name="pencil" className="size-4.5" strokeWidth={2} />
+          </span>
+          <span className="min-w-0">
+            <span className="block text-[0.875rem] font-bold text-text">Enter by hand</span>
+            <span className="block text-[0.75rem] text-muted">Manual entry</span>
+          </span>
+        </button>
       </div>
 
-      <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-[0.8125rem] text-muted">
+      {pasting && (
+        <div className="fade panel space-y-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor="paste-text-input" className="label text-[0.9375rem]">
+              Paste contact text
+            </label>
+            <button
+              type="button"
+              className="icon-btn size-9"
+              aria-label="Close paste text"
+              onClick={() => setPasting(false)}
+            >
+              <Icon name="x" className="size-4" />
+            </button>
+          </div>
+          <textarea
+            id="paste-text-input"
+            className="field resize-none leading-relaxed"
+            rows={5}
+            autoFocus
+            placeholder={"Meera Nair\nNorthline Textiles\n+91 98450 12345\nmeera@northline.example"}
+            value={cardText}
+            onChange={(event) => setCardText(event.target.value)}
+          />
+          <button
+            type="button"
+            className="btn btn-primary w-full"
+            disabled={!cardText.trim()}
+            onClick={() => reviewFields(parseCardText(cardText))}
+          >
+            Read text
+            <Icon name="arrowRight" className="size-4" strokeWidth={2.2} />
+          </button>
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 pt-1 text-[0.8125rem] font-medium text-muted">
         <span className="inline-flex items-center gap-1.5">
-          <Icon name="lock" className="size-3.5 text-accent-text" />
+          <Icon name="lock" className="size-3.5 text-accent-text" strokeWidth={2} />
           Private on-device OCR
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <Icon name="wifi" className="size-3.5 text-accent-text" />
+          <Icon name="wifi" className="size-3.5 text-accent-text" strokeWidth={2} />
           Offline after first scan
         </span>
       </div>
@@ -274,21 +347,29 @@ export function ScanView() {
 /** Single universal viewfinder accepting both landscape cards and upright badges. */
 function AdaptiveViewfinder() {
   return (
-    <div className="viewfinder flex aspect-[16/10] items-center justify-center">
-      <Brackets className="inset-4 sm:inset-5" />
+    <div className="viewfinder flex aspect-[16/10.4] items-center justify-center">
+      <div className="absolute top-3.5 left-4 z-10 inline-flex items-center gap-1.5 rounded-full bg-white/10 px-2.5 py-1 text-[0.6875rem] font-bold tracking-[0.06em] text-[#e8ece0] uppercase backdrop-blur-sm">
+        <span aria-hidden="true" className="size-1.5 rounded-full bg-lime-frame" />
+        Auto · Card &amp; Badge
+      </div>
+
+      <Brackets className="inset-4 top-11 sm:inset-5 sm:top-12" />
       <div aria-hidden="true" className="scan-sweep" />
+
       {/* Subtle upright badge outline overlapping the landscape card outline */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute aspect-[0.72] h-[78%] rounded-xl border border-dashed border-cyan/38"
+        className="pointer-events-none absolute top-11 bottom-5 aspect-[0.72] rounded-2xl border border-dashed border-lime-frame/35"
       />
-      <div className="relative flex aspect-[1.6] w-[72%] max-w-[21rem] flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-cyan/60 bg-[#0a1220]/55 px-4 py-3 text-center backdrop-blur-[1px]">
-        <span className="flex size-10 items-center justify-center rounded-full border border-cyan/30 bg-cyan/10 text-cyan">
-          <Icon name="aperture" className="size-5" />
+      <div className="relative mt-5 flex aspect-[1.6] w-[72%] max-w-[21rem] flex-col items-center justify-center gap-2.5 rounded-2xl border border-dashed border-lime-frame/65 bg-[#0b0d08]/70 px-4 py-3 text-center backdrop-blur-[1px]">
+        <span className="flex size-11 items-center justify-center rounded-2xl bg-lime-frame text-[#0b0d06]">
+          <Icon name="aperture" className="size-5.5" strokeWidth={2.2} />
         </span>
         <div className="space-y-0.5">
-          <p className="text-sm font-bold text-[#f2f6fc]">Frame a card or badge</p>
-          <p className="text-xs text-[#9fb3ce]">Auto-crops landscape or portrait</p>
+          <p className="font-heading text-[0.9375rem] font-extrabold text-[#f5f7f0]">
+            Frame a card or badge
+          </p>
+          <p className="text-[0.75rem] text-[#a5ac9a]">Auto-crops landscape or portrait</p>
         </div>
       </div>
     </div>

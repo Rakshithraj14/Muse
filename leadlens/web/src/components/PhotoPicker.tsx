@@ -5,6 +5,7 @@ import { Icon } from "./Icon";
 interface PhotoPickerProps {
   label: string;
   primary?: boolean;
+  size?: "default" | "lg";
   className?: string;
   onPick: (photo: Photo) => void;
   /** When provided, the parent renders the error so button rows stay evenly aligned. */
@@ -15,6 +16,7 @@ interface PhotoPickerProps {
 export function PhotoPicker({
   label,
   primary = false,
+  size = "default",
   className = "flex-1",
   onPick,
   onError,
@@ -49,7 +51,7 @@ export function PhotoPicker({
     <div className={className}>
       <button
         type="button"
-        className={`btn w-full ${primary ? "btn-primary" : ""}`}
+        className={`btn w-full ${size === "lg" ? "min-h-14 text-[1rem]" : ""} ${primary ? "btn-primary" : ""}`}
         disabled={loading}
         onClick={() => inputRef.current?.click()}
       >

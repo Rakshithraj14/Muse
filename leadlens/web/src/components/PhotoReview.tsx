@@ -57,7 +57,9 @@ export function PhotoReview(props: PhotoReviewProps) {
     <div className="fade space-y-5">
       <div>
         <h1>Check the photo</h1>
-        <p className="mt-1 text-[0.9375rem]">Make sure the text is sharp and upright.</p>
+        <p className="mt-1.5 text-[0.9375rem] text-muted">
+          Make sure the text is sharp and upright.
+        </p>
       </div>
       <img
         src={photo.previewUrl}
@@ -65,20 +67,22 @@ export function PhotoReview(props: PhotoReviewProps) {
         className="photo max-h-[52dvh]"
       />
       {(error || pickerError) && (
-        <div role="alert" className="panel flex items-start gap-3 border-danger/30 bg-danger/5">
+        <div role="alert" className="panel flex items-start gap-3 border-danger/35 bg-danger/8">
           <Icon name="alertCircle" className="mt-0.5 size-5 shrink-0 text-danger" />
           <p className="text-[0.9375rem] leading-relaxed text-text">{error || pickerError}</p>
         </div>
       )}
       {progress ? (
-        <div className="panel space-y-3.5">
-          <div className="flex items-center justify-between gap-2">
-            <p role="status" className="flex items-center gap-2 text-sm font-bold text-text">
-              <Icon name="aperture" className="size-4 animate-spin text-accent-text" />
+        <div className="stat-hero space-y-4">
+          <div className="flex items-end justify-between gap-3">
+            <p role="status" className="flex items-center gap-2.5 text-[0.9375rem] font-bold text-stat-hero-ink">
+              <Icon name="aperture" className="size-5 animate-spin text-lime-frame" strokeWidth={2.2} />
               {progress.label}
             </p>
             {percent !== null && (
-              <span className="text-sm font-medium text-muted tabular-nums">{percent}%</span>
+              <span className="numeral text-[2.5rem] text-lime-frame">
+                {percent}%
+              </span>
             )}
           </div>
           <progress
@@ -86,18 +90,22 @@ export function PhotoReview(props: PhotoReviewProps) {
             aria-label={progress.label}
             value={progress.value ?? undefined}
           />
-          <button type="button" className="btn w-full" onClick={stopReading}>
+          <button
+            type="button"
+            className="btn w-full border-white/15 bg-white/8 text-[#f5f7f0] hover:bg-white/16"
+            onClick={stopReading}
+          >
             Stop
           </button>
         </div>
       ) : (
         <div className="space-y-3">
           <div className="flex gap-3">
-            <button type="button" className="btn btn-primary flex-1" onClick={read}>
-              <Icon name="aperture" />
+            <button type="button" className="btn btn-primary min-h-14 flex-1" onClick={read}>
+              <Icon name="aperture" className="size-5" strokeWidth={2.2} />
               Read photo
             </button>
-            <button type="button" className="btn" onClick={onEnterByHand}>
+            <button type="button" className="btn min-h-14" onClick={onEnterByHand}>
               Enter by hand
             </button>
           </div>

@@ -84,7 +84,7 @@ export function PhotoCrop({ photo, onDone, onCancel }: PhotoCropProps) {
           tabIndex={0}
           aria-label="Crop position"
           aria-describedby="crop-help"
-          className="cursor-move touch-none select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan"
+          className="cursor-move touch-none select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lime-frame"
           onPointerDown={startDrag}
           onPointerMove={drag}
           onPointerUp={() => (lastPoint.current = null)}
@@ -100,8 +100,8 @@ export function PhotoCrop({ photo, onDone, onCancel }: PhotoCropProps) {
         </div>
       </CropFrame>
       <div className="flex items-center justify-between gap-2 text-sm text-muted">
-        <span className="inline-flex items-center gap-1.5">
-          <span className="size-1.5 rounded-full bg-cyan" />
+        <span className="inline-flex items-center gap-2 rounded-full border border-hairline bg-panel px-3 py-1 font-semibold">
+          <span className="size-2 rounded-full bg-lime-frame" />
           {orientation === "portrait" ? "Portrait frame" : "Landscape frame"}
           {orientation === detected && " (auto)"}
         </span>

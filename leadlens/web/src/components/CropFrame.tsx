@@ -16,12 +16,12 @@ export function CropFrame({ image, rect, children }: CropFrameProps) {
   const ratio = image.width / image.height;
   return (
     <div
-      className="relative mx-auto overflow-hidden rounded-2xl border border-[#243552] bg-[#0a1220] shadow-(--viewfinder-shadow) *:absolute *:inset-0 *:size-full"
+      className="relative mx-auto overflow-hidden rounded-[26px] border border-[#2a2f24] bg-[#0b0d08] shadow-(--viewfinder-shadow) *:absolute *:inset-0 *:size-full"
       style={{ aspectRatio: ratio, width: `min(100%, ${58 * ratio}dvh)` }}
     >
       {children}
       <div
-        className="pointer-events-none rounded-xl border border-dashed border-cyan/75 shadow-[0_0_0_9999px_rgb(5_9_16/0.6)] transition-[left,top,width,height] duration-150 ease-out"
+        className="pointer-events-none rounded-2xl border border-dashed border-lime-frame/75 shadow-[0_0_0_9999px_rgb(7_8_6/0.66)] transition-[left,top,width,height] duration-150 ease-out"
         style={{
           left: `${(rect.x / image.width) * 100}%`,
           top: `${(rect.y / image.height) * 100}%`,

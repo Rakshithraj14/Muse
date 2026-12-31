@@ -145,16 +145,16 @@ export function CameraCapture({ onCapture, onPick, onCancel }: CameraCaptureProp
         {!ready && (
           <div
             aria-hidden="true"
-            className="pointer-events-none flex flex-col items-center justify-center gap-2 bg-[#0a1220] text-sm text-[#c7d2e4]"
+            className="pointer-events-none flex flex-col items-center justify-center gap-2.5 bg-[#0b0d08] text-sm text-[#c9cec1]"
           >
-            <Icon name="camera" className="size-7 animate-pulse text-cyan" />
+            <Icon name="camera" className="size-7 animate-pulse text-lime-frame" />
             <span>Connecting camera</span>
           </div>
         )}
       </CropFrame>
       <div className="flex items-center justify-between gap-2 text-sm text-muted">
-        <span className="inline-flex items-center gap-1.5">
-          <span className="size-1.5 rounded-full bg-cyan" />
+        <span className="inline-flex items-center gap-2 rounded-full border border-hairline bg-panel px-3 py-1 font-semibold">
+          <span className="size-2 rounded-full bg-lime-frame" />
           {orientation === "portrait" ? "Portrait frame" : "Landscape frame"}
           {!manualOrientation && " (auto)"}
         </span>

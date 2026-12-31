@@ -1,106 +1,279 @@
+import { useEffect, useRef, useState } from "react";
 import { Brackets } from "../components/Brackets";
 import { Icon } from "../components/Icon";
+
+const SAMPLE_FIELDS = [
+  { id: "name", label: "Meera Nair", sub: "Buying manager" },
+  { id: "company", label: "Northline Textiles" },
+  { id: "phone", label: "+91 98450 12345" },
+] as const;
 
 /** Shown until the first lead is saved. */
 export function LandingView() {
   return (
-    <div className="grid items-center gap-9 lg:min-h-[calc(100dvh-12rem)] lg:grid-cols-[1.08fr_1fr] lg:gap-16">
-      <div className="space-y-5">
-        <p className="inline-flex items-center gap-2 rounded-full border border-hairline bg-panel px-3 py-1 text-xs font-bold tracking-wide text-muted">
-          <span aria-hidden="true" className="size-1.5 rounded-full bg-cyan" />
-          Card &amp; badge scanner
+    <div className="grid items-center gap-7 lg:min-h-[calc(100dvh-10rem)] lg:grid-cols-[1.06fr_1fr] lg:gap-14">
+      <div className="space-y-4 sm:space-y-6">
+        <p className="inline-flex items-center gap-2 rounded-full border border-hairline bg-panel px-3.5 py-1.5 text-[0.75rem] font-bold tracking-[0.06em] text-muted uppercase">
+          <span aria-hidden="true" className="size-2 rounded-full bg-lime-frame" />
+          Card &amp; badge OCR
         </p>
-        <h1 className="text-[2.5rem] leading-[1.03] tracking-[-0.03em] sm:text-[3.5rem] lg:text-[4rem]">
-          Scan a card. Know who to call first.
+
+        <h1 className="text-[2.75rem] leading-[0.98] tracking-[-0.04em] sm:text-[3.75rem] lg:text-[4.5rem]">
+          Scan a card.
+          <br />
+          Know who to{" "}
+          <span className="relative inline-block">
+            call.
+            <span
+              aria-hidden="true"
+              className="absolute right-0 -bottom-1.5 left-0 h-1.5 rounded-full bg-accent sm:-bottom-2 sm:h-2"
+            />
+          </span>
         </h1>
-        <p className="max-w-[33rem] text-[1.0625rem] leading-relaxed text-body">
-          Snap a business card or event badge, or pick a photo. LeadLens reads the details on your
-          device and saves them ready to call, email, or export.
+
+        <p className="max-w-[30rem] text-[1.0625rem] leading-relaxed text-body">
+          Snap a business card or event badge, or pick a photo. LeadLens reads every detail on your
+          device and keeps it ready to call, email, or export.
         </p>
-        <div className="space-y-3 pt-1">
-          <a href="#/scan" className="btn btn-primary min-h-[3.125rem] w-full sm:w-auto sm:px-8">
-            <Icon name="aperture" />
+
+        <div className="flex flex-col gap-3 pt-1 sm:flex-row sm:items-center">
+          <a
+            href="#/scan"
+            className="btn btn-primary min-h-14 w-full px-7 text-[1rem] sm:w-auto sm:px-8"
+          >
+            <Icon name="aperture" className="size-5" strokeWidth={2.2} />
             Start scanning
-            <Icon name="arrowRight" className="size-4" />
+            <Icon name="arrowRight" className="size-4.5" strokeWidth={2.2} />
           </a>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[0.8125rem] text-muted">
-            <span className="inline-flex items-center gap-1.5">
-              <Icon name="lock" className="size-3.5 text-accent-text" />
-              No account needed
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <Icon name="wifi" className="size-3.5 text-accent-text" />
-              Offline ready
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <Icon name="download" className="size-3.5 text-accent-text" />
-              CSV export
-            </span>
-          </div>
+          <a href="#/leads" className="btn min-h-14 w-full px-6 text-[0.9375rem] sm:w-auto">
+            View leads
+          </a>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2.5 pt-2 sm:gap-3">
+          <MetricTile value="0" label="Cloud uploads" highlight />
+          <MetricTile value="100%" label="On device" />
+          <MetricTile value="CSV" label="Ready export" />
         </div>
       </div>
+
       <ExampleScan />
     </div>
   );
 }
 
-/** A sample card in the viewfinder and the extracted lead it turns into. */
-function ExampleScan() {
+function MetricTile({
+  value,
+  label,
+  highlight = false,
+}: {
+  value: string;
+  label: string;
+  highlight?: boolean;
+}) {
   return (
     <div
-      role="img"
-      aria-label="Example: a business card in the viewfinder, and the lead read from it"
+      className={`rounded-[22px] border px-3.5 py-3.5 sm:px-4 sm:py-4 ${
+        highlight
+          ? "border-nav-dock-border bg-stat-hero-bg text-stat-hero-ink"
+          : "border-hairline bg-panel text-text"
+      }`}
+    >
+      <p
+        className={`numeral text-[1.75rem] sm:text-[2.125rem] ${
+          highlight ? "text-lime-frame" : "text-text"
+        }`}
+      >
+        {value}
+      </p>
+      <p
+        className={`mt-1.5 text-[0.75rem] font-semibold leading-tight ${
+          highlight ? "text-stat-hero-muted" : "text-muted"
+        }`}
+      >
+        {label}
+      </p>
+    </div>
+  );
+}
+
+/** Interactive sample scan: tapping replays the sweep and field-by-field capture. */
+function ExampleScan() {
+  const [scanId, setScanId] = useState(0);
+  const [foundCount, setFoundCount] = useState(3);
+  const [sweeping, setSweeping] = useState(false);
+  const timers = useRef<number[]>([]);
+
+  useEffect(() => {
+    return () => {
+      for (const timer of timers.current) window.clearTimeout(timer);
+    };
+  }, []);
+
+  function replayScan() {
+    for (const timer of timers.current) window.clearTimeout(timer);
+    timers.current = [];
+
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced) {
+      setFoundCount(3);
+      setSweeping(false);
+      return;
+    }
+
+    setScanId((current) => current + 1);
+    setFoundCount(0);
+    setSweeping(true);
+
+    timers.current.push(
+      window.setTimeout(() => setFoundCount(1), 220),
+      window.setTimeout(() => setFoundCount(2), 420),
+      window.setTimeout(() => setFoundCount(3), 620),
+      window.setTimeout(() => setSweeping(false), 780),
+    );
+  }
+
+  return (
+    <div
+      role="region"
+      aria-label="Interactive example showing a business card being scanned into a lead"
       className="mx-auto w-full max-w-[30rem]"
     >
-      <div className="viewfinder flex aspect-[4/3] items-center justify-center pb-8">
-        <Brackets className="inset-4 bottom-12 sm:inset-5 sm:bottom-13" />
-        <div aria-hidden="true" className="scan-sweep" />
-        <div className="relative flex aspect-[1.6] w-[72%] -rotate-2 flex-col justify-between overflow-hidden rounded-lg bg-[#eef2f8] p-[5.5%] text-[#0c1424] shadow-[0_18px_36px_rgb(0_0_0/0.48)]">
-          <div aria-hidden="true" className="absolute inset-x-0 top-0 h-1 bg-[#229cff]" />
-          <div>
-            <p className="font-heading text-lg leading-tight font-extrabold sm:text-xl">
-              <Found>Meera Nair</Found>
+      <div
+        className={`viewfinder flex aspect-[4/3.1] flex-col justify-between p-4 pb-11 sm:p-5 sm:pb-12 ${
+          sweeping ? "card-lock-flash" : ""
+        }`}
+      >
+        <div className="relative z-10 flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-2.5 py-1 text-[0.6875rem] font-bold tracking-[0.06em] text-[#e8ece0] uppercase backdrop-blur-sm">
+            <span
+              aria-hidden="true"
+              className={`size-1.5 rounded-full ${sweeping ? "bg-lime-frame" : "bg-[#5ee69c]"}`}
+            />
+            {sweeping ? "Reading" : "Locked"}
+          </span>
+          <button
+            type="button"
+            onClick={replayScan}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/15 bg-white/8 px-3 py-1 text-[0.75rem] font-bold text-[#f5f7f0] transition-[background-color,transform] duration-150 hover:bg-white/16 active:scale-95"
+          >
+            <Icon name="rotateCw" className="size-3.5" strokeWidth={2.2} />
+            Replay scan
+          </button>
+        </div>
+
+        <Brackets className="inset-4 top-12 bottom-12 sm:inset-5 sm:top-14 sm:bottom-13" />
+        {sweeping ? (
+          <div key={scanId} aria-hidden="true" className="scan-sweep-once" />
+        ) : (
+          <div aria-hidden="true" className="scan-sweep" />
+        )}
+
+        <button
+          type="button"
+          onClick={replayScan}
+          aria-label="Replay sample card scan"
+          className="relative mx-auto my-auto flex aspect-[1.62] w-[76%] -rotate-2 cursor-pointer flex-col justify-between overflow-hidden rounded-2xl bg-[#f4f6ef] p-[5.5%] text-left text-[#11130d] shadow-[0_22px_44px_rgb(0_0_0/0.55)] transition-transform duration-200 hover:rotate-0 active:scale-[0.98]"
+        >
+          <div aria-hidden="true" className="absolute inset-x-0 top-0 h-1.5 bg-[#11130d]" />
+          <div aria-hidden="true" className="absolute top-0 right-0 h-1.5 w-[28%] bg-lime-frame" />
+
+          <div className="pt-0.5">
+            <p className="font-heading text-[1.15rem] leading-tight font-extrabold sm:text-[1.3rem]">
+              <Found active={foundCount >= 1}>{SAMPLE_FIELDS[0].label}</Found>
             </p>
-            <p className="mt-1 text-xs text-[#46566e]">Buying manager</p>
+            <p className="mt-1 text-[0.75rem] font-medium text-[#525948]">{SAMPLE_FIELDS[0].sub}</p>
           </div>
-          <div className="space-y-1.5 text-xs font-medium">
+
+          <div className="space-y-1.5 text-[0.75rem] font-bold">
             <p>
-              <Found>Northline Textiles</Found>
+              <Found active={foundCount >= 2}>{SAMPLE_FIELDS[1].label}</Found>
             </p>
             <p className="tabular-nums">
-              <Found>+91 98450 12345</Found>
+              <Found active={foundCount >= 3}>{SAMPLE_FIELDS[2].label}</Found>
+            </p>
+          </div>
+        </button>
+      </div>
+
+      {/* Extracted CRM lead card */}
+      <div className="panel relative mx-2.5 -mt-9 space-y-3 p-4 sm:mx-4 sm:p-5">
+        <div className="flex items-center gap-3">
+          <span
+            aria-hidden="true"
+            className="avatar-tile size-11 text-sm"
+          >
+            MN
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <p
+                key={`name-${scanId}-${foundCount >= 1}`}
+                className={`truncate font-heading text-[1.0625rem] font-extrabold text-text ${
+                  foundCount >= 1 ? "lead-row-reveal" : "opacity-35"
+                }`}
+              >
+                {foundCount >= 1 ? "Meera Nair" : "Reading name..."}
+              </p>
+              {foundCount === 3 && (
+                <span className="chip shrink-0 border-success/35 bg-success/12 px-2 py-0.5 text-[0.6875rem] text-success">
+                  Ready
+                </span>
+              )}
+            </div>
+            <p
+              key={`co-${scanId}-${foundCount >= 2}`}
+              className={`truncate text-[0.8125rem] font-medium text-muted ${
+                foundCount >= 2 ? "lead-row-reveal" : "opacity-35"
+              }`}
+            >
+              {foundCount >= 2 ? "Northline Textiles" : "Finding company..."}
+            </p>
+          </div>
+
+          <div className="text-right">
+            <p className="numeral text-[1.625rem] text-text">
+              <span className={foundCount === 3 ? "text-accent-text" : "text-muted"}>
+                {foundCount}
+              </span>
+              <span className="text-muted/60">/3</span>
+            </p>
+            <p className="text-[0.625rem] font-bold tracking-[0.06em] text-muted uppercase">
+              Fields
             </p>
           </div>
         </div>
-      </div>
-      <div className="panel relative mx-3 -mt-8 flex items-center gap-3.5 sm:mx-4">
-        <span
-          aria-hidden="true"
-          className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-hairline bg-panel-subtle font-heading text-sm font-extrabold text-accent-text"
-        >
-          MN
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <p className="truncate font-bold text-text">Meera Nair</p>
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-success/35 bg-success/10 px-2 py-0.5 text-[0.6875rem] font-semibold text-success">
-              <span aria-hidden="true" className="size-1.5 rounded-full bg-success" />
-              Ready
-            </span>
-          </div>
-          <p className="truncate text-sm text-muted">Northline Textiles</p>
+
+        <div className="flex items-center justify-between gap-2 rounded-[16px] border border-hairline bg-panel-subtle px-3.5 py-2.5">
+          <span
+            key={`ph-${scanId}-${foundCount >= 3}`}
+            className={`flex items-center gap-2 text-[0.875rem] font-bold text-text tabular-nums ${
+              foundCount >= 3 ? "lead-row-reveal" : "text-muted opacity-40"
+            }`}
+          >
+            <Icon name="phone" className="size-4 text-accent-text" strokeWidth={2.2} />
+            {foundCount >= 3 ? "+91 98450 12345" : "Reading number..."}
+          </span>
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent">
+            <Icon name="arrowRight" className="size-4" strokeWidth={2.5} />
+          </span>
         </div>
-        <span className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-accent text-on-accent shadow-(--btn-primary-shadow)">
-          <Icon name="phone" className="size-4.5" />
-        </span>
       </div>
     </div>
   );
 }
 
-/** Text the reader has picked out. */
-function Found({ children }: { children: string }) {
+/** Text the reader has picked out on the sample card. */
+function Found({ active, children }: { active: boolean; children: string }) {
   return (
-    <span className="rounded-sm bg-cyan/25 px-1 py-0.5 outline-1 outline-[#0f98a8]">{children}</span>
+    <span
+      className={`rounded-md px-1.5 py-0.5 transition-all duration-200 ${
+        active
+          ? "found-highlight bg-lime-frame/35 outline-1 outline-[#4c6b00]"
+          : "bg-transparent outline-0"
+      }`}
+    >
+      {children}
+    </span>
   );
 }
