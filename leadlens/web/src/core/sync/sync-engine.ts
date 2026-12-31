@@ -147,8 +147,15 @@ export class SyncEngine {
       }
     } else if (again && conflict.kind === "deleted") {
       // The API never brings a deleted id back, so this becomes a new record.
-      const item = { ...(conflict.item as Item), id: createId(), updatedAt: new Date().toISOString() };
-      this.#tables[table].store.applySynced((items) => insert(items, [item]));
+      const newId = conflict.restoredId ?? createId();
+      state.change((data) => {
+        const stored = data.conflicts.find((other) => other.table === table && other.id === id);
+        if (stored?.kind === "deleted") stored.restoredId = newId;
+      });
+      const item = { ...(conflict.item as Item), id: newId, updatedAt: new Date().toISOString() };
+      this.#tables[table].store.applySynced((items) =>
+        items.some((other) => other.id === newId) ? items : insert(items, [item]),
+      );
       for (const lead of leads.list()) {
         if (conflict.leadIds?.includes(lead.id) && !lead.eventId) leads.update(lead.id, { eventId: item.id });
       }
@@ -187,7 +194,7 @@ export class SyncEngine {
     } catch (error) {
       if (!base && (error instanceof NetworkError || (error instanceof ApiError && error.status >= 500))) {
         // It may have been saved all the same. This tells later which edits came after it.
-        this.#change((data) => (data.unanswered[name][id] = sent));
+        this.#change((data) => (data.unanswered[name][id] ??= sent));
       }
       if (!(error instanceof ApiError)) throw error;
       if (error.status === 409 && error.current) this.#lost(table, error.current, base);

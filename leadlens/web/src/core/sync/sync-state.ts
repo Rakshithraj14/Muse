@@ -23,6 +23,8 @@ export type Conflict = { table: TableName; id: string } & (
       item: { id: string };
       /** The leads a deleted event had, to put them back into a restored one. */
       leadIds?: string[];
+      /** The id it is restored under, so that a second attempt does not add it twice. */
+      restoredId?: string;
     }
   /** Deleted here, but changed elsewhere, so it was kept. */
   | { kind: "kept" }
@@ -39,7 +41,7 @@ export interface SyncData {
    * from what is missing, so that lost local data never deletes anything from the account.
    */
   removed: Record<TableName, string[]>;
-  /** New records that were sent without getting an answer, as they were sent. */
+  /** New records that were sent without getting an answer, as they were first sent. */
   unanswered: Record<TableName, Record<string, Fields>>;
   /** The user chose to sign out, so there is no need to ask them back. */
   signedOut?: boolean;

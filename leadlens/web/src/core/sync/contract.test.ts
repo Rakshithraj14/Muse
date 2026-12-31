@@ -204,9 +204,18 @@ describe("two devices of one user", () => {
     await phone.sync();
     expect(phone.lead(id)!.eventId).toBeNull();
     tick();
+    // The storage fills up halfway. Trying again must not add a second event.
+    const { setItem } = phone.storage;
+    phone.storage.setItem = (key, value) => {
+      if (key.startsWith("leadlens.leads")) throw new Error("QuotaExceededError");
+      setItem(key, value);
+    };
+    expect(() => phone.engine.resolve(phone.conflicts()[0]!, true)).toThrow();
+    phone.storage.setItem = setItem;
     phone.engine.resolve(phone.conflicts()[0]!, true);
     await phone.sync();
     await laptop.sync();
+    expect(laptop.events.list()).toHaveLength(1);
     const restored = laptop.events.list()[0]!;
     expect(restored.name).toBe("Textile Expo");
     expect(laptop.leads.list().filter(({ eventId }) => eventId === restored.id).map((lead) => lead.id)).toEqual([id]);
@@ -384,6 +393,22 @@ describe("when requests fail", () => {
       expect(conflicts()).toEqual([]);
     }
     expect(phone.state.get()!.unanswered.leads).toEqual({});
+  });
+
+  it("keeps an edit when the retry after a lost answer fails as well", async () => {
+    const phone = await device();
+    const { id } = phone.leads.add(asha);
+    after = once("POST /leads", lose);
+    await expect(phone.sync()).rejects.toThrow(NetworkError);
+    tick();
+    phone.leads.update(id, { notes: "edited since" });
+    before = once("POST /leads", lose);
+    await expect(phone.sync()).rejects.toThrow(NetworkError);
+    await phone.sync();
+    expect(phone.lead(id)!.notes).toBe("edited since");
+    const laptop = await device();
+    await laptop.sync();
+    expect(laptop.lead(id)!.notes).toBe("edited since");
   });
 
   it("does not bring back a lead that was deleted after its answer was lost", async () => {
