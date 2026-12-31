@@ -1,10 +1,11 @@
-import type { CompanyProfile, CompanyProfileDraft, ScanQuota } from "@leadlens/shared";
+import type { CompanyProfile, CompanyProfileDraft, Plan, ScanQuota } from "@leadlens/shared";
 import { companyProfileLookupSchema, companyProfileSchema } from "@leadlens/shared/schemas";
 import { useEffect, useState, type FormEvent } from "react";
 import {
   applyCompanyProfileDraft,
   companyProfileDraftNote,
   describeProfileLookupError,
+  quotaUsageSummary,
 } from "../core/company-profile-draft";
 import { ApiError } from "../core/sync/api-client";
 import { sync, useSyncStatus } from "../sync";
@@ -34,6 +35,7 @@ export function CompanyProfilePanel() {
   const user = status?.user ?? null;
   const [profile, setProfile] = useState<CompanyProfile>(EMPTY_PROFILE);
   const [quota, setQuota] = useState<ScanQuota | null>(null);
+  const [activePlan, setActivePlan] = useState<Plan | null>(null);
   const [phase, setPhase] = useState<"loading" | "ready" | "saving" | "error">("loading");
   const [loadError, setLoadError] = useState("");
   const [saveMessage, setSaveMessage] = useState("");
@@ -56,11 +58,17 @@ export function CompanyProfilePanel() {
     let active = true;
     setPhase("loading");
     setLoadError("");
-    Promise.all([sync.getApi().getCompanyProfile(token), sync.getApi().getScanQuota(token)])
-      .then(([loadedProfile, loadedQuota]) => {
+    setActivePlan(null);
+    Promise.all([
+      sync.getApi().getCompanyProfile(token),
+      sync.getApi().getScanQuota(token),
+      sync.getApi().getSubscription(token).catch(() => null),
+    ])
+      .then(([loadedProfile, loadedQuota, subscription]) => {
         if (!active) return;
         setProfile(loadedProfile ?? EMPTY_PROFILE);
         setQuota(loadedQuota);
+        setActivePlan(subscription?.plan ?? null);
         setPhase("ready");
       })
       .catch((error: unknown) => {
@@ -216,7 +224,7 @@ export function CompanyProfilePanel() {
               />
             </div>
             <p className="text-[0.8125rem] text-stat-hero-muted">
-              {quota.used} used this month on the {user.plan} plan.
+              {quotaUsageSummary(quota, activePlan, user.plan)}
             </p>
           </div>
         )}

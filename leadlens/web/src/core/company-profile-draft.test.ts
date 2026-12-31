@@ -4,6 +4,7 @@ import {
   applyCompanyProfileDraft,
   companyProfileDraftNote,
   describeProfileLookupError,
+  quotaUsageSummary,
   UNKNOWN_COMPANY_NOTE,
 } from "./company-profile-draft";
 import { ApiClient, ApiError, NetworkError } from "./sync/api-client";
@@ -53,6 +54,28 @@ describe("companyProfileDraftNote", () => {
 
   it("falls back to an honest uncertainty note for low-confidence drafts", () => {
     expect(companyProfileDraftNote(UNKNOWN)).toBe(UNKNOWN_COMPANY_NOTE);
+  });
+});
+
+describe("quotaUsageSummary", () => {
+  const proQuota = { used: 0, limit: 200, resetsAt: "2027-02-01T00:00:00.000Z" };
+
+  it("uses the live subscription plan when the cached session plan is stale", () => {
+    expect(quotaUsageSummary(proQuota, "pro", "free")).toBe("0 used this month on the pro plan.");
+    expect(quotaUsageSummary({ ...proQuota, used: 5, limit: 1000 }, "team", "pro")).toBe(
+      "5 used this month on the team plan.",
+    );
+  });
+
+  it("omits a stale free-plan label when quota is paid and live plan is unavailable", () => {
+    expect(quotaUsageSummary(proQuota, null, "free")).toBe("0 used this month.");
+  });
+
+  it("falls back to a non-free session plan or omits when unknown", () => {
+    expect(quotaUsageSummary({ ...proQuota, used: 4 }, null, "pro")).toBe(
+      "4 used this month on the pro plan.",
+    );
+    expect(quotaUsageSummary({ ...proQuota, used: 4 }, null, null)).toBe("4 used this month.");
   });
 });
 

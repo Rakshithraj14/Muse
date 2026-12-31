@@ -1,4 +1,4 @@
-import type { CompanyProfile, CompanyProfileDraft } from "@leadlens/shared";
+import type { CompanyProfile, CompanyProfileDraft, Plan, ScanQuota } from "@leadlens/shared";
 import { ApiError, NetworkError } from "./sync/api-client";
 
 export const UNKNOWN_COMPANY_NOTE =
@@ -23,6 +23,21 @@ export function companyProfileDraftNote(draft: CompanyProfileDraft): string {
   if (draft.notes.trim()) return draft.notes.trim();
   if (draft.confidence === "low") return UNKNOWN_COMPANY_NOTE;
   return "";
+}
+
+/**
+ * Formats monthly AI scan usage without showing a stale "free plan" label when the
+ * cached sign-in session lags behind an upgraded subscription.
+ */
+export function quotaUsageSummary(
+  quota: ScanQuota,
+  livePlan: Plan | null,
+  sessionPlan: Plan | null,
+): string {
+  const plan = livePlan ?? (quota.limit > 0 && sessionPlan === "free" ? null : sessionPlan);
+  return plan
+    ? `${quota.used} used this month on the ${plan} plan.`
+    : `${quota.used} used this month.`;
 }
 
 export function describeProfileLookupError(error: unknown): {
