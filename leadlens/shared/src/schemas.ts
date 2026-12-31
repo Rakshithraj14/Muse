@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { CompanyProfile, Lead, LeadEvent, LeadStatus, PaidPlan } from "./index";
+import type { Card, CompanyProfile, Lead, LeadEvent, LeadStatus, PaidPlan } from "./index";
 
 /** For the API to use the same copy of Zod as these schemas. */
 export { z };
@@ -72,6 +72,54 @@ export const scanSchema = z.strictObject({
     .refine(({ mimeType, data }) => data.startsWith(IMAGE_STARTS[mimeType]), "Not an image of this type"),
 });
 
+export const slugSchema = z
+  .string()
+  .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "Use lowercase letters, digits and single hyphens")
+  .min(3)
+  .max(60);
+
+/** "" or an address that is safe as a link. The scheme may be missing, as on printed cards. */
+const website = text(500).regex(
+  /^((https?:\/\/)?[^\s/:@?#\\]+\.[^\s/:@?#\\]+(:\d+)?([/?#]\S*)?)?$/i,
+  "Must be a web address",
+);
+const email = z.union([z.literal(""), z.email("Enter a full email address").max(320)]);
+
+const HIDEABLE = ["title", "company", "phone", "email", "website", "location", "bio"] as const;
+
+export const cardSchema = z.strictObject({
+  slug: slugSchema,
+  visibility: z.enum(["public", "unlisted", "private"]),
+  hiddenFields: z.array(z.enum(HIDEABLE)).max(HIDEABLE.length),
+  leadForm: z.boolean(),
+  name: text(120).min(1),
+  title: text(120),
+  company: text(160),
+  phone: text(60),
+  email: z.string().trim().pipe(email),
+  website,
+  location: text(160),
+  bio: text(400),
+});
+
+/** What a visitor leaves on somebody's card. Also checked in the browser, so messages are shown. */
+export const cardLeadSchema = z
+  .strictObject({
+    /** Made once per form, so that sending again after a lost answer makes no second lead. */
+    id: idSchema,
+    name: z.string().trim().min(1, "Enter your name").max(120, "Use at most 120 characters"),
+    phone: z.string().trim().max(60, "Use at most 60 characters").regex(/^$|(\D*\d){5}/, "Enter a full phone number"),
+    email: z.string().trim().pipe(email),
+    company: z.string().trim().max(160, "Use at most 160 characters"),
+    note: z.string().trim().max(1000, "Use at most 1,000 characters"),
+  })
+  .refine(({ phone, email }) => phone || email, {
+    message: "Enter a phone number or an email",
+    path: ["phone"],
+    // Also reported next to other mistakes, not only once those are fixed.
+    when: ({ value }) => ["phone", "email"].every((key) => typeof (value as Record<string, unknown>)?.[key] === "string"),
+  });
+
 export type LeadFieldsInput = z.output<typeof leadFields>;
 export type EventFieldsInput = z.output<typeof eventFields>;
 
@@ -81,3 +129,4 @@ true satisfies Same<LeadFieldsInput, Pick<Lead, keyof LeadFieldsInput>>;
 true satisfies Same<EventFieldsInput, Pick<LeadEvent, keyof EventFieldsInput>>;
 true satisfies Same<z.output<typeof statusSchema>, LeadStatus>;
 true satisfies Same<z.output<typeof companyProfileSchema>, CompanyProfile>;
+true satisfies Same<z.output<typeof cardSchema>, Card>;

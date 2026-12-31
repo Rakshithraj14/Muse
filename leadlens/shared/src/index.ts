@@ -156,3 +156,35 @@ export interface AiScan {
   score: LeadScore | null;
   quota: ScanQuota;
 }
+
+/** What an e-visiting card shows. An empty string means "not given". */
+export interface CardFields {
+  name: string;
+  title: string;
+  company: string;
+  phone: string;
+  email: string;
+  website: string;
+  location: string;
+  bio: string;
+}
+
+/** Fields that can be kept off the public page. The name is always shown. */
+export type HideableField = Exclude<keyof CardFields, "name">;
+
+/** The user's own view of their card. */
+export interface Card extends CardFields {
+  slug: string;
+  /** "unlisted" is public, but asks search engines to stay away. */
+  visibility: "public" | "unlisted" | "private";
+  hiddenFields: HideableField[];
+  /** Whether visitors can leave their details. */
+  leadForm: boolean;
+}
+
+/** What anyone with the link gets. Hidden fields are empty, and nothing tells that they exist. */
+export interface PublicCard extends CardFields {
+  slug: string;
+  isListed: boolean;
+  leadForm: boolean;
+}

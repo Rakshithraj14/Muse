@@ -18,7 +18,7 @@ interface LeadRow extends SyncRow {
 
 const CONTACT_FIELDS = ["name", "phone", "email", "company", "website"];
 
-const leads: SyncTable<SyncedLead> = {
+export const leads: SyncTable<SyncedLead> = {
   name: "leads",
   columns: {
     name: "name",

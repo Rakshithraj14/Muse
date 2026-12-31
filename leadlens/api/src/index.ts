@@ -3,6 +3,7 @@ import { errorResponse, HttpError } from "./http";
 import { handleRequest, type Env, type Route } from "./router";
 import { authRoutes } from "./routes/auth";
 import { billingRoutes } from "./routes/billing";
+import { cardRoutes } from "./routes/cards";
 import { eventRoutes } from "./routes/events";
 import { healthRoutes } from "./routes/health";
 import { leadRoutes } from "./routes/leads";
@@ -17,6 +18,7 @@ const routes: Route[] = [
   ...planRoutes,
   ...billingRoutes,
   ...scanRoutes,
+  ...cardRoutes,
 ];
 
 export default {
