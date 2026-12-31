@@ -1,0 +1,306 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { memoryStorage } from "./memory-storage";
+import { ApiClient } from "./sync/api-client";
+import { TeamStore, teamErrorText } from "./team-store";
+
+// The real API on an in-memory database, as in sync/contract.test.ts.
+const files = import.meta.glob<any>("../../../api/{test/helpers,src/auth/session}.ts");
+const { createApi, idOf, leadInput } = await files["../../../api/test/helpers.ts"]!();
+const { createSession } = await files["../../../api/src/auth/session.ts"]!();
+
+let api: any;
+let requests: string[];
+/** Runs before the API sees a request; throw to lose the request. */
+let before: (request: string) => void | Promise<void>;
+/** Runs after the API has answered; throw to lose only the answer. */
+let after: (request: string) => void | Promise<void>;
+
+const fakeFetch = (async (url: string, init: RequestInit) => {
+  const path = url.replace("https://api.example.com", "");
+  const request = `${init.method} ${path}`;
+  requests.push(request);
+  await before(request);
+  const reply = await api.send(init.method, path, { body: init.body, headers: init.headers });
+  await after(request);
+  return new Response(JSON.stringify(reply.body), { status: reply.status });
+}) as unknown as typeof fetch;
+
+async function person(sub: string, storage = memoryStorage()) {
+  const { id, send } = await api.signIn(sub);
+  let session: { token: string; userId: string } | null = { token: (await createSession(id, api.env)).token, userId: id };
+  const leads = new Set<string>();
+  const onSignedOut = vi.fn();
+  const open = () =>
+    new TeamStore({
+      storage,
+      api: new ApiClient("https://api.example.com", fakeFetch),
+      session: () => session,
+      hasLead: (lead) => leads.has(lead),
+      onSignedOut,
+    });
+  return {
+    id, send, storage, open, onSignedOut, leads,
+    store: open(),
+    /** Saves a lead on the device, and in the account unless it is still waiting for the sync. */
+    async scan(lead: string, isSynced = true) {
+      leads.add(lead);
+      if (isSynced) await send("POST", "/leads", leadInput(lead));
+    },
+    use: (next: typeof session) => (session = next),
+  };
+}
+type Person = Awaited<ReturnType<typeof person>>;
+
+const offline = () => {
+  throw new TypeError("Failed to fetch");
+};
+const nothing = () => {};
+const teamId = ({ store }: Person) => store.getStatus().active!.id;
+
+async function pair() {
+  const owner = await person("owner");
+  api.db.sqlite.prepare("UPDATE users SET plan = 'team'").run();
+  await owner.store.refresh();
+  await owner.store.create(idOf(1), "Expo");
+  const rep = await person("rep");
+  await owner.store.invite("rep@example.com", "member");
+  await rep.store.refresh();
+  await rep.store.acceptInvitation(teamId(owner));
+  return { owner, rep };
+}
+
+beforeEach(() => {
+  api = createApi();
+  api.env.WORKSPACES_ENABLED = "true";
+  requests = [];
+  before = after = nothing;
+});
+
+describe("whether teams show at all", () => {
+  it("is no while the API has them switched off or nobody is signed in", async () => {
+    api.env.WORKSPACES_ENABLED = "false";
+    const { store, use } = await person("owner");
+    await store.refresh();
+    expect(store.getStatus().isAvailable).toBe(false);
+    api.env.WORKSPACES_ENABLED = "true";
+    await store.refresh();
+    expect(store.getStatus()).toMatchObject({ isAvailable: true, workspaces: [], active: null });
+    use(null);
+    expect(store.getStatus()).toMatchObject({ isAvailable: false, workspaces: null });
+  });
+
+  it("asks the API once per session, also if the screen looked first", async () => {
+    const { store } = await person("owner");
+    store.getStatus();
+    store.sessionChanged();
+    store.sessionChanged();
+    await vi.waitFor(() => expect(store.getStatus().phase).toBe("ready"));
+    expect(requests).toEqual(["GET /workspaces", "GET /workspace-invitations"]);
+  });
+});
+
+describe("creating and joining", () => {
+  it("makes one workspace when the answer got lost and the form is sent again", async () => {
+    const { store } = await person("owner");
+    api.db.sqlite.prepare("UPDATE users SET plan = 'team'").run();
+    after = offline;
+    await expect(store.create(idOf(1), "Expo")).rejects.toThrow("No answer");
+    after = nothing;
+    await store.create(idOf(1), "Expo");
+    await store.refresh();
+    expect(store.getStatus().workspaces).toHaveLength(1);
+    expect(store.getStatus().workspace?.name).toBe("Expo");
+  });
+
+  it("tells why a plan, an expired invite or a used-up workspace stops it", async () => {
+    const { owner } = await pair();
+    const late = await person("late");
+    const errorOf = (work: Promise<unknown>) => work.then(() => "", teamErrorText);
+    api.db.sqlite.prepare("UPDATE users SET plan = 'free' WHERE id = ?").run(late.id);
+    expect(await errorOf(late.store.create(idOf(2), "Mine"))).toBe("Team workspaces require the Team plan.");
+    await owner.store.invite("late@example.com", "member");
+    api.db.sqlite.prepare("UPDATE workspace_invites SET expires_at = '2020-01-01T00:00:00.000Z'").run();
+    expect(await errorOf(late.store.acceptInvitation(teamId(owner)))).toContain("expired");
+    api.db.sqlite.prepare("UPDATE workspaces SET seat_limit = 2").run();
+    await owner.store.replaceLink();
+    const { code } = owner.store.getStatus().invites!.link!;
+    expect(await errorOf(late.store.joinByLink(code))).toContain("no open seats");
+    before = offline;
+    expect(await errorOf(late.store.joinByLink(code))).toContain("No connection");
+  });
+
+  it("keeps a workspace that was just made when an older list arrives after it", async () => {
+    const { store } = await person("owner");
+    api.db.sqlite.prepare("UPDATE users SET plan = 'team'").run();
+    let release = nothing;
+    after = (request) => (request === "GET /workspaces" ? new Promise<void>((resolve) => (release = resolve)) : undefined);
+    const slow = store.refresh();
+    await vi.waitFor(() => expect(release).not.toBe(nothing));
+    await store.create(idOf(1), "Expo");
+    release();
+    await slow;
+    expect(store.getStatus()).toMatchObject({ workspace: { name: "Expo" }, lostAccessTo: null });
+  });
+});
+
+describe("a removed member", () => {
+  it("is sent back to the personal space, without the leads and with nothing left to share", async () => {
+    const { owner, rep } = await pair();
+    await owner.scan(idOf(1));
+    owner.store.share([idOf(1)]);
+    await owner.store.drain();
+    await rep.store.loadLeads();
+    expect(rep.store.getStatus().leads).toHaveLength(1);
+
+    await rep.scan(idOf(2), false);
+    rep.store.share([idOf(2)]);
+    await rep.store.drain();
+    expect(rep.store.getStatus().waiting).toHaveLength(1);
+
+    await owner.store.removeMember(rep.id);
+    await rep.store.loadLeads();
+    expect(rep.store.getStatus()).toMatchObject({ active: null, leads: null, waiting: [], lostAccessTo: "Expo" });
+    expect(rep.storage.getItem("leadlens.team.v1")).toContain('"outbox":[]');
+  });
+
+  it("keeps the workspace when the API is only in trouble", async () => {
+    const { rep } = await pair();
+    await rep.store.loadLeads();
+    api.db.outage = new Error("D1_ERROR: Network connection lost.");
+    await rep.store.reload();
+    expect(rep.store.getStatus()).toMatchObject({ phase: "failed", leadsPhase: "failed", lostAccessTo: null, leads: [] });
+    expect(rep.store.getStatus().active?.name).toBe("Expo");
+    api.db.outage = null;
+    await rep.store.reload();
+    expect(rep.store.getStatus()).toMatchObject({ phase: "ready", leadsPhase: "ready" });
+  });
+
+  it("sees the new role after an action was refused", async () => {
+    const { owner, rep } = await pair();
+    await owner.store.changeRole(rep.id, "manager");
+    await rep.store.refresh();
+    await owner.store.changeRole(rep.id, "member");
+    await expect(rep.store.invite("x@example.com", "member")).rejects.toThrow("Only owners and managers");
+    expect(rep.store.getStatus().workspace?.members[1]?.role).toBe("member");
+  });
+});
+
+describe("offline", () => {
+  it("knows the workspace by name after a restart, and loads it when back", async () => {
+    const { rep } = await pair();
+    before = offline;
+    const restarted = rep.open();
+    await Promise.all([restarted.refresh(), restarted.loadLeads()]);
+    expect(restarted.getStatus()).toMatchObject({
+      isAvailable: true, active: { name: "Expo" }, workspace: null, phase: "offline", leadsPhase: "offline",
+    });
+    before = nothing;
+    await restarted.reload();
+    expect(restarted.getStatus()).toMatchObject({ workspace: { name: "Expo" }, leads: [], leadsPhase: "ready" });
+  });
+
+  it("keeps a scan for the team until it is in the account, also over a restart", async () => {
+    const { owner, rep } = await pair();
+    before = offline;
+    await rep.scan(idOf(1), false);
+    rep.store.share([idOf(1)]);
+    rep.store.share([idOf(1)]);
+    await rep.store.drain();
+    const restarted = rep.open();
+    expect(restarted.getStatus().waiting).toEqual([idOf(1)]);
+
+    before = nothing;
+    await restarted.drain();
+    expect(restarted.getStatus().waiting).toHaveLength(1);
+    await rep.scan(idOf(1));
+    await restarted.drain();
+    expect(restarted.getStatus().waiting).toEqual([]);
+    await owner.store.loadLeads();
+    expect(owner.store.getStatus().leads).toMatchObject([{ scannedBy: rep.id }]);
+  });
+
+  it("does not share twice after a lost answer, and drops leads that were deleted meanwhile", async () => {
+    const { rep } = await pair();
+    await rep.scan(idOf(1));
+    after = offline;
+    rep.store.share([idOf(1)]);
+    await rep.store.drain();
+    after = nothing;
+    expect(rep.store.getStatus().waiting).toHaveLength(1);
+    await rep.store.drain();
+    await rep.store.loadLeads();
+    expect(rep.store.getStatus()).toMatchObject({ waiting: [], leads: [{ id: idOf(1) }] });
+
+    await rep.scan(idOf(2), false);
+    rep.store.share([idOf(2)]);
+    await rep.store.drain();
+    rep.leads.delete(idOf(2));
+    await rep.store.drain();
+    expect(rep.store.getStatus().waiting).toEqual([]);
+  });
+});
+
+describe("two sessions", () => {
+  it("never show or send what belongs to the other person", async () => {
+    const { owner, rep } = await pair();
+    await owner.scan(idOf(1), false);
+    owner.store.share([idOf(1)]);
+    await owner.store.drain();
+    let release = nothing;
+    after = (request) =>
+      request.endsWith("/leads") ? new Promise<void>((resolve) => (release = resolve)) : undefined;
+    const slow = owner.store.loadLeads();
+    await vi.waitFor(() => expect(release).not.toBe(nothing));
+    owner.use({ token: (await createSession(rep.id, api.env)).token, userId: rep.id });
+    after = nothing;
+    release();
+    await slow;
+    expect(owner.store.getStatus()).toMatchObject({ leads: null, active: null, waiting: [] });
+    requests = [];
+    await owner.store.drain();
+    expect(requests).toEqual([]);
+  });
+
+  it("report a session that the API no longer accepts", async () => {
+    const { rep } = await pair();
+    rep.use({ token: "old", userId: rep.id });
+    await rep.store.refresh();
+    expect(rep.onSignedOut).toHaveBeenCalled();
+  });
+});
+
+describe("another tab", () => {
+  it("switching the workspace does not leave the old leads under the new name", async () => {
+    const { owner } = await pair();
+    await owner.scan(idOf(1));
+    owner.store.share([idOf(1)]);
+    await owner.store.drain();
+    await owner.store.loadLeads();
+    const tab = owner.open();
+    await tab.refresh();
+    await tab.create(idOf(9), "Second");
+    owner.store.storageChanged();
+    expect(owner.store.getStatus()).toMatchObject({ active: { name: "Second" }, leads: null });
+    await vi.waitFor(() => expect(owner.store.getStatus().workspace?.name).toBe("Second"));
+  });
+});
+
+describe("merging", () => {
+  it("shows the current leads when somebody else was faster", async () => {
+    const { owner, rep } = await pair();
+    for (const who of [owner, rep]) {
+      await who.scan(idOf(1));
+      who.store.share([idOf(1)]);
+      await who.store.drain();
+    }
+    await owner.store.loadLeads();
+    const [a, b] = owner.store.getStatus().leads!;
+    const ref = ({ scannedBy, id, version }: typeof a & {}) => ({ scannedBy: scannedBy!, id, version });
+    const { name, phone, email, company, website, notes, status } = a!;
+    const merge = { keep: ref(a!), duplicates: [ref(b!)], fields: { name, phone, email, company, website, notes, status } };
+    await owner.store.merge(merge);
+    expect(owner.store.getStatus().leads).toHaveLength(1);
+    await expect(owner.store.merge(merge)).rejects.toThrow("changed in the meantime");
+    expect(owner.store.getStatus().leads).toHaveLength(1);
+  });
+});

@@ -20,8 +20,13 @@ import type {
   SyncedEvent,
   SyncedLead,
   SyncPage,
+  WorkspaceDetail,
+  WorkspaceInvitation,
+  WorkspaceInvite,
+  WorkspaceLead,
+  WorkspaceLink,
 } from "@leadlens/shared";
-import { companyProfileDraftSchema, leadScoreSchema } from "@leadlens/shared/schemas";
+import { companyProfileDraftSchema, leadScoreSchema, type WorkspaceMergeInput } from "@leadlens/shared/schemas";
 
 export type SyncedRecord = SyncedLead | SyncedEvent;
 
@@ -269,13 +274,104 @@ export class ApiClient {
     await this.#send("DELETE", `/leads/${encodeURIComponent(leadId)}/photo`, { token });
   }
 
+  async listWorkspaces(token: string): Promise<WorkspaceDetail[]> {
+    const data = (await this.#send("GET", "/workspaces", { token })) as { workspaces?: WorkspaceDetail[] };
+    if (!Array.isArray(data?.workspaces)) throw new NetworkError("Not a list of workspaces.");
+    return data.workspaces;
+  }
+
+  createWorkspace(token: string, id: string, name: string): Promise<WorkspaceDetail> {
+    return this.#workspace("POST", "/workspaces", token, { id, name });
+  }
+
+  /** Invites for the signed-in user. */
+  async listInvitations(token: string): Promise<WorkspaceInvitation[]> {
+    const data = (await this.#send("GET", "/workspace-invitations", { token })) as { invitations?: WorkspaceInvitation[] };
+    if (!Array.isArray(data?.invitations)) throw new NetworkError("Not a list of invitations.");
+    return data.invitations;
+  }
+
+  acceptInvitation(token: string, workspaceId: string): Promise<WorkspaceDetail> {
+    return this.#workspace("POST", `/workspaces/${workspaceId}/join`, token);
+  }
+
+  async readJoinLink(token: string, code: string): Promise<WorkspaceInvitation> {
+    const data = (await this.#send("GET", `/workspace-links/${encodeURIComponent(code)}`, { token })) as {
+      invitation?: WorkspaceInvitation;
+    };
+    if (!data?.invitation) throw new NetworkError("Not an invitation.");
+    return data.invitation;
+  }
+
+  joinByLink(token: string, code: string): Promise<WorkspaceDetail> {
+    return this.#workspace("POST", `/workspace-links/${encodeURIComponent(code)}/join`, token);
+  }
+
+  /** What an owner or manager sends out. */
+  async listInvites(token: string, workspaceId: string): Promise<{ invites: WorkspaceInvite[]; link: WorkspaceLink | null }> {
+    const data = (await this.#send("GET", `/workspaces/${workspaceId}/invites`, { token })) as {
+      invites?: WorkspaceInvite[];
+      link?: WorkspaceLink | null;
+    };
+    if (!Array.isArray(data?.invites)) throw new NetworkError("Not a list of invites.");
+    return { invites: data.invites, link: data.link ?? null };
+  }
+
+  async inviteMember(token: string, workspaceId: string, email: string, role: "manager" | "member"): Promise<void> {
+    await this.#send("POST", `/workspaces/${workspaceId}/invites`, { token, body: { email, role } });
+  }
+
+  async revokeInvite(token: string, workspaceId: string, inviteId: string): Promise<void> {
+    await this.#send("DELETE", `/workspaces/${workspaceId}/invites/${inviteId}`, { token });
+  }
+
+  async replaceJoinLink(token: string, workspaceId: string): Promise<void> {
+    await this.#send("POST", `/workspaces/${workspaceId}/link`, { token });
+  }
+
+  async removeJoinLink(token: string, workspaceId: string): Promise<void> {
+    await this.#send("DELETE", `/workspaces/${workspaceId}/link`, { token });
+  }
+
+  async changeRole(token: string, workspaceId: string, userId: string, role: "manager" | "member"): Promise<void> {
+    await this.#send("PATCH", `/workspaces/${workspaceId}/members/${encodeURIComponent(userId)}`, { token, body: { role } });
+  }
+
+  async removeMember(token: string, workspaceId: string, userId: string): Promise<void> {
+    await this.#send("DELETE", `/workspaces/${workspaceId}/members/${encodeURIComponent(userId)}`, { token });
+  }
+
+  async listWorkspaceLeads(token: string, workspaceId: string): Promise<WorkspaceLead[]> {
+    const data = (await this.#send("GET", `/workspaces/${workspaceId}/leads`, { token })) as { leads?: WorkspaceLead[] };
+    if (!Array.isArray(data?.leads) || !data.leads.every(isRecord)) throw new NetworkError("Not a list of leads.");
+    return data.leads;
+  }
+
+  async shareLead(token: string, workspaceId: string, leadId: string): Promise<void> {
+    await this.#send("POST", `/workspaces/${workspaceId}/leads/${leadId}/share`, { token });
+  }
+
+  async unshareLead(token: string, workspaceId: string, scannedBy: string, leadId: string): Promise<void> {
+    await this.#send("DELETE", `/workspaces/${workspaceId}/leads/${encodeURIComponent(scannedBy)}/${leadId}`, { token });
+  }
+
+  async mergeLeads(token: string, workspaceId: string, merge: WorkspaceMergeInput): Promise<void> {
+    await this.#send("POST", `/workspaces/${workspaceId}/merge`, { token, body: merge });
+  }
+
+  async #workspace(method: string, path: string, token: string, body?: object): Promise<WorkspaceDetail> {
+    const data = (await this.#send(method, path, { token, body })) as { workspace?: WorkspaceDetail };
+    if (typeof data?.workspace?.id !== "string") throw new NetworkError("Not a workspace.");
+    return data.workspace;
+  }
+
   async #write(method: string, path: string, options: { token: string; body?: object }): Promise<SyncedRecord> {
     const saved = await this.#send(method, path, options);
     if (!isRecord(saved)) throw new NetworkError("Not a record.");
     return saved;
   }
 
-  async #send(method: string, path: string, { token, body }: { token?: string; body?: object }): Promise<unknown> {
+  async #send(method: string, path: string, { token, body }: { token?: string; body?: object | undefined }): Promise<unknown> {
     const controller = new AbortController();
     // Stays on while the body arrives, which can stall too.
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
