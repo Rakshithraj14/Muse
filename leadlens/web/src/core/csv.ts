@@ -30,9 +30,10 @@ export function leadsToCsv(leads: readonly Lead[], events: readonly LeadEvent[])
 }
 
 function csvCell(value: string): string {
-  // Card text is untrusted: stop spreadsheets from running it as a formula.
-  // Plain phone numbers such as "+91 98450 12345" are safe and stay unchanged.
-  const isFormula = /^[=@\t\r]/.test(value) || (/^[+-]/.test(value) && !/^[+\d\s().-]+$/.test(value));
+  // Card text is untrusted: stop spreadsheets from running it as a formula. That includes phone
+  // numbers: "+1-415-555-0132" would be calculated, and "+919845012345" would lose its plus.
+  // Digit groups with only spaces between them, such as "+91 98450 12345", are read as text.
+  const isFormula = /^[=@\t\r+-]/.test(value) && !/^\+\d+(?: \d+)+$/.test(value);
   const safe = isFormula ? `'${value}` : value;
   return /[",\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
 }
