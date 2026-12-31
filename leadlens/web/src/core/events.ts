@@ -16,13 +16,15 @@ export class EventStore extends LocalList<LeadEvent> {
     super(storage, {
       key: "leadlens.events.v1",
       recoveryKey: "leadlens.events.unreadable",
-      upgrade: (event) => event,
+      // Events saved before edits were timed have not changed since, as far as anyone knows.
+      upgrade: (event) => ({ ...event, updatedAt: event.updatedAt ?? event.createdAt }),
     });
   }
 
   /** Saves without the poster when there is no room for it. Throws if even that is refused. */
   add(fields: EventFields): LeadEvent {
-    const event = { id: createId(), createdAt: new Date().toISOString() };
+    const now = new Date().toISOString();
+    const event = { id: createId(), createdAt: now, updatedAt: now };
     return this.#save(event, fields, (next) => [next, ...this.list()]);
   }
 
@@ -30,17 +32,30 @@ export class EventStore extends LocalList<LeadEvent> {
   update(id: string, fields: EventFields): LeadEvent | null {
     const event = this.list().find((item) => item.id === id);
     if (!event) return null;
-    return this.#save(event, fields, (next) =>
+    const changed =
+      fields.name.trim() !== event.name ||
+      fields.date !== event.date ||
+      fields.location.trim() !== event.location ||
+      fields.poster !== event.poster;
+    const updatedAt = changed ? new Date().toISOString() : event.updatedAt;
+    return this.#save({ ...event, updatedAt }, fields, (next) =>
       this.list().map((item) => (item.id === id ? next : item)),
     );
   }
 
   #save(
-    { id, createdAt }: Pick<LeadEvent, "id" | "createdAt">,
+    { id, createdAt, updatedAt }: Pick<LeadEvent, "id" | "createdAt" | "updatedAt">,
     { name, date, location, poster }: EventFields,
     place: (event: LeadEvent) => LeadEvent[],
   ): LeadEvent {
-    const event: LeadEvent = { id, createdAt, name: name.trim(), date, location: location.trim() };
+    const event: LeadEvent = {
+      id,
+      createdAt,
+      updatedAt,
+      name: name.trim(),
+      date,
+      location: location.trim(),
+    };
     const kept = this.writeWithPhoto(
       (photo) => place(photo ? { ...event, poster: photo } : event),
       poster,
@@ -73,8 +88,9 @@ export function sortEvents(events: readonly LeadEvent[]): LeadEvent[] {
 const RECENT_MS = 24 * 60 * 60 * 1000;
 
 /**
- * The event a new lead most likely belongs to: the one of the lead saved in the last day,
- * so a second day at the same fair carries on, else one that is today.
+ * The event a new lead most likely belongs to: one that is today, since cards scanned that day
+ * are promised to it. Without one, a second day at the same fair carries on with the event of
+ * the last lead. An older event also carries on if the user chose it over today's one.
  */
 export function likelyEventId(
   events: readonly LeadEvent[],
@@ -82,9 +98,12 @@ export function likelyEventId(
   now: Date,
 ): string | null {
   const last = leads[0];
-  if (last && now.getTime() - Date.parse(last.createdAt) < RECENT_MS) {
-    const event = events.find(({ id }) => id === last.eventId);
-    if (event) return event.id;
-  }
-  return events.find(({ date }) => date === dayOf(now))?.id ?? null;
+  const isRecent = last && now.getTime() - Date.parse(last.createdAt) < RECENT_MS;
+  const carriedOn = isRecent ? events.find(({ id }) => id === last.eventId) : undefined;
+  const day = dayOf(now);
+  const today = events.find(({ date }) => date === day);
+  if (!last || !carriedOn || carriedOn.date === day) return (carriedOn ?? today)?.id ?? null;
+  const chosenOverToday =
+    today && dayOf(new Date(last.createdAt)) === day && last.createdAt > today.createdAt;
+  return today && !chosenOverToday ? today.id : carriedOn.id;
 }

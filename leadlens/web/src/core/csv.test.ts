@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { leadsToCsv } from "./csv";
 
 const events: LeadEvent[] = [
-  { id: "e1", name: "Textile Expo, Surat", date: "2026-12-31", location: "", createdAt: "" },
+  { id: "e1", name: "Textile Expo, Surat", date: "2026-12-31", location: "", createdAt: "", updatedAt: "" },
 ];
 
 const HEADER = "Name,Phone,Email,Company,Website,Notes,Status,Event,Created\r\n";
@@ -51,4 +51,11 @@ describe("leadsToCsv", () => {
     expect(csv).toContain("'@SUM(A1)");
     expect(csv).toContain("'+cmd|x");
   });
+
+  it.each(["+1-415-555-0132", "+1 (415) 555-0132", "+919845012345", "-1+2", "+1 415-555"])(
+    "keeps %s from being calculated",
+    (phone) => {
+      expect(leadsToCsv([{ ...lead, phone }], events)).toContain(`Priya Sharma,'${phone},`);
+    },
+  );
 });

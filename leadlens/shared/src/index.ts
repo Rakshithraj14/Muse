@@ -23,6 +23,7 @@ export interface LeadEvent {
   /** Small JPEG of the poster as a data URL. Missing when there is none. */
   poster?: string;
   createdAt: IsoDateTime;
+  updatedAt: IsoDateTime;
 }
 
 export interface Lead extends ContactFields {

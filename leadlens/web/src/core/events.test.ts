@@ -1,5 +1,5 @@
 import type { Lead } from "@leadlens/shared";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { checkEvent, dayOf, EventStore, likelyEventId, POSTER_BUDGET, sortEvents } from "./events";
 import { memoryStorage } from "./memory-storage";
 
@@ -14,10 +14,32 @@ describe("EventStore", () => {
     expect(event).toMatchObject({ name: "Textile Expo", poster: "poster" });
 
     store.update(event.id, { ...expo, location: "Mumbai" });
-    expect(store.list()).toEqual([{ id: event.id, createdAt: event.createdAt, name: "Textile Expo", date: expo.date, location: "Mumbai" }]);
+    expect(store.list()).toMatchObject([{ id: event.id, createdAt: event.createdAt, name: "Textile Expo", date: expo.date, location: "Mumbai" }]);
+    expect(store.list()[0]).not.toHaveProperty("poster");
     store.remove(event.id);
     expect(store.list()).toEqual([]);
     expect(store.update(event.id, expo)).toBeNull();
+  });
+
+  it("times changes, and only changes", () => {
+    vi.useFakeTimers({ now: new Date("2026-12-31T09:00:00.000Z") });
+    try {
+      const store = new EventStore(memoryStorage());
+      const { id, createdAt, updatedAt } = store.add(expo);
+      expect(updatedAt).toBe(createdAt);
+      vi.advanceTimersByTime(1000);
+      expect(store.update(id, expo)!.updatedAt).toBe(createdAt);
+      expect(store.update(id, { ...expo, location: "Mumbai" })!.updatedAt).toBe("2026-12-31T09:00:01.000Z");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("dates events from before edits were timed by when they were made", () => {
+    const storage = memoryStorage();
+    const { updatedAt: _, ...old } = new EventStore(memoryStorage()).add(expo);
+    storage.setItem("leadlens.events.v1", JSON.stringify([old]));
+    expect(new EventStore(storage).list()[0]!.updatedAt).toBe(old.createdAt);
   });
 
   it("drops the poster when there is no room for it", () => {
@@ -55,7 +77,7 @@ it("sorts the latest day first", () => {
 
 describe("likelyEventId", () => {
   const now = new Date(2026, 11, 31, 9);
-  const event = (id: string, date: string) => ({ ...expo, id, date, createdAt: "" });
+  const event = (id: string, date: string) => ({ ...expo, id, date, createdAt: "", updatedAt: "" });
   const today = event("today", dayOf(now));
   const fair = event("fair", "2026-12-30");
   const savedHoursAgo = (hours: number, eventId: string | null) =>
@@ -66,8 +88,24 @@ describe("likelyEventId", () => {
     expect(likelyEventId([fair], [], now)).toBeNull();
   });
 
+  it("prefers the event that is today over yesterday's", () => {
+    expect(likelyEventId([today, fair], savedHoursAgo(16, "fair"), now)).toBe("today");
+  });
+
+  it("stays with an older event the user chose over today's", () => {
+    expect(likelyEventId([today, fair], savedHoursAgo(1, "fair"), now)).toBe("fair");
+    // Unless today's was only created after that lead.
+    const later = { ...today, createdAt: now.toISOString() };
+    expect(likelyEventId([later, fair], savedHoursAgo(1, "fair"), now)).toBe("today");
+  });
+
+  it("stays with the one in use when two are today", () => {
+    const second = event("second", dayOf(now));
+    expect(likelyEventId([second, today], savedHoursAgo(1, "today"), now)).toBe("today");
+  });
+
   it("carries on with the event of the last lead for a day", () => {
-    expect(likelyEventId([today, fair], savedHoursAgo(16, "fair"), now)).toBe("fair");
+    expect(likelyEventId([fair], savedHoursAgo(16, "fair"), now)).toBe("fair");
     expect(likelyEventId([fair], savedHoursAgo(30, "fair"), now)).toBeNull();
     expect(likelyEventId([], savedHoursAgo(1, "deleted"), now)).toBeNull();
   });
