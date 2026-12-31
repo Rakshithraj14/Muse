@@ -1,8 +1,12 @@
-import { useRef, useState, type ComponentType, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type ComponentType, type KeyboardEvent } from "react";
 import { AccountPanel } from "../components/AccountPanel";
+import { CardEditorPanel } from "../components/CardEditorPanel";
+import { CompanyProfilePanel } from "../components/CompanyProfilePanel";
 import { Icon, type IconName } from "../components/Icon";
+import { PlansPanel } from "../components/PlansPanel";
 import { Segmented } from "../components/Segmented";
 import { downloadCsv, leadStore, useEvents, useLeads } from "../leads";
+import { useRoute } from "../route";
 import { useSyncStatus } from "../sync";
 import { getTheme, setTheme, type Theme } from "../theme";
 
@@ -15,13 +19,24 @@ const THEMES: ReadonlyArray<{ value: Theme; label: string; icon: IconName }> = [
 /** Add a tab by adding a line here. */
 const TABS: ReadonlyArray<{ id: string; label: string; Panel: ComponentType }> = [
   { id: "general", label: "General", Panel: GeneralTab },
+  { id: "ai", label: "AI", Panel: CompanyProfilePanel },
+  { id: "card", label: "Card", Panel: CardEditorPanel },
+  { id: "plans", label: "Plans", Panel: PlansPanel },
   { id: "scanning", label: "Scanning", Panel: ScanningTab },
 ];
 
-export function SettingsView() {
-  const [selected, setSelected] = useState(0);
+export function SettingsView({ initialTab }: { initialTab?: string } = {}) {
+  const { options } = useRoute();
+  const requestedTab = initialTab ?? options.get("tab") ?? "general";
+  const initialIndex = Math.max(0, TABS.findIndex((tab) => tab.id === requestedTab));
+  const [selected, setSelected] = useState(initialIndex);
   const tabs = useRef<Array<HTMLButtonElement | null>>([]);
   const { id, Panel } = TABS[selected]!;
+
+  useEffect(() => {
+    const idx = TABS.findIndex((tab) => tab.id === requestedTab);
+    if (idx >= 0) setSelected(idx);
+  }, [requestedTab]);
 
   function moveTab(event: KeyboardEvent) {
     const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
@@ -38,27 +53,29 @@ export function SettingsView() {
       <div
         role="tablist"
         aria-label="Settings sections"
-        className="flex gap-1 rounded-full border border-hairline bg-input p-1.5"
+        className="-mx-4 flex [scrollbar-width:none] gap-1 overflow-x-auto px-4 sm:mx-0 sm:px-0"
         onKeyDown={moveTab}
       >
-        {TABS.map((tab, index) => (
-          <button
-            key={tab.id}
-            ref={(element) => {
-              tabs.current[index] = element;
-            }}
-            type="button"
-            role="tab"
-            id={`tab-${tab.id}`}
-            aria-controls="settings-panel"
-            aria-selected={index === selected}
-            tabIndex={index === selected ? 0 : -1}
-            onClick={() => setSelected(index)}
-            className="min-h-11 flex-1 cursor-pointer rounded-full px-4 text-[0.9rem] font-semibold text-muted transition-[background-color,color,box-shadow] duration-150 hover:text-text aria-selected:bg-thumb aria-selected:font-bold aria-selected:text-text aria-selected:shadow-(--thumb-shadow)"
-          >
-            {tab.label}
-          </button>
-        ))}
+        <div className="flex min-w-full gap-1 rounded-full border border-hairline bg-input p-1.5">
+          {TABS.map((tab, index) => (
+            <button
+              key={tab.id}
+              ref={(element) => {
+                tabs.current[index] = element;
+              }}
+              type="button"
+              role="tab"
+              id={`tab-${tab.id}`}
+              aria-controls="settings-panel"
+              aria-selected={index === selected}
+              tabIndex={index === selected ? 0 : -1}
+              onClick={() => setSelected(index)}
+              className="min-h-11 flex-1 shrink-0 cursor-pointer rounded-full px-3.5 text-[0.875rem] font-semibold whitespace-nowrap text-muted transition-[background-color,color,box-shadow] duration-150 hover:text-text aria-selected:bg-thumb aria-selected:font-bold aria-selected:text-text aria-selected:shadow-(--thumb-shadow)"
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
       </div>
       <div
         key={id}

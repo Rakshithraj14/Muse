@@ -1,6 +1,7 @@
 const SECTIONS = [
   { href: "#/leads", label: "Leads" },
   { href: "#/events", label: "Events" },
+  { href: "#/analytics", label: "Stats" },
 ] as const;
 
 /** The page title, next to its sister page. */

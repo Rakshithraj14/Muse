@@ -6,6 +6,7 @@ import { UnreadableNotice } from "./components/UnreadableNotice";
 import { useLeads } from "./leads";
 import { useRoute, type Page } from "./route";
 import { useSyncStatus } from "./sync";
+import { AnalyticsView } from "./views/AnalyticsView";
 import { EventsView } from "./views/EventsView";
 import { LandingView } from "./views/LandingView";
 import { LeadsView } from "./views/LeadsView";
@@ -18,12 +19,18 @@ const NAV: ReadonlyArray<{ hash: Page; label: string; icon: IconName }> = [
   { hash: "#/settings", label: "Settings", icon: "settings" },
 ];
 
+const CardSettings = () => <SettingsView initialTab="card" />;
+const PlansSettings = () => <SettingsView initialTab="plans" />;
+
 const VIEWS = {
   "#/": LandingView,
   "#/leads": LeadsView,
   "#/events": EventsView,
+  "#/analytics": AnalyticsView,
   "#/scan": ScanView,
   "#/settings": SettingsView,
+  "#/card": CardSettings,
+  "#/plans": PlansSettings,
 } satisfies Record<Page, unknown>;
 
 export function App() {
@@ -31,8 +38,13 @@ export function App() {
   const hasLeads = useLeads().length > 0;
   // The start page introduces the app until the first lead is saved, then opens Scan.
   const page = requested === "#/" && hasLeads ? "#/scan" : requested;
-  // Events are the second half of the Leads page.
-  const section = page === "#/events" ? "#/leads" : page;
+  // Events and Stats live under the Leads section; Card and Plans live under Settings.
+  const section =
+    page === "#/events" || page === "#/analytics"
+      ? "#/leads"
+      : page === "#/card" || page === "#/plans"
+        ? "#/settings"
+        : page;
   const View = VIEWS[page];
 
   useEffect(() => {

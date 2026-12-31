@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-export const PAGES = ["#/", "#/leads", "#/events", "#/scan", "#/settings"] as const;
+export const PAGES = ["#/", "#/leads", "#/events", "#/analytics", "#/scan", "#/settings", "#/card", "#/plans"] as const;
 export type Page = (typeof PAGES)[number];
 
 function subscribe(listener: () => void): () => void {

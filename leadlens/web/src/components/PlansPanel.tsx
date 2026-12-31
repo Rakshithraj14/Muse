@@ -1,0 +1,297 @@
+import type { PaidPlan, PlanInfo, SubscriptionInfo } from "@leadlens/shared";
+import { useEffect, useState } from "react";
+import { formatPaise, openRazorpayCheckout, paymentsEnabled } from "../core/razorpay-checkout";
+import { ApiError } from "../core/sync/api-client";
+import { sync, useSyncStatus } from "../sync";
+import { Icon } from "./Icon";
+
+const FALLBACK_PLANS: PlanInfo[] = [
+  { id: "free", name: "Free", scansPerMonth: 0, pricePaise: null },
+  { id: "pro", name: "Pro", scansPerMonth: 200, pricePaise: null },
+  { id: "team", name: "Team", scansPerMonth: 1000, pricePaise: null },
+];
+
+const PLAN_FEATURES: Record<PlanInfo["id"], string[]> = {
+  free: [
+    "On-device OCR and QR scanning",
+    "Local storage and CSV export",
+    "No account or API key needed",
+  ],
+  pro: [
+    "Everything in Free + cloud sync",
+    "AI card review, scoring and pitch",
+    "Cloud photo storage and visiting card",
+    "Follow-up draft sequences",
+  ],
+  team: [
+    "Everything in Pro",
+    "Higher monthly AI scan quota",
+    "Team workspaces and invites",
+    "Shared lead pool and attribution",
+  ],
+};
+
+const PLAN_RANK: Record<PlanInfo["id"], number> = { free: 0, pro: 1, team: 2 };
+const dateFormat = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
+
+/** Pricing comparison, plan gating summary, and Razorpay checkout.js integration behind flag. */
+export function PlansPanel() {
+  const status = useSyncStatus();
+  const user = status?.user ?? null;
+  const isCheckoutEnabled = paymentsEnabled();
+  const [plans, setPlans] = useState<PlanInfo[]>(FALLBACK_PLANS);
+  const [subscription, setSubscription] = useState<SubscriptionInfo | null>(null);
+  const [busyPlan, setBusyPlan] = useState<string | null>(null);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!sync) return;
+    let active = true;
+    const api = sync.getApi();
+    const token = sync.getToken();
+    api
+      .getPlans()
+      .then((loaded) => {
+        if (active && loaded.length > 0) setPlans(loaded);
+      })
+      .catch(() => {
+        // Keep honest fallback placeholders when offline or API is not reachable.
+      });
+    if (user && token) {
+      api
+        .getSubscription(token)
+        .then((sub) => {
+          if (active) setSubscription(sub);
+        })
+        .catch(() => {
+          // Subscription stays null until reachable.
+        });
+    }
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
+
+  const currentPlan = subscription?.plan ?? user?.plan ?? "free";
+
+  async function buy(plan: PlanInfo) {
+    setError("");
+    setMessage("");
+    if (!user || !sync) {
+      setError("Sign in on the General tab before upgrading.");
+      return;
+    }
+    if (!isCheckoutEnabled) {
+      setError("Checkout is currently disabled. Set VITE_PAYMENTS_ENABLED=true when Razorpay keys are ready.");
+      return;
+    }
+    const token = sync.getToken();
+    if (!token) return;
+    setBusyPlan(plan.id);
+    try {
+      const checkout = await sync.getApi().startCheckout(token, plan.id as PaidPlan);
+      await openRazorpayCheckout(checkout, plan.name, user, {
+        onSuccess: () => {
+          setMessage("Payment received. Your plan activates as soon as Razorpay confirms it.");
+          setBusyPlan(null);
+          sync?.getApi().getSubscription(token).then(setSubscription).catch(() => {});
+        },
+        onDismiss: () => setBusyPlan(null),
+      });
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : err instanceof Error ? err.message : "Checkout failed.");
+      setBusyPlan(null);
+    }
+  }
+
+  async function changeSub(action: "cancel" | "resume") {
+    const token = sync?.getToken();
+    if (!token || !sync) return;
+    setError("");
+    setMessage("");
+    setBusyPlan(action);
+    try {
+      const next =
+        action === "cancel"
+          ? await sync.getApi().cancelSubscription(token)
+          : await sync.getApi().resumeSubscription(token);
+      setSubscription(next);
+      setMessage(action === "cancel" ? "Subscription set to cancel at period end." : "Subscription resumed.");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not update subscription.");
+    } finally {
+      setBusyPlan(null);
+    }
+  }
+
+  async function scheduleDowngrade(plan: PaidPlan, planName: string) {
+    const token = sync?.getToken();
+    if (!token || !sync) return;
+    setError("");
+    setMessage("");
+    setBusyPlan(plan);
+    try {
+      const next = await sync.getApi().downgradeSubscription(token, plan);
+      setSubscription(next);
+      setMessage(`Your plan will switch to ${planName} when the current period ends.`);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not schedule downgrade.");
+    } finally {
+      setBusyPlan(null);
+    }
+  }
+
+  return (
+    <div className="space-y-5">
+      <div className="stat-hero flex flex-wrap items-center justify-between gap-4">
+        <div className="space-y-1">
+          <p className="text-[0.75rem] font-bold tracking-[0.04em] text-stat-hero-muted uppercase">
+            Current plan
+          </p>
+          <p className="font-heading text-[2rem] leading-none font-extrabold text-lime-frame capitalize">
+            {currentPlan}
+          </p>
+          {subscription?.periodEnd && (
+            <p className="text-[0.8125rem] text-stat-hero-muted">
+              {subscription.status === "canceling" ? "Ends on " : "Current period until "}
+              {dateFormat.format(new Date(subscription.periodEnd))}
+            </p>
+          )}
+        </div>
+        {subscription?.status === "active" && (
+          <button
+            type="button"
+            className="card-button min-h-10 px-4 text-xs"
+            disabled={busyPlan !== null}
+            onClick={() => changeSub("cancel")}
+          >
+            Cancel plan
+          </button>
+        )}
+        {subscription?.status === "canceling" && (
+          <button
+            type="button"
+            className="btn btn-primary min-h-10 px-4 text-xs"
+            disabled={busyPlan !== null}
+            onClick={() => changeSub("resume")}
+          >
+            Resume plan
+          </button>
+        )}
+      </div>
+
+      {!isCheckoutEnabled && (
+        <div className="panel flex items-start gap-3 border-warning/35 bg-warning/8">
+          <Icon name="creditCard" className="mt-0.5 size-5 text-warning" strokeWidth={2} />
+          <p className="text-[0.875rem] leading-relaxed text-text">
+            Online checkout is currently turned off while prices and monthly scan limits are finalized.
+          </p>
+        </div>
+      )}
+
+      {message && (
+        <p role="status" className="rounded-[18px] border border-success/35 bg-success/10 px-4 py-3 text-sm font-semibold text-success">
+          {message}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="rounded-[18px] border border-danger/35 bg-danger/10 px-4 py-3 text-sm font-semibold text-danger">
+          {error}
+        </p>
+      )}
+
+      <div className="grid gap-3.5">
+        {plans.map((plan) => {
+          const isCurrent = currentPlan === plan.id;
+          const isScheduledNext = subscription?.nextPlan === plan.id;
+          const isDowngrade =
+            plan.id !== "free" &&
+            (subscription?.status === "active" || subscription?.status === "canceling") &&
+            PLAN_RANK[plan.id] < PLAN_RANK[currentPlan];
+          const canDowngrade = isDowngrade && !isScheduledNext && Boolean(user) && Boolean(sync);
+          const canBuy =
+            plan.id !== "free" &&
+            !isDowngrade &&
+            plan.pricePaise !== null &&
+            isCheckoutEnabled &&
+            Boolean(user) &&
+            Boolean(sync);
+          return (
+            <section
+              key={plan.id}
+              className={`panel space-y-4 ${isCurrent ? "border-accent/60" : ""}`}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-[1.25rem]">{plan.name}</h2>
+                    {isCurrent && (
+                      <span className="chip border-accent bg-accent text-on-accent">Current</span>
+                    )}
+                    {isScheduledNext && !isCurrent && (
+                      <span className="chip border-warning/45 bg-warning/12 text-warning">Scheduled</span>
+                    )}
+                  </div>
+                  <p className="mt-1 text-[0.875rem] font-medium text-muted">
+                    {plan.scansPerMonth === 0
+                      ? "On-device OCR only"
+                      : `${plan.scansPerMonth.toLocaleString("en-IN")} AI scans / month`}
+                  </p>
+                </div>
+                <p className="font-heading text-[1.375rem] font-extrabold text-text">
+                  {plan.id === "free" ? "Free" : formatPaise(plan.pricePaise)}
+                </p>
+              </div>
+
+              <ul className="space-y-1.5 text-[0.875rem] text-body">
+                {PLAN_FEATURES[plan.id].map((item) => (
+                  <li key={item} className="flex items-start gap-2">
+                    <Icon name="check" className="mt-0.5 size-4 text-accent-text" strokeWidth={2.4} />
+                    <span>{item}</span>
+                  </li>
+                ))}
+              </ul>
+
+              {plan.id !== "free" && !isCurrent && isDowngrade && (
+                <button
+                  type="button"
+                  className="btn w-full"
+                  disabled={!canDowngrade || busyPlan !== null}
+                  onClick={() => scheduleDowngrade(plan.id as PaidPlan, plan.name)}
+                >
+                  {busyPlan === plan.id
+                    ? "Updating plan"
+                    : isScheduledNext
+                      ? "Starts next period"
+                      : `Switch to ${plan.name}`}
+                </button>
+              )}
+
+              {plan.id !== "free" && !isCurrent && !isDowngrade && (
+                <button
+                  type="button"
+                  className="btn btn-primary w-full"
+                  disabled={!canBuy || busyPlan !== null}
+                  onClick={() => buy(plan)}
+                >
+                  {busyPlan === plan.id
+                    ? "Opening checkout"
+                    : !sync
+                      ? "Accounts disabled"
+                      : !user
+                        ? "Sign in to upgrade"
+                        : plan.pricePaise === null
+                          ? "Pricing TBD"
+                          : !isCheckoutEnabled
+                            ? "Checkout disabled"
+                            : `Upgrade to ${plan.name}`}
+                </button>
+              )}
+            </section>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
