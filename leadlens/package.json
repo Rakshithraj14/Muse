@@ -6,8 +6,8 @@
   "scripts": {
     "dev:web": "npm run dev -w web",
     "dev:api": "npm run dev -w api",
-    "build": "npm run build -w web",
-    "test": "npm run test -w web",
+    "build": "npm run build -w web && npm run build -w api",
+    "test": "npm run test -w web && npm run test -w api",
     "typecheck": "npm run typecheck --workspaces"
   },
   "devDependencies": {

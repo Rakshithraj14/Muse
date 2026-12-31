@@ -58,3 +58,36 @@ export interface Workspace {
   plan: Plan;
   createdAt: IsoDateTime;
 }
+
+/** What the API adds to every record that is synced between devices. */
+interface SyncFields {
+  /**
+   * Changes on every write. Send back the last one seen with an edit, so the API can tell
+   * whether the edit was made on the latest copy.
+   */
+  version: number;
+  updatedAt: IsoDateTime;
+  /** Set once the record is deleted; null otherwise. */
+  deletedAt: IsoDateTime | null;
+}
+
+/** A lead as the API returns it. The photo is a reference to stored media, not the image. */
+export type SyncedLead = Omit<Lead, "thumbnail"> & SyncFields & { photoKey: string | null };
+
+/** An event as the API returns it. */
+export type SyncedEvent = Omit<LeadEvent, "poster"> & SyncFields & { posterKey: string | null };
+
+/** One page of changes, oldest change first. Deleted records are included. */
+export interface SyncPage<Item> {
+  items: Item[];
+  /** Pass as `after` to get what changed since. Null until there is anything. */
+  cursor: string | null;
+  hasMore: boolean;
+}
+
+export interface Session {
+  /** Sent as `Authorization: Bearer <token>`. */
+  token: string;
+  expiresAt: IsoDateTime;
+  user: User;
+}
