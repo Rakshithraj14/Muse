@@ -1,5 +1,6 @@
 import type { Session } from "@leadlens/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { accountCacheKey, getCachedAccount, setAccountCache } from "../account-cache";
 import { EventStore } from "../events";
 import { EMPTY_FIELDS } from "../lead-fields";
 import { LeadStore } from "../lead-store";
@@ -231,6 +232,38 @@ describe("SyncClient", () => {
     client.syncNow();
     await wait(0);
     expect(client.getStatus()).toMatchObject({ phase: "idle", waiting: 0 });
+  });
+
+  it("clears cached account data on sign-out and cross-tab session clear", async () => {
+    const { client, storage } = setUp();
+    await client.signIn("asha");
+    await wait(0);
+    const key = accountCacheKey("asha", client.getToken());
+    setAccountCache(key, "subscription", {
+      plan: "pro",
+      status: "active",
+      periodEnd: null,
+      nextPlan: null,
+      nextPeriodEnd: null,
+    });
+    expect(getCachedAccount(key, "subscription")?.plan).toBe("pro");
+
+    client.signOut();
+    expect(getCachedAccount(key, "subscription")).toBeUndefined();
+
+    await client.signIn("asha");
+    await wait(0);
+    const renewedKey = accountCacheKey("asha", client.getToken());
+    setAccountCache(renewedKey, "subscription", {
+      plan: "team",
+      status: "active",
+      periodEnd: null,
+      nextPlan: null,
+      nextPeriodEnd: null,
+    });
+    storage.removeItem("leadlens.session.v1");
+    client.storageChanged();
+    expect(getCachedAccount(renewedKey, "subscription")).toBeUndefined();
   });
 
   it("stops for one server error only at the record that causes it", async () => {

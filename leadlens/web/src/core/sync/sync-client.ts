@@ -1,4 +1,5 @@
 import type { Session, User } from "@leadlens/shared";
+import { clearAccountCache } from "../account-cache";
 import type { EventStore } from "../events";
 import type { LeadStore } from "../lead-store";
 import { ApiClient, ApiError } from "./api-client";
@@ -73,6 +74,7 @@ export class SyncClient {
       });
     }
     this.#session.subscribe(() => {
+      if (!this.#session.get()) clearAccountCache();
       this.#changed();
       if (this.#session.get()) this.#runner.soon();
     });
@@ -134,6 +136,7 @@ export class SyncClient {
   /** The records stay on the device, as before signing in. */
   signOut(): void {
     this.#runner.stop();
+    clearAccountCache();
     // First, so that the end of the session is not taken for one that ran out.
     try {
       this.#state.change((data) => {
@@ -175,6 +178,7 @@ export class SyncClient {
   #open(session: Session, startOver: boolean): SignInResult {
     try {
       if (startOver) {
+        clearAccountCache();
         // Open questions stay: they can hold the only copy of an edit.
         const conflicts = this.#state.get()?.conflicts ?? [];
         this.#state.set({ ...newSyncData(session.user), conflicts });
