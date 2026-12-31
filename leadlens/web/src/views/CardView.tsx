@@ -1,12 +1,13 @@
 import type { PublicCard } from "@leadlens/shared";
 import { useEffect, useState, type ReactNode } from "react";
 import { CardLeadForm } from "../components/CardLeadForm";
+import { EmailAction } from "../components/EmailAction";
 import { Icon, type IconName } from "../components/Icon";
 import { Logo } from "../components/Logo";
 import { ShareBar } from "../components/ShareBar";
 import { VisitingCard } from "../components/VisitingCard";
 import { cardUrl } from "../core/card-link";
-import { contactLinks, greetingName } from "../core/lead-actions";
+import { contactLinks, greetingName, introMessage, introSubject } from "../core/lead-actions";
 import { cardShareMessage } from "../core/social";
 import { ApiClient, ApiError } from "../core/sync/api-client";
 import { readApiUrl } from "../core/sync/config";
@@ -179,15 +180,30 @@ function ContactList({ card }: { card: PublicCard }) {
     <ul className="divide-y divide-hairline overflow-hidden rounded-[26px] border border-hairline bg-panel">
       {shown.map(({ icon, label, text, href }) => (
         <li key={label} className="flex items-center">
-          <a
-            href={href ?? undefined}
-            {...(/^https/.test(href ?? "") && { target: "_blank", rel: "noreferrer" })}
-            className="flex min-h-15 min-w-0 flex-1 items-center gap-3.5 py-3 pr-3 pl-5 -outline-offset-3 transition-colors hover:bg-panel-subtle"
-          >
-            <Icon name={icon} className="size-5 text-accent-text" strokeWidth={2} />
-            <span className="sr-only">{label}: </span>
-            <span className="min-w-0 font-semibold text-text wrap-anywhere">{text}</span>
-          </a>
+          {icon === "mail" ? (
+            <EmailAction
+              draft={{
+                to: card.email,
+                subject: introSubject(),
+                body: introMessage(card.name),
+              }}
+              className="flex min-h-15 min-w-0 flex-1 cursor-pointer items-center gap-3.5 py-3 pr-3 pl-5 text-left -outline-offset-3 transition-colors hover:bg-panel-subtle"
+            >
+              <Icon name={icon} className="size-5 text-accent-text" strokeWidth={2} />
+              <span className="sr-only">{label}: </span>
+              <span className="min-w-0 font-semibold text-text wrap-anywhere">{text}</span>
+            </EmailAction>
+          ) : (
+            <a
+              href={href ?? undefined}
+              {...(/^https/.test(href ?? "") && { target: "_blank", rel: "noreferrer" })}
+              className="flex min-h-15 min-w-0 flex-1 items-center gap-3.5 py-3 pr-3 pl-5 -outline-offset-3 transition-colors hover:bg-panel-subtle"
+            >
+              <Icon name={icon} className="size-5 text-accent-text" strokeWidth={2} />
+              <span className="sr-only">{label}: </span>
+              <span className="min-w-0 font-semibold text-text wrap-anywhere">{text}</span>
+            </a>
+          )}
           {icon === "phone" && links.whatsapp && (
             <a
               href={`https://wa.me/${new URL(links.whatsapp).pathname.slice(1)}`}

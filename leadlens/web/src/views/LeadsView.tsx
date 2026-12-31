@@ -1,5 +1,6 @@
 import type { Lead, LeadEvent, LeadStatus } from "@leadlens/shared";
 import { useEffect, useRef, useState } from "react";
+import { EmailAction } from "../components/EmailAction";
 import { Icon, type IconName } from "../components/Icon";
 import { InstallBanner } from "../components/InstallBanner";
 import { LeadForm } from "../components/LeadForm";
@@ -7,7 +8,7 @@ import { PillSelect } from "../components/PillSelect";
 import { SectionTabs } from "../components/SectionTabs";
 import { ShareBar } from "../components/ShareBar";
 import { sortEvents } from "../core/events";
-import { contactLinks } from "../core/lead-actions";
+import { contactLinks, introMessage, introSubject } from "../core/lead-actions";
 import { changedFields, type LeadFields } from "../core/lead-fields";
 import { filterLeads, missingContact, type LeadFilter } from "../core/lead-filter";
 import { STATUS_LABELS, STATUSES } from "../core/lead-status";
@@ -257,9 +258,12 @@ interface EditLeadProps {
 }
 
 function EditLead({ opened, leads, onClose }: EditLeadProps) {
+  const events = useEvents();
   // It may change or go while the form is open, in another tab or through sync.
   const latest = leads.find(({ id }) => id === opened.id);
-  const { thumbnail } = latest ?? opened;
+  const current = latest ?? opened;
+  const { thumbnail } = current;
+  const event = events.find(({ id }) => id === current.eventId);
 
   function save(fields: LeadFields, into: Lead | null) {
     const edits = changedFields(opened, fields);
@@ -272,7 +276,23 @@ function EditLead({ opened, leads, onClose }: EditLeadProps) {
 
   return (
     <div className="fade space-y-5">
-      <h1 className="wrap-anywhere">Edit {titleOf(opened)}</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="wrap-anywhere">Edit {titleOf(opened)}</h1>
+        {current.email && (
+          <EmailAction
+            draft={{
+              to: current.email,
+              subject: introSubject(event?.name),
+              body: introMessage(current.name, event?.name),
+            }}
+            className="btn min-h-11 px-4 text-sm"
+            ariaLabel={`Email ${titleOf(current)}`}
+          >
+            <Icon name="mail" className="size-4 text-accent-text" strokeWidth={2} />
+            Email
+          </EmailAction>
+        )}
+      </div>
       {!latest && (
         <p role="status" className="text-[0.9375rem] font-semibold text-warning">
           This lead was deleted somewhere else in the meantime. Saving adds it again.
@@ -412,7 +432,20 @@ function LeadCard({ lead, event, onEdit }: LeadCardProps) {
       <div className="flex gap-2">
         {links.whatsapp && <ActionTile icon="message" label="WhatsApp" href={links.whatsapp} title={title} />}
         {links.call && <ActionTile icon="phone" label="Call" href={links.call} title={title} />}
-        {links.email && <ActionTile icon="mail" label="Email" href={links.email} title={title} />}
+        {lead.email && (
+          <EmailAction
+            draft={{
+              to: lead.email,
+              subject: introSubject(event?.name),
+              body: introMessage(lead.name, event?.name),
+            }}
+            className="action-tile"
+          >
+            <Icon name="mail" strokeWidth={2} />
+            Email
+            <span className="sr-only"> {title}</span>
+          </EmailAction>
+        )}
         <button type="button" className="action-tile" onClick={() => downloadVcard(lead)}>
           <Icon name="userPlus" strokeWidth={2} />
           Save

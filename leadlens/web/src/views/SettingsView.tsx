@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ComponentType, type KeyboardEvent } f
 import { AccountPanel } from "../components/AccountPanel";
 import { CardEditorPanel } from "../components/CardEditorPanel";
 import { CompanyProfilePanel } from "../components/CompanyProfilePanel";
+import { EmailClientSetting } from "../components/EmailClientSetting";
 import { Icon, type IconName } from "../components/Icon";
 import { PlansPanel } from "../components/PlansPanel";
 import { Segmented } from "../components/Segmented";
@@ -130,6 +131,8 @@ function GeneralTab() {
         <h2>Appearance</h2>
         <Segmented label="Theme" options={THEMES} value={theme} onChange={chooseTheme} />
       </section>
+
+      <EmailClientSetting />
 
       <section className="space-y-3">
         <h2>Storage &amp; export</h2>
