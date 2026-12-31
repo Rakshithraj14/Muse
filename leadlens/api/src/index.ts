@@ -11,6 +11,7 @@ import { photoRoutes } from "./routes/photos";
 import { planRoutes } from "./routes/plans";
 import { scanRoutes } from "./routes/scan";
 import { sequenceRoutes } from "./routes/sequences";
+import { workspaceRoutes } from "./routes/workspaces";
 
 const routes: Route[] = [
   ...healthRoutes,
@@ -23,6 +24,7 @@ const routes: Route[] = [
   ...scanRoutes,
   ...cardRoutes,
   ...sequenceRoutes,
+  ...workspaceRoutes,
 ];
 
 export default {

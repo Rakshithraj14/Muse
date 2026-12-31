@@ -14,6 +14,8 @@ interface LeadRow extends SyncRow {
   status: LeadStatus;
   event_id: string | null;
   photo_key: string | null;
+  workspace_id: string | null;
+  scanned_by: string | null;
 }
 
 const CONTACT_FIELDS = ["name", "phone", "email", "company", "website"];
@@ -45,9 +47,8 @@ export const leads: SyncTable<SyncedLead> = {
     status: row.status,
     eventId: row.event_id,
     photoKey: row.photo_key,
-    // Workspaces do not exist yet, so a lead belongs to whoever scanned it.
-    workspaceId: null,
-    scannedBy: row.user_id,
+    workspaceId: row.workspace_id ?? null,
+    scannedBy: row.scanned_by ?? row.user_id,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     version: row.version,
