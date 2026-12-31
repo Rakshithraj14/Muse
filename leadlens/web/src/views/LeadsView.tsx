@@ -1,4 +1,6 @@
 import type { Lead } from "@leadlens/shared";
+import { useState } from "react";
+import { LeadForm } from "../components/LeadForm";
 import { downloadCsv, leadStore, useLeads } from "../leads";
 
 export function LeadsView() {
@@ -33,15 +35,48 @@ export function LeadsView() {
 }
 
 function LeadRow({ lead }: { lead: Lead }) {
+  const [editing, setEditing] = useState(false);
   const title = lead.name || lead.company || lead.email || lead.phone || lead.website;
 
   function remove() {
     if (window.confirm(`Delete ${title}? This cannot be undone.`)) leadStore.remove(lead.id);
   }
 
+  if (editing) {
+    return (
+      <li className="space-y-4 p-4">
+        <h2 className="font-semibold wrap-anywhere">Edit {title}</h2>
+        {lead.thumbnail && (
+          <img
+            src={lead.thumbnail}
+            alt={`Card of ${title}`}
+            className="max-h-64 w-full rounded-lg border border-border object-contain"
+          />
+        )}
+        <LeadForm
+          initial={lead}
+          submitLabel="Save changes"
+          cancelLabel="Cancel"
+          onSave={(fields) => {
+            leadStore.update(lead.id, fields);
+            setEditing(false);
+          }}
+          onCancel={() => setEditing(false)}
+        />
+      </li>
+    );
+  }
+
   return (
-    <li className="flex items-start justify-between gap-3 p-4">
-      <div className="min-w-0 space-y-1 wrap-anywhere">
+    <li className="flex items-start gap-3 p-4">
+      {lead.thumbnail && (
+        <img
+          src={lead.thumbnail}
+          alt={`Card of ${title}`}
+          className="w-16 shrink-0 rounded border border-border"
+        />
+      )}
+      <div className="min-w-0 flex-1 space-y-1 wrap-anywhere">
         <h2 className="font-semibold">{title}</h2>
         {lead.company && lead.company !== title && <p className="text-muted">{lead.company}</p>}
         {lead.phone && (
@@ -61,14 +96,24 @@ function LeadRow({ lead }: { lead: Lead }) {
         {lead.website && <p>{lead.website}</p>}
         {lead.notes && <p className="whitespace-pre-line text-muted">{lead.notes}</p>}
       </div>
-      <button
-        type="button"
-        className="btn btn-danger shrink-0"
-        aria-label={`Delete ${title}`}
-        onClick={remove}
-      >
-        Delete
-      </button>
+      <div className="flex shrink-0 flex-col gap-2">
+        <button
+          type="button"
+          className="btn"
+          aria-label={`Edit ${title}`}
+          onClick={() => setEditing(true)}
+        >
+          Edit
+        </button>
+        <button
+          type="button"
+          className="btn btn-danger"
+          aria-label={`Delete ${title}`}
+          onClick={remove}
+        >
+          Delete
+        </button>
+      </div>
     </li>
   );
 }
