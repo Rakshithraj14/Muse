@@ -1,8 +1,11 @@
 import type { ContactFields } from "@leadlens/shared";
 import { useState, type FormEvent } from "react";
+import { CameraCapture } from "../components/CameraCapture";
+import { PhotoPicker } from "../components/PhotoPicker";
 import type { NewLead } from "../core/lead-store";
 import { parseCardText } from "../core/ocr-parse";
 import { leadStore } from "../leads";
+import type { Photo } from "../photo";
 
 const FIELDS: ReadonlyArray<{ key: keyof ContactFields; label: string; type: string }> = [
   { key: "name", label: "Name", type: "text" },
@@ -18,8 +21,22 @@ const EMPTY: NewLead = { name: "", phone: "", email: "", company: "", website: "
 export function ScanView() {
   const [cardText, setCardText] = useState("");
   const [draft, setDraft] = useState<NewLead | null>(null);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [photo, setPhoto] = useState<Photo | null>(null);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
+
+  function showPhoto(next: Photo) {
+    setPhoto(next);
+    setCameraOpen(false);
+    setStatus("");
+  }
+
+  function openCamera() {
+    setPhoto(null);
+    setCameraOpen(true);
+    setStatus("");
+  }
 
   function review(next: NewLead) {
     setDraft(next);
@@ -41,6 +58,7 @@ export function ScanView() {
       return;
     }
     setDraft(null);
+    setPhoto(null);
     setCardText("");
     setError("");
     setStatus("Lead saved on this device.");
@@ -88,13 +106,45 @@ export function ScanView() {
     );
   }
 
+  if (cameraOpen) {
+    return <CameraCapture onCapture={showPhoto} onCancel={() => setCameraOpen(false)} />;
+  }
+
+  if (photo) {
+    return (
+      <div className="space-y-4">
+        <h1 className="text-2xl font-semibold">Check the photo</h1>
+        <img
+          src={photo.previewUrl}
+          alt="The card you photographed"
+          className="max-h-[60dvh] w-full rounded-lg border border-border object-contain"
+        />
+        <button type="button" className="btn btn-primary w-full" onClick={() => review(EMPTY)}>
+          Enter details
+        </button>
+        <div className="flex flex-wrap gap-3">
+          <button type="button" className="btn flex-1" onClick={openCamera}>
+            Retake
+          </button>
+          <PhotoPicker label="Choose another" onPick={showPhoto} />
+          <button type="button" className="btn" onClick={() => setPhoto(null)}>
+            Cancel
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4">
       <h1 className="text-2xl font-semibold">Scan</h1>
-      <p className="text-muted">
-        Camera scanning is not available yet. Paste the text from a card and LeadLens will sort it
-        into contact fields.
-      </p>
+      <p className="text-muted">Photograph a business card or badge, or paste its text below.</p>
+      <div className="flex flex-wrap gap-3">
+        <button type="button" className="btn btn-primary flex-1" onClick={openCamera}>
+          Open camera
+        </button>
+        <PhotoPicker label="Choose a photo" onPick={showPhoto} />
+      </div>
       <label className="block text-sm font-medium">
         Card text
         <textarea
@@ -107,7 +157,7 @@ export function ScanView() {
       <div className="flex flex-wrap gap-3">
         <button
           type="button"
-          className="btn btn-primary flex-1"
+          className="btn flex-1"
           disabled={!cardText.trim()}
           onClick={() => review({ ...parseCardText(cardText), notes: "" })}
         >
