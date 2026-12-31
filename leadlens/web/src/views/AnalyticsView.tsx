@@ -3,9 +3,10 @@ import { useEffect, useState } from "react";
 import { Icon } from "../components/Icon";
 import { SectionTabs } from "../components/SectionTabs";
 import { computeLocalAnalytics } from "../core/analytics";
+import { leadsForEvent } from "../core/csv";
 import { STATUS_LABELS, STATUSES } from "../core/lead-status";
 import { ApiError } from "../core/sync/api-client";
-import { downloadCsv, useEvents, useLeads } from "../leads";
+import { downloadCsv, downloadEventCsv, useEvents, useLeads } from "../leads";
 import { leadsLink } from "../route";
 import { sync, useSyncStatus } from "../sync";
 
@@ -242,19 +243,46 @@ export function AnalyticsView() {
           <p className="text-[0.9375rem] text-muted">No leads grouped by event yet.</p>
         ) : (
           <ul className="divide-y divide-hairline">
-            {stats.byEvent.map((item) => (
-              <li key={item.eventId ?? "none"} className="flex items-center justify-between gap-3">
-                <a
-                  href={leadsLink(item.eventId)}
-                  className="flex min-h-11 min-w-0 flex-1 items-center gap-3 py-2 font-semibold text-text hover:text-accent-text"
+            {stats.byEvent.map((item) => {
+              const localCount = leadsForEvent(leads, events, item.eventId).length;
+              const exportLabel =
+                localCount > 0
+                  ? `Export CSV for ${item.eventName}`
+                  : `No leads on this device to export for ${item.eventName}`;
+              return (
+                <li
+                  key={item.eventId ?? "none"}
+                  className="flex items-center justify-between gap-2 py-1"
                 >
-                  <span className="min-w-0 flex-1 truncate">{item.eventName}</span>
-                  <span className="shrink-0 rounded-full bg-pill px-2.5 py-0.5 text-[0.8125rem] font-bold text-text tabular-nums">
-                    {item.count}
-                  </span>
-                </a>
-              </li>
-            ))}
+                  <a
+                    href={leadsLink(item.eventId)}
+                    className="flex min-h-11 min-w-0 flex-1 items-center gap-2 py-1.5 font-semibold text-text hover:text-accent-text"
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate">{item.eventName}</span>
+                      {localCount === 0 && (
+                        <span className="block text-[0.75rem] font-medium text-muted">
+                          No leads on this device
+                        </span>
+                      )}
+                    </span>
+                    <span className="shrink-0 rounded-full bg-pill px-2.5 py-0.5 text-[0.8125rem] font-bold text-text tabular-nums">
+                      {item.count}
+                    </span>
+                  </a>
+                  <button
+                    type="button"
+                    className="icon-btn shrink-0 border border-hairline text-text disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent disabled:hover:text-text disabled:active:scale-100"
+                    aria-label={exportLabel}
+                    title={exportLabel}
+                    disabled={localCount === 0}
+                    onClick={() => downloadEventCsv(leads, events, item.eventId, item.eventName)}
+                  >
+                    <Icon name="download" className="size-4.5" strokeWidth={2} />
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>

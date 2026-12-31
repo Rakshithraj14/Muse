@@ -13,6 +13,40 @@ const HEADER = [
   "Created",
 ];
 
+const MAX_EVENT_SLUG_LENGTH = 60;
+
+/** Returns leads belonging to an event, matching computeLocalAnalytics grouping for null ("No event"). */
+export function leadsForEvent(
+  leads: readonly Lead[],
+  events: readonly LeadEvent[],
+  eventId: string | null,
+): Lead[] {
+  const eventIds = new Set(events.map((event) => event.id));
+  if (eventId === null) {
+    return leads.filter((lead) => !lead.eventId || !eventIds.has(lead.eventId));
+  }
+  if (!eventIds.has(eventId)) return [];
+  return leads.filter((lead) => lead.eventId === eventId);
+}
+
+/** Safe lowercase ASCII slug for event export filenames. */
+export function eventSlug(name: string): string {
+  const slug = name
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, MAX_EVENT_SLUG_LENGTH)
+    .replace(/-+$/g, "");
+  return slug || "event";
+}
+
+export function eventCsvFileName(eventId: string | null, eventName: string): string {
+  if (eventId === null) return "leadlens-no-event.csv";
+  return `leadlens-${eventSlug(eventName)}.csv`;
+}
+
 export function leadsToCsv(leads: readonly Lead[], events: readonly LeadEvent[]): string {
   const eventNames = new Map(events.map(({ id, name }) => [id, name]));
   const rows = leads.map((lead) => [
