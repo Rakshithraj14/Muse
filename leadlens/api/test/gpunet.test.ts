@@ -136,6 +136,20 @@ describe("GPUNET scan flow", () => {
     expect(gpunet).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    [70, "hot"],
+    [40, "warm"],
+    [39, "cold"],
+  ])("scans with a raw scoring answer without a rating (%d points is %s)", async (points, rating) => {
+    answerBoth(
+      { contact: CONTACT },
+      `{"score":{"points":${points},"why":"Heads buying at a mill.","pitch":"Ask about their next season."}}`,
+    );
+    const { status, body } = await scan();
+    expect(status).toBe(200);
+    expect(body.score).toEqual({ ...SCORE, points, rating });
+  });
+
   it("supports array content parts in OpenAI-compatible responses", async () => {
     gpunet
       .mockResolvedValueOnce(

@@ -1,4 +1,4 @@
-import { companyProfileFingerprint } from "@leadlens/shared/schemas";
+import { companyProfileFingerprint, leadScoreSchema } from "@leadlens/shared/schemas";
 import { createServer, type RequestListener, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -105,6 +105,27 @@ describe("POST /ai/score-lead", () => {
     expect(status).toBe(200);
     expect(body.score.rating).toBe(rating);
     expect(body.score.points).toBe(Math.round(points));
+  });
+
+  // The exact text shape SCORING_INSTRUCTIONS asks for: no rating, which the API adds itself.
+  it.each([
+    [70, "hot"],
+    [40, "warm"],
+    [39, "cold"],
+  ])("accepts a raw model answer without a rating (%d points is %s)", async (points, rating) => {
+    gpunet.mockResolvedValueOnce(
+      says(`{"score":{"points":${points},"why":"Heads buying at a mill.","pitch":"Ask about their next season."}}`),
+    );
+    const { status, body } = await scoreLead();
+    expect(status).toBe(200);
+    expect(body.score).toEqual({ ...SCORE, points, rating });
+    // The web app refuses a response that does not pass this schema.
+    expect(leadScoreSchema.safeParse(body.score).success).toBe(true);
+  });
+
+  it("ignores a rating from the model that contradicts the points", async () => {
+    gpunet.mockResolvedValueOnce(says({ score: { ...SCORE, rating: "cold" } }));
+    expect((await scoreLead()).body.score).toEqual({ ...SCORE, rating: "hot" });
   });
 
   it("handles fenced JSON and array content parts", async () => {
