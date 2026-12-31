@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CARD_RATIO, centredCardRect, moveRect, scaleRect, toPixels } from "./crop";
+import { BADGE_RATIO, CARD_RATIO, centredCardRect, moveRect, scaleRect, toPixels } from "./crop";
 
 const landscape = { width: 1920, height: 1080 };
 const portrait = { width: 1080, height: 1920 };
@@ -18,6 +18,17 @@ describe("centredCardRect", () => {
     expect(rect.width / rect.height).toBeCloseTo(CARD_RATIO);
     expect(rect.x).toBeGreaterThan(0);
     expect(rect.x * 2 + rect.width).toBeCloseTo(portrait.width);
+  });
+});
+
+describe("badge frame", () => {
+  it("is upright and stays so when resized", () => {
+    const rect = centredCardRect(landscape, 1, BADGE_RATIO);
+    expect(rect.height).toBeCloseTo(1080);
+    expect(rect.width / rect.height).toBeCloseTo(BADGE_RATIO);
+    const half = scaleRect(rect, 0.5, landscape, BADGE_RATIO);
+    expect(half.width / half.height).toBeCloseTo(BADGE_RATIO);
+    expect(half.height).toBeCloseTo(540);
   });
 });
 
