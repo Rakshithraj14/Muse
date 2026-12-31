@@ -69,6 +69,14 @@ describe("combineLead", () => {
     expect(combineLead(saved, { ...EMPTY_FIELDS, notes: "Stall 12" }).notes).toBe("Stall 12");
   });
 
+  it("keeps a new note that is only part of a saved line", () => {
+    const saved = { ...meera, notes: "Send pricing by Friday\nStall 12\nLikes linen" };
+    const notesAfter = (notes: string) => combineLead(saved, { ...EMPTY_FIELDS, notes }).notes;
+    expect(notesAfter("Send pricing")).toBe(`${saved.notes}\nSend pricing`);
+    expect(notesAfter("Stall 1")).toBe(`${saved.notes}\nStall 1`);
+    expect(notesAfter("Stall 12\nLikes linen")).toBe(saved.notes);
+  });
+
   it("does not undo the status or event with defaults", () => {
     const saved: Lead = { ...meera, status: "connected", eventId: "expo" };
     expect(combineLead(saved, EMPTY_FIELDS)).toMatchObject({ status: "connected", eventId: "expo" });

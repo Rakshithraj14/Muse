@@ -48,7 +48,8 @@ export function combineLead(saved: Lead, incoming: LeadFields): LeadFields {
     if (key === "email" && sameEmail(saved.email, newer.email)) continue;
     if (newer[key]) combined[key] = newer[key];
   }
-  if (!combined.notes.includes(newer.notes)) {
+  // Whole lines only: "Send pricing" is news next to "Send pricing by Friday".
+  if (!`\n${combined.notes}\n`.includes(`\n${newer.notes}\n`)) {
     combined.notes = [combined.notes, newer.notes].filter(Boolean).join("\n");
   }
   // The default was probably not chosen, so it does not undo progress.
