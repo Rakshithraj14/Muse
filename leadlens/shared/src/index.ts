@@ -253,6 +253,43 @@ export interface WorkspaceDetail extends Workspace {
   members: WorkspaceMember[];
 }
 
+/** An invite for one email address. Only that person can accept it. */
+export interface WorkspaceInvite {
+  id: string;
+  email: string;
+  role: "manager" | "member";
+  createdAt: IsoDateTime;
+  expiresAt: IsoDateTime;
+  /** By the clock of the API, as the one of a device can be wrong. */
+  expired: boolean;
+}
+
+/** An open link that lets anyone who has it join as a member. */
+export interface WorkspaceLink {
+  code: string;
+  expiresAt: IsoDateTime;
+  expired: boolean;
+}
+
+/** What someone who was invited gets to see before joining. */
+export interface WorkspaceInvitation {
+  workspaceId: string;
+  workspaceName: string;
+  invitedBy: string;
+  role: "manager" | "member";
+  expiresAt: IsoDateTime;
+  expired: boolean;
+}
+
+/** A lead in the shared pool. `scannedBy` and `id` together identify it. */
+export type WorkspaceLead = SyncedLead & {
+  /** Also set for people who have left the workspace. */
+  scannedByName: string;
+  eventName: string | null;
+  /** Leads of teammates that were merged into this one. */
+  mergedFrom: Array<{ userId: string; name: string; leadId: string }>;
+};
+
 export interface AnalyticsSummary {
   totalLeads: number;
   leadsLast7Days: number;

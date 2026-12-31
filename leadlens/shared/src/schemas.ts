@@ -225,6 +225,8 @@ export const followUpDraftPatchSchema = z
   });
 
 export const workspaceCreateSchema = z.strictObject({
+  /** Made once per form, so that sending again after a lost answer makes no second workspace. */
+  id: idSchema.optional(),
   name: text(120).min(1, "Enter a workspace name"),
 });
 
@@ -232,6 +234,26 @@ export const workspaceInviteSchema = z.strictObject({
   email: z.string().trim().pipe(z.email("Enter a valid email address").max(320)),
   role: z.enum(["manager", "member"]).default("member"),
 });
+
+export const workspaceRoleSchema = z.strictObject({ role: z.enum(["manager", "member"]) });
+
+/** A lead of the shared pool in the version the user saw. Lead ids are only unique per user. */
+const poolLeadSchema = z.strictObject({ scannedBy: text(100).min(1), id: idSchema, version });
+
+export const workspaceMergeSchema = z
+  .strictObject({
+    keep: poolLeadSchema,
+    duplicates: z.array(poolLeadSchema).min(1).max(20),
+    /** What the kept lead holds afterwards. */
+    fields: leadFields
+      .pick({ name: true, phone: true, email: true, company: true, website: true, notes: true, status: true }),
+  })
+  .refine(
+    ({ keep, duplicates }) =>
+      new Set([keep, ...duplicates].map(({ scannedBy, id }) => `${scannedBy}/${id}`)).size === duplicates.length + 1,
+    { message: "Each lead can only be given once", path: ["duplicates"] },
+  );
+export type WorkspaceMergeInput = z.output<typeof workspaceMergeSchema>;
 
 export const crmPushSchema = z.strictObject({
   provider: z.enum(["hubspot", "zoho", "sheets"]),

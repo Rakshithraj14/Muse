@@ -1,16 +1,32 @@
-import { idSchema, workspaceCreateSchema, workspaceInviteSchema } from "@leadlens/shared/schemas";
+import {
+  idSchema,
+  workspaceCreateSchema,
+  workspaceInviteSchema,
+  workspaceMergeSchema,
+  workspaceRoleSchema,
+} from "@leadlens/shared/schemas";
 import { signedIn } from "../auth/session";
 import { HttpError, json, parse, readBody } from "../http";
 import type { Env, Route } from "../router";
 import {
   acceptInvite,
+  changeRole,
   createWorkspace,
   getWorkspace,
   inviteMember,
+  joinByLink,
+  listInvitations,
+  listInvites,
   listWorkspaceLeads,
   listWorkspaces,
+  mergeLeads,
+  readLink,
+  removeLink,
   removeMember,
+  replaceLink,
+  revokeInvite,
   shareLeadWithWorkspace,
+  unshareLead,
 } from "../workspaces/store";
 
 function requireEnabled(env: Env): void {
@@ -33,8 +49,8 @@ export const workspaceRoutes: Route[] = [
     path: "/workspaces",
     handler: signedIn(async ({ request, env }, user) => {
       requireEnabled(env);
-      const { name } = await readBody(request, workspaceCreateSchema);
-      return json({ workspace: await createWorkspace(env.DB, user, name) }, { status: 201 });
+      const { id, name } = await readBody(request, workspaceCreateSchema);
+      return json({ workspace: await createWorkspace(env.DB, user, name, id) }, { status: 201 });
     }),
   },
   {
@@ -93,6 +109,96 @@ export const workspaceRoutes: Route[] = [
       const id = parse(idSchema, params.id);
       const scannedBy = new URL(request.url).searchParams.get("scannedBy");
       return json({ leads: await listWorkspaceLeads(env.DB, user.id, id, scannedBy) });
+    }),
+  },
+  {
+    method: "DELETE",
+    path: "/workspaces/:id/leads/:userId/:leadId",
+    handler: signedIn(async ({ env, params }, user) => {
+      requireEnabled(env);
+      const id = parse(idSchema, params.id);
+      const leadId = parse(idSchema, params.leadId);
+      await unshareLead(env.DB, user.id, id, params.userId!, leadId);
+      return json({ ok: true });
+    }),
+  },
+  {
+    method: "POST",
+    path: "/workspaces/:id/merge",
+    handler: signedIn(async ({ request, env, params }, user) => {
+      requireEnabled(env);
+      const id = parse(idSchema, params.id);
+      await mergeLeads(env.DB, user.id, id, await readBody(request, workspaceMergeSchema));
+      return json({ ok: true });
+    }),
+  },
+  {
+    method: "PATCH",
+    path: "/workspaces/:id/members/:userId",
+    handler: signedIn(async ({ request, env, params }, user) => {
+      requireEnabled(env);
+      const id = parse(idSchema, params.id);
+      const { role } = await readBody(request, workspaceRoleSchema);
+      return json({ workspace: await changeRole(env.DB, user.id, id, params.userId!, role) });
+    }),
+  },
+  {
+    method: "GET",
+    path: "/workspaces/:id/invites",
+    handler: signedIn(async ({ env, params }, user) => {
+      requireEnabled(env);
+      return json(await listInvites(env.DB, user.id, parse(idSchema, params.id)));
+    }),
+  },
+  {
+    method: "DELETE",
+    path: "/workspaces/:id/invites/:inviteId",
+    handler: signedIn(async ({ env, params }, user) => {
+      requireEnabled(env);
+      const id = parse(idSchema, params.id);
+      await revokeInvite(env.DB, user.id, id, parse(idSchema, params.inviteId));
+      return json({ ok: true });
+    }),
+  },
+  {
+    method: "POST",
+    path: "/workspaces/:id/link",
+    handler: signedIn(async ({ env, params }, user) => {
+      requireEnabled(env);
+      return json({ link: await replaceLink(env.DB, user.id, parse(idSchema, params.id)) }, { status: 201 });
+    }),
+  },
+  {
+    method: "DELETE",
+    path: "/workspaces/:id/link",
+    handler: signedIn(async ({ env, params }, user) => {
+      requireEnabled(env);
+      await removeLink(env.DB, user.id, parse(idSchema, params.id));
+      return json({ ok: true });
+    }),
+  },
+  {
+    method: "GET",
+    path: "/workspace-invitations",
+    handler: signedIn(async ({ env }, user) => {
+      requireEnabled(env);
+      return json({ invitations: await listInvitations(env.DB, user) });
+    }),
+  },
+  {
+    method: "GET",
+    path: "/workspace-links/:code",
+    handler: signedIn(async ({ env, params }) => {
+      requireEnabled(env);
+      return json({ invitation: await readLink(env.DB, parse(idSchema, params.code)) });
+    }),
+  },
+  {
+    method: "POST",
+    path: "/workspace-links/:code/join",
+    handler: signedIn(async ({ env, params }, user) => {
+      requireEnabled(env);
+      return json({ workspace: await joinByLink(env.DB, user, parse(idSchema, params.code)) });
     }),
   },
 ];
