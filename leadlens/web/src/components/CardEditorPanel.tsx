@@ -1,7 +1,8 @@
-import type { Card, HideableField } from "@leadlens/shared";
+import type { Card, HideableField, Plan } from "@leadlens/shared";
 import { cardSchema } from "@leadlens/shared/schemas";
 import { useEffect, useState, type FormEvent } from "react";
 import { cardUrl } from "../core/card-link";
+import { isCardPlanBlocked } from "../core/live-plan";
 import { cardShareMessage } from "../core/social";
 import { ApiError } from "../core/sync/api-client";
 import { sync, useSyncStatus } from "../sync";
@@ -39,6 +40,7 @@ export function CardEditorPanel() {
   const user = status?.user ?? null;
   const [card, setCard] = useState<Card>(EMPTY_CARD);
   const [savedSlug, setSavedSlug] = useState<string | null>(null);
+  const [activePlan, setActivePlan] = useState<Plan | null>(null);
   const [phase, setPhase] = useState<"loading" | "ready" | "saving" | "error">("loading");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -47,9 +49,13 @@ export function CardEditorPanel() {
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    if (!user || !sync) return;
+    if (!user || !sync) {
+      setActivePlan(null);
+      return;
+    }
     const token = sync.getToken();
     if (!token) {
+      setActivePlan(null);
       setError("Your session expired. Sign in again on the General tab.");
       setPhase("error");
       return;
@@ -57,10 +63,12 @@ export function CardEditorPanel() {
     let active = true;
     setPhase("loading");
     setError("");
-    sync
-      .getApi()
-      .getMyCard(token)
-      .then((loaded) => {
+    setActivePlan(null);
+    Promise.all([
+      sync.getApi().getMyCard(token),
+      sync.getApi().getSubscription(token).catch(() => null),
+    ])
+      .then(([loaded, subscription]) => {
         if (!active) return;
         if (loaded) {
           setCard(loaded);
@@ -69,6 +77,7 @@ export function CardEditorPanel() {
           setCard({ ...EMPTY_CARD, name: user.name, email: user.email });
           setSavedSlug(null);
         }
+        setActivePlan(subscription?.plan ?? null);
         setPhase("ready");
       })
       .catch((err: unknown) => {
@@ -107,7 +116,7 @@ export function CardEditorPanel() {
     );
   }
 
-  const isFree = user.plan === "free";
+  const isFree = isCardPlanBlocked(activePlan);
   const shareUrl = savedSlug ? cardUrl(window.location.origin, savedSlug) : "";
 
   function toggleHidden(field: HideableField) {

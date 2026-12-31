@@ -1,5 +1,6 @@
 import type { PaidPlan, PlanInfo, SubscriptionInfo } from "@leadlens/shared";
 import { useEffect, useState } from "react";
+import { resolvePlansViewState, type SubscriptionLoadPhase } from "../core/live-plan";
 import { formatPaise, openRazorpayCheckout, paymentsEnabled } from "../core/razorpay-checkout";
 import { ApiError } from "../core/sync/api-client";
 import { sync, useSyncStatus } from "../sync";
@@ -41,12 +42,18 @@ export function PlansPanel() {
   const isCheckoutEnabled = paymentsEnabled();
   const [plans, setPlans] = useState<PlanInfo[]>(FALLBACK_PLANS);
   const [subscription, setSubscription] = useState<SubscriptionInfo | null>(null);
+  const [subPhase, setSubPhase] = useState<SubscriptionLoadPhase>(user ? "loading" : "idle");
+  const [subAttempt, setSubAttempt] = useState(0);
   const [busyPlan, setBusyPlan] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
   useEffect(() => {
-    if (!sync) return;
+    if (!sync) {
+      setSubscription(null);
+      setSubPhase("idle");
+      return;
+    }
     let active = true;
     const api = sync.getApi();
     const token = sync.getToken();
@@ -58,22 +65,39 @@ export function PlansPanel() {
       .catch(() => {
         // Keep honest fallback placeholders when offline or API is not reachable.
       });
-    if (user && token) {
+    if (!user) {
+      setSubscription(null);
+      setSubPhase("idle");
+    } else if (!token) {
+      setSubscription(null);
+      setSubPhase("error");
+    } else {
+      setSubscription(null);
+      setSubPhase("loading");
       api
         .getSubscription(token)
         .then((sub) => {
-          if (active) setSubscription(sub);
+          if (!active) return;
+          setSubscription(sub);
+          setSubPhase("ready");
         })
         .catch(() => {
-          // Subscription stays null until reachable.
+          if (!active) return;
+          setSubscription(null);
+          setSubPhase("error");
         });
     }
     return () => {
       active = false;
     };
-  }, [user?.id]);
+  }, [user?.id, subAttempt]);
 
-  const currentPlan = subscription?.plan ?? user?.plan ?? "free";
+  const planState = resolvePlansViewState({
+    signedIn: Boolean(user && sync),
+    subscriptionPlan: subscription?.plan ?? null,
+    phase: subPhase,
+  });
+  const currentPlan = planState.currentPlan;
 
   async function buy(plan: PlanInfo) {
     setError("");
@@ -95,7 +119,14 @@ export function PlansPanel() {
         onSuccess: () => {
           setMessage("Payment received. Your plan activates as soon as Razorpay confirms it.");
           setBusyPlan(null);
-          sync?.getApi().getSubscription(token).then(setSubscription).catch(() => {});
+          sync
+            ?.getApi()
+            .getSubscription(token)
+            .then((sub) => {
+              setSubscription(sub);
+              setSubPhase("ready");
+            })
+            .catch(() => {});
         },
         onDismiss: () => setBusyPlan(null),
       });
@@ -149,9 +180,26 @@ export function PlansPanel() {
           <p className="text-[0.75rem] font-bold tracking-[0.04em] text-stat-hero-muted uppercase">
             Current plan
           </p>
-          <p className="font-heading text-[2rem] leading-none font-extrabold text-lime-frame capitalize">
-            {currentPlan}
-          </p>
+          {planState.isLoading ? (
+            <div className="mt-2 h-8 w-24 animate-pulse rounded-xl bg-white/10" aria-label="Loading current plan" />
+          ) : planState.isUnavailable ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <p className="font-heading text-[1.5rem] leading-none font-extrabold text-stat-hero-ink">
+                Unavailable
+              </p>
+              <button
+                type="button"
+                className="card-button min-h-9 px-3 text-xs"
+                onClick={() => setSubAttempt((n) => n + 1)}
+              >
+                Retry
+              </button>
+            </div>
+          ) : (
+            <p className="font-heading text-[2rem] leading-none font-extrabold text-lime-frame capitalize">
+              {currentPlan}
+            </p>
+          )}
           {subscription?.periodEnd && (
             <p className="text-[0.8125rem] text-stat-hero-muted">
               {subscription.status === "canceling" ? "Ends on " : "Current period until "}
@@ -207,12 +255,15 @@ export function PlansPanel() {
           const isScheduledNext = subscription?.nextPlan === plan.id;
           const isDowngrade =
             plan.id !== "free" &&
+            currentPlan !== null &&
             (subscription?.status === "active" || subscription?.status === "canceling") &&
             PLAN_RANK[plan.id] < PLAN_RANK[currentPlan];
-          const canDowngrade = isDowngrade && !isScheduledNext && Boolean(user) && Boolean(sync);
+          const canDowngrade =
+            isDowngrade && !isScheduledNext && planState.isPlanKnown && Boolean(user) && Boolean(sync);
           const canBuy =
             plan.id !== "free" &&
             !isDowngrade &&
+            planState.isPlanKnown &&
             plan.pricePaise !== null &&
             isCheckoutEnabled &&
             Boolean(user) &&
@@ -281,11 +332,15 @@ export function PlansPanel() {
                       ? "Accounts disabled"
                       : !user
                         ? "Sign in to upgrade"
-                        : plan.pricePaise === null
-                          ? "Pricing TBD"
-                          : !isCheckoutEnabled
-                            ? "Checkout disabled"
-                            : `Upgrade to ${plan.name}`}
+                        : planState.isLoading
+                          ? "Checking plan"
+                          : planState.isUnavailable
+                            ? "Plan unavailable"
+                            : plan.pricePaise === null
+                              ? "Pricing TBD"
+                              : !isCheckoutEnabled
+                                ? "Checkout disabled"
+                                : `Upgrade to ${plan.name}`}
                 </button>
               )}
             </section>
