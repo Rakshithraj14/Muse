@@ -23,7 +23,8 @@ const ZERO_AFTER_COUNTRY = /^(91|44|49|33|61|971)0+/;
 function parsePhone(phone: string): PhoneNumber {
   const main = mainNumber(phone);
   const written = main.replace(/\D/g, "");
-  const international = /^\(?\+/.test(main) || written.startsWith("00");
+  // Also after a label, as in "M: +44 20 7946 0958".
+  const international = /^[^\d+]*\+/.test(main) || written.startsWith("00");
   const digits = written.replace(/^0+/, "");
   return { digits: international ? digits.replace(ZERO_AFTER_COUNTRY, "$1") : digits, international };
 }
