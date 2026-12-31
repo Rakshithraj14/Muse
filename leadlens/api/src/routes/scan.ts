@@ -1,6 +1,7 @@
 import { companyProfileSchema, scanSchema } from "@leadlens/shared/schemas";
 import { findProfile, saveProfile } from "../ai/company-profile";
 import { scanCard } from "../ai/scan";
+import { getScanQuota } from "../ai/scan-quota";
 import { signedIn } from "../auth/session";
 import { json, readBody } from "../http";
 import type { Route } from "../router";
@@ -9,6 +10,11 @@ import type { Route } from "../router";
 const MAX_SCAN_BYTES = 5_700_000;
 
 export const scanRoutes: Route[] = [
+  {
+    method: "GET",
+    path: "/ai/quota",
+    handler: signedIn(async ({ env }, user) => json({ quota: await getScanQuota(env.DB, user.id) })),
+  },
   {
     method: "POST",
     path: "/ai/scan",

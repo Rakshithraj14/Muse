@@ -79,6 +79,22 @@ export async function settleScan(
     .run();
 }
 
+/** Current calendar month's AI scan usage without reserving a scan. */
+export async function getScanQuota(db: D1Database, userId: string): Promise<ScanQuota> {
+  const now = new Date();
+  const startedAt = now.toISOString();
+  const oldest = new Date(now.getTime() - PENDING_MS).toISOString();
+  const row = await db
+    .prepare(
+      `SELECT (SELECT COUNT(*) FROM scans WHERE user_id = ?1 AND period = ?2
+         AND (status = 'done' OR (status = 'pending' AND started_at > ?4))) AS used,
+       (SELECT scans_per_month FROM plans WHERE id = ${planAt("?3")}) AS quota`,
+    )
+    .bind(userId, startedAt.slice(0, 7), startedAt, oldest)
+    .first<{ used: number; quota: number }>();
+  return { used: row?.used ?? 0, limit: row?.quota ?? 0, resetsAt: startOfNextMonth(now) };
+}
+
 function startOfNextMonth(now: Date): string {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1)).toISOString();
 }
