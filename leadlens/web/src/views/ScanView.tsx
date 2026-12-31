@@ -1,108 +1,84 @@
 import type { ContactFields } from "@leadlens/shared";
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 import { CameraCapture } from "../components/CameraCapture";
+import { LeadForm } from "../components/LeadForm";
 import { PhotoPicker } from "../components/PhotoPicker";
-import type { NewLead } from "../core/lead-store";
+import { PhotoReview } from "../components/PhotoReview";
+import { EMPTY_FIELDS, hasContactField, type LeadFields } from "../core/lead-fields";
 import { parseCardText } from "../core/ocr-parse";
 import { leadStore } from "../leads";
-import type { Photo } from "../photo";
-
-const FIELDS: ReadonlyArray<{ key: keyof ContactFields; label: string; type: string }> = [
-  { key: "name", label: "Name", type: "text" },
-  { key: "phone", label: "Phone", type: "tel" },
-  { key: "email", label: "Email", type: "email" },
-  { key: "company", label: "Company", type: "text" },
-  // Cards print addresses without "https://", which type="url" would reject.
-  { key: "website", label: "Website", type: "text" },
-];
-
-const EMPTY: NewLead = { name: "", phone: "", email: "", company: "", website: "", notes: "" };
+import { createThumbnail, type Photo } from "../photo";
 
 export function ScanView() {
-  const [cardText, setCardText] = useState("");
-  const [draft, setDraft] = useState<NewLead | null>(null);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [photo, setPhoto] = useState<Photo | null>(null);
+  const [draft, setDraft] = useState<LeadFields | null>(null);
+  const [cardText, setCardText] = useState("");
   const [status, setStatus] = useState("");
-  const [error, setError] = useState("");
-
-  function showPhoto(next: Photo) {
-    setPhoto(next);
-    setCameraOpen(false);
-    setStatus("");
-  }
+  const [hint, setHint] = useState("");
 
   function openCamera() {
+    setStatus("");
     setPhoto(null);
     setCameraOpen(true);
-    setStatus("");
   }
 
-  function review(next: NewLead) {
+  function showPhoto(next: Photo) {
+    setStatus("");
+    setCameraOpen(false);
+    setPhoto(next);
+  }
+
+  function enterByHand() {
+    setStatus("");
+    setHint("");
+    setDraft(EMPTY_FIELDS);
+  }
+
+  function reviewFields(fields: ContactFields) {
+    const next = { ...fields, notes: "" };
+    setStatus("");
+    setHint(
+      hasContactField(next)
+        ? "Compare these with the card and correct anything that was misread."
+        : "No contact details were found. Fill them in below, or go back and try a clearer photo.",
+    );
     setDraft(next);
-    setStatus("");
-    setError("");
   }
 
-  function save(event: FormEvent) {
-    event.preventDefault();
-    if (!draft) return;
-    if (!FIELDS.some(({ key }) => draft[key].trim())) {
-      setError("Fill in at least one contact field before saving.");
-      return;
-    }
-    try {
-      leadStore.add(draft);
-    } catch {
-      setError("This lead could not be saved. Browser storage may be full or blocked.");
-      return;
-    }
+  function save(fields: LeadFields) {
+    const thumbnail = photo ? createThumbnail(photo) : undefined;
+    const lead = leadStore.add({ ...fields, thumbnail });
     setDraft(null);
     setPhoto(null);
     setCardText("");
-    setError("");
-    setStatus("Lead saved on this device.");
+    setStatus(
+      photo && !lead.thumbnail
+        ? "Lead saved on this device, but without its photo because photo storage is full."
+        : "Lead saved on this device.",
+    );
   }
 
   if (draft) {
     return (
-      <form onSubmit={save} noValidate className="space-y-4">
+      <div className="space-y-4">
         <h1 className="text-2xl font-semibold">Check the details</h1>
-        {FIELDS.map(({ key, label, type }) => (
-          <label key={key} className="block text-sm font-medium">
-            {label}
-            <input
-              className="field"
-              type={type}
-              autoComplete="off"
-              value={draft[key]}
-              onChange={(event) => setDraft({ ...draft, [key]: event.target.value })}
-            />
-          </label>
-        ))}
-        <label className="block text-sm font-medium">
-          Notes
-          <textarea
-            className="field"
-            rows={3}
-            value={draft.notes}
-            onChange={(event) => setDraft({ ...draft, notes: event.target.value })}
+        {photo && (
+          <img
+            src={photo.previewUrl}
+            alt="The scanned card"
+            className="max-h-64 w-full rounded-lg border border-border object-contain"
           />
-        </label>
-        {error && (
-          <p role="alert" className="text-danger">
-            {error}
-          </p>
         )}
-        <div className="flex gap-3">
-          <button type="submit" className="btn btn-primary flex-1">
-            Save lead
-          </button>
-          <button type="button" className="btn" onClick={() => setDraft(null)}>
-            Back
-          </button>
-        </div>
-      </form>
+        {hint && <p className="text-muted">{hint}</p>}
+        <LeadForm
+          initial={draft}
+          submitLabel="Save lead"
+          cancelLabel="Back"
+          onSave={save}
+          onCancel={() => setDraft(null)}
+        />
+      </div>
     );
   }
 
@@ -112,44 +88,36 @@ export function ScanView() {
 
   if (photo) {
     return (
-      <div className="space-y-4">
-        <h1 className="text-2xl font-semibold">Check the photo</h1>
-        <img
-          src={photo.previewUrl}
-          alt="The card you photographed"
-          className="max-h-[60dvh] w-full rounded-lg border border-border object-contain"
-        />
-        <button type="button" className="btn btn-primary w-full" onClick={() => review(EMPTY)}>
-          Enter details
-        </button>
-        <div className="flex flex-wrap gap-3">
-          <button type="button" className="btn flex-1" onClick={openCamera}>
-            Retake
-          </button>
-          <PhotoPicker label="Choose another" onPick={showPhoto} />
-          <button type="button" className="btn" onClick={() => setPhoto(null)}>
-            Cancel
-          </button>
-        </div>
-      </div>
+      <PhotoReview
+        photo={photo}
+        onRead={reviewFields}
+        onEnterByHand={enterByHand}
+        onRetake={openCamera}
+        onPick={showPhoto}
+        onCancel={() => setPhoto(null)}
+      />
     );
   }
 
   return (
     <div className="space-y-4">
       <h1 className="text-2xl font-semibold">Scan</h1>
-      <p className="text-muted">Photograph a business card or badge, or paste its text below.</p>
+      <p className="text-muted">
+        Photograph a business card or badge, or paste its text below. Photos are read on this device
+        and never uploaded.
+      </p>
       <div className="flex flex-wrap gap-3">
         <button type="button" className="btn btn-primary flex-1" onClick={openCamera}>
           Open camera
         </button>
         <PhotoPicker label="Choose a photo" onPick={showPhoto} />
       </div>
+      <p role="status">{status}</p>
       <label className="block text-sm font-medium">
         Card text
         <textarea
           className="field"
-          rows={8}
+          rows={6}
           value={cardText}
           onChange={(event) => setCardText(event.target.value)}
         />
@@ -159,15 +127,14 @@ export function ScanView() {
           type="button"
           className="btn flex-1"
           disabled={!cardText.trim()}
-          onClick={() => review({ ...parseCardText(cardText), notes: "" })}
+          onClick={() => reviewFields(parseCardText(cardText))}
         >
           Read card text
         </button>
-        <button type="button" className="btn" onClick={() => review(EMPTY)}>
+        <button type="button" className="btn" onClick={enterByHand}>
           Enter by hand
         </button>
       </div>
-      <p role="status">{status}</p>
     </div>
   );
 }

@@ -47,7 +47,7 @@ export function SettingsView() {
         <h2 className="font-semibold">Your data</h2>
         <p className="text-muted">
           Leads are stored only in this browser. Clearing its site data deletes them, so export a
-          CSV from Leads to keep a copy.
+          CSV from Leads to keep a copy. The CSV does not include card photos.
         </p>
         <button
           type="button"
