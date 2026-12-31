@@ -5,6 +5,8 @@ export interface Env {
   DB: D1Database;
   /** Card photos and event posters in R2. */
   PHOTOS: R2Bucket;
+  /** Optional KV cache for company profile drafts and fetched website text. */
+  CACHE?: KVNamespace;
   GOOGLE_CLIENT_ID?: string;
   SESSION_SECRET?: string;
   ALLOWED_ORIGINS?: string;

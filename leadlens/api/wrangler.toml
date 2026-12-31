@@ -22,6 +22,10 @@ database_name = "leadlens"
 database_id = "56bbad7c-016c-48ea-bed3-a283c4304b26"
 migrations_dir = "migrations"
 
+[[kv_namespaces]]
+binding = "CACHE"
+id = "49ac9db79ae7454b9e751a0b0bb7d8b1"
+
 
 # Secrets never go in this file. They are set in `.dev.vars` locally (git-ignored) and with
 # `wrangler secret put <name>` when deployed. `.dev.vars.example` lists them.
