@@ -19,3 +19,10 @@ RAZORPAY_KEY_SECRET=
 # Chosen by you when adding the webhook in the Razorpay dashboard; not the key secret.
 # Events: order.paid, payment.captured. Address: <api>/webhooks/razorpay
 RAZORPAY_WEBHOOK_SECRET=
+
+# Mail service (optional; real sending requires a verified sending domain provider)
+# MAIL_API_KEY=
+# MAIL_FROM_EMAIL=
+
+# Team workspaces feature flag ("true" enables /workspaces routes)
+WORKSPACES_ENABLED=false

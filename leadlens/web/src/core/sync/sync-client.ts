@@ -162,6 +162,16 @@ export class SyncClient {
     this.#engine.resolve(conflict, again);
   }
 
+  /** The active session token, or null when signed out or expired. */
+  getToken(): string | null {
+    return this.#session.get()?.token ?? null;
+  }
+
+  /** The underlying API client for account features (AI, billing, card, analytics). */
+  getApi(): ApiClient {
+    return this.#api;
+  }
+
   #open(session: Session, startOver: boolean): SignInResult {
     try {
       if (startOver) {

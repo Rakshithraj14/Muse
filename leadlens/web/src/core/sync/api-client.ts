@@ -1,4 +1,23 @@
-import type { PublicCard, Session, SyncedEvent, SyncedLead, SyncPage } from "@leadlens/shared";
+import type {
+  AiScan,
+  AnalyticsSummary,
+  Card,
+  Checkout,
+  CompanyProfile,
+  CrmProviderId,
+  CrmPushResult,
+  EnrichmentResult,
+  FollowUpSequence,
+  PaidPlan,
+  PlanInfo,
+  PublicCard,
+  ScanQuota,
+  Session,
+  SubscriptionInfo,
+  SyncedEvent,
+  SyncedLead,
+  SyncPage,
+} from "@leadlens/shared";
 
 export type SyncedRecord = SyncedLead | SyncedEvent;
 
@@ -63,6 +82,146 @@ export class ApiClient {
   /** Leaves a visitor's details with the owner of a card. */
   async leaveDetails(slug: string, details: object): Promise<void> {
     await this.#send("POST", `/public/cards/${encodeURIComponent(slug)}/leads`, { body: details });
+  }
+
+  async getPlans(): Promise<PlanInfo[]> {
+    const data = (await this.#send("GET", "/plans", {})) as { plans: PlanInfo[] };
+    return Array.isArray(data?.plans) ? data.plans : [];
+  }
+
+  async getSubscription(token: string): Promise<SubscriptionInfo> {
+    return (await this.#send("GET", "/subscription", { token })) as SubscriptionInfo;
+  }
+
+  async startCheckout(token: string, plan: PaidPlan): Promise<Checkout> {
+    return (await this.#send("POST", "/subscription/checkout", { token, body: { plan } })) as Checkout;
+  }
+
+  async downgradeSubscription(token: string, plan: PaidPlan): Promise<SubscriptionInfo> {
+    return (await this.#send("POST", "/subscription/downgrade", { token, body: { plan } })) as SubscriptionInfo;
+  }
+
+  async cancelSubscription(token: string): Promise<SubscriptionInfo> {
+    return (await this.#send("POST", "/subscription/cancel", { token })) as SubscriptionInfo;
+  }
+
+  async resumeSubscription(token: string): Promise<SubscriptionInfo> {
+    return (await this.#send("POST", "/subscription/resume", { token })) as SubscriptionInfo;
+  }
+
+  async getCompanyProfile(token: string): Promise<CompanyProfile | null> {
+    const data = (await this.#send("GET", "/company-profile", { token })) as { profile: CompanyProfile | null };
+    return data?.profile ?? null;
+  }
+
+  async saveCompanyProfile(token: string, profile: CompanyProfile): Promise<CompanyProfile> {
+    const data = (await this.#send("PUT", "/company-profile", { token, body: profile })) as { profile: CompanyProfile };
+    return data.profile;
+  }
+
+  async getScanQuota(token: string): Promise<ScanQuota> {
+    const data = (await this.#send("GET", "/ai/quota", { token })) as { quota: ScanQuota };
+    return data.quota;
+  }
+
+  async aiScan(token: string, id: string, image: { mimeType: "image/jpeg" | "image/png" | "image/webp"; data: string }): Promise<AiScan> {
+    return (await this.#send("POST", "/ai/scan", { token, body: { id, image } })) as AiScan;
+  }
+
+  async getMyCard(token: string): Promise<Card | null> {
+    const data = (await this.#send("GET", "/card", { token })) as { card: Card | null };
+    return data?.card ?? null;
+  }
+
+  async saveMyCard(token: string, card: Card): Promise<Card> {
+    const data = (await this.#send("PUT", "/card", { token, body: card })) as { card: Card };
+    return data.card;
+  }
+
+  async deleteMyCard(token: string): Promise<void> {
+    await this.#send("DELETE", "/card", { token });
+  }
+
+  async getAnalytics(token: string): Promise<AnalyticsSummary> {
+    const data = (await this.#send("GET", "/analytics", { token })) as { analytics: AnalyticsSummary };
+    return data.analytics;
+  }
+
+  async listSequences(token: string, leadId?: string): Promise<FollowUpSequence[]> {
+    const query = leadId ? `?leadId=${encodeURIComponent(leadId)}` : "";
+    const data = (await this.#send("GET", `/sequences${query}`, { token })) as { sequences: FollowUpSequence[] };
+    return Array.isArray(data?.sequences) ? data.sequences : [];
+  }
+
+  async createSequence(token: string, leadId: string): Promise<FollowUpSequence> {
+    const data = (await this.#send("POST", `/leads/${encodeURIComponent(leadId)}/sequence`, { token })) as {
+      sequence: FollowUpSequence;
+    };
+    return data.sequence;
+  }
+
+  async markSequenceReplied(token: string, sequenceId: string): Promise<FollowUpSequence> {
+    const data = (await this.#send("POST", `/sequences/${encodeURIComponent(sequenceId)}/reply`, { token })) as {
+      sequence: FollowUpSequence;
+    };
+    return data.sequence;
+  }
+
+  async stopSequence(token: string, sequenceId: string): Promise<FollowUpSequence> {
+    const data = (await this.#send("POST", `/sequences/${encodeURIComponent(sequenceId)}/stop`, { token })) as {
+      sequence: FollowUpSequence;
+    };
+    return data.sequence;
+  }
+
+  async pushToCrm(token: string, provider: CrmProviderId, leadIds: string[]): Promise<CrmPushResult> {
+    const data = (await this.#send("POST", "/integrations/crm/push", {
+      token,
+      body: { provider, leadIds },
+    })) as { result: CrmPushResult };
+    return data.result;
+  }
+
+  async enrichLead(token: string, query: { company?: string; website?: string; email?: string }): Promise<EnrichmentResult> {
+    const data = (await this.#send("POST", "/integrations/enrich", { token, body: query })) as {
+      enrichment: EnrichmentResult;
+    };
+    return data.enrichment;
+  }
+
+  async uploadLeadPhoto(token: string, leadId: string, bytes: Uint8Array, mimeType: string): Promise<{ lead: SyncedLead; photoKey: string }> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+    let response: Response;
+    let text: string;
+    try {
+      response = await this.fetcher(`${this.baseUrl}/leads/${encodeURIComponent(leadId)}/photo`, {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": mimeType },
+        body: bytes as BodyInit,
+        credentials: "omit",
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      text = await response.text();
+    } catch (cause) {
+      throw new NetworkError("No answer.", { cause });
+    } finally {
+      clearTimeout(timer);
+    }
+    const answer = parseJson(text) as { lead?: SyncedLead; photoKey?: string; error?: { code?: string; message?: string } } | undefined;
+    if (response.ok && answer?.lead && answer.photoKey) {
+      return { lead: answer.lead, photoKey: answer.photoKey };
+    }
+    throw new ApiError(
+      response.status,
+      answer?.error?.code ?? "unknown",
+      answer?.error?.message ?? `The server answered ${response.status}.`,
+    );
+  }
+
+  async deleteLeadPhoto(token: string, leadId: string): Promise<void> {
+    await this.#send("DELETE", `/leads/${encodeURIComponent(leadId)}/photo`, { token });
   }
 
   async #write(method: string, path: string, options: { token: string; body?: object }): Promise<SyncedRecord> {
