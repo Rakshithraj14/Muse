@@ -11,7 +11,7 @@ port = 8787
 
 [vars]
 # OAuth client id of the web app, from the Google Cloud console. Not a secret.
-GOOGLE_CLIENT_ID = "REPLACE_WITH_GOOGLE_CLIENT_ID"
+GOOGLE_CLIENT_ID = "455171984594-8eavm5jo42753sbn9d8iqmu8og590f3a.apps.googleusercontent.com"
 # Web origins that may call the API, separated by commas, e.g. "https://app.example.com".
 ALLOWED_ORIGINS = ""
 
