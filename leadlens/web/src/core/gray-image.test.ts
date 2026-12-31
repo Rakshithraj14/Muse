@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { cropGray, luminance, resizeGray, rotateGray, toGray, toRgba, type Turn } from "./gray-image";
+import {
+  cropGray,
+  luminance,
+  resizeGray,
+  rotateGray,
+  sharpness,
+  toGray,
+  toRgba,
+  type GrayImage,
+  type Turn,
+} from "./gray-image";
 
 const image = (width: number, ...values: number[]) => ({
   data: new Uint8ClampedArray(values),
@@ -57,5 +67,21 @@ describe("resizeGray", () => {
   it("averages when shrinking, so a thin line does not vanish", () => {
     const { data } = resizeGray(image(8, 255, 255, 255, 0, 255, 255, 255, 255), { width: 2, height: 1 });
     expect(Math.min(...data)).toBeLessThan(230);
+  });
+});
+
+describe("sharpness", () => {
+  const edges = (values: number[]): GrayImage => ({
+    data: Uint8ClampedArray.from({ length: 80 }, (_, i) => values[i % 8]!),
+    width: 8,
+    height: 10,
+  });
+
+  it("scores a crisp edge above the same edge blurred, and a flat image zero", () => {
+    const crisp = sharpness(edges([0, 0, 0, 0, 255, 255, 255, 255]));
+    const blurred = sharpness(edges([0, 0, 50, 100, 150, 200, 255, 255]));
+    expect(crisp).toBeGreaterThan(blurred);
+    expect(sharpness(edges(Array(8).fill(90)))).toBe(0);
+    expect(sharpness({ data: new Uint8ClampedArray(1), width: 1, height: 1 })).toBe(0);
   });
 });

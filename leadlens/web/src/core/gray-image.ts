@@ -62,6 +62,19 @@ export function resizeGray(image: GrayImage, { width, height }: Size): GrayImage
   return transpose(resizeRows(transpose(across), height));
 }
 
+/** How crisp the edges are, to compare frames of the same scene: mean squared Laplacian. */
+export function sharpness({ data, width, height }: GrayImage): number {
+  let total = 0;
+  for (let y = 1; y < height - 1; y++) {
+    for (let x = 1; x < width - 1; x++) {
+      const i = y * width + x;
+      const around = data[i - 1]! + data[i + 1]! + data[i - width]! + data[i + width]!;
+      total += (4 * data[i]! - around) ** 2;
+    }
+  }
+  return total / Math.max(1, (width - 2) * (height - 2));
+}
+
 function transpose({ data: from, width, height }: GrayImage): GrayImage {
   const data = new Uint8ClampedArray(from.length);
   for (let y = 0; y < height; y++) {
