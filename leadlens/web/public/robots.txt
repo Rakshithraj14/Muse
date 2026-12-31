@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+
+# Per-card pages (/c/<slug>) manage indexing via <meta name="robots" content="noindex">
+# when unlisted or missing, so they remain crawlable for that directive to be seen.
+
+Sitemap: https://leadlens-app.leadlens-ravana.workers.dev/sitemap.xml

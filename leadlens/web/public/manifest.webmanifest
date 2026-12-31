@@ -2,7 +2,7 @@
   "id": "/",
   "name": "LeadLens",
   "short_name": "LeadLens",
-  "description": "Turn business cards into leads, stored on your device.",
+  "description": "Business card and event badge scanner app. Turn visiting cards into leads, stored on your device.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
