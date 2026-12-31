@@ -3,21 +3,51 @@
 /* Dark is the default. light-dark() follows color-scheme, so each token is defined once. */
 :root {
   color-scheme: dark;
-  --bg: light-dark(#f3f6fb, #080d16);
+  --bg: light-dark(#eef2f8, #080d16);
   --panel: light-dark(#ffffff, #0c1424);
-  --input: light-dark(#ffffff, #0b1322);
-  --pill: light-dark(#dfe8f4, #1b2942);
-  --border: light-dark(#b9c7da, #22314c);
-  --hairline: light-dark(#d9e2ee, #1b2740);
-  --accent: light-dark(#229cff, #229cff);
-  --accent-text: light-dark(#0a62b5, #229cff);
-  --on-accent: light-dark(#04101f, #04101f);
+  --panel-subtle: light-dark(#f6f8fc, #10192b);
+  --input: light-dark(#f7f9fc, #0a1220);
+  --pill: light-dark(#dfe7f3, #1b2942);
+  --thumb: light-dark(#ffffff, #1b2942);
+  --border: light-dark(#b0c1d8, #243552);
+  --hairline: light-dark(#d7e1ee, #19253c);
+  --accent: light-dark(#0b6ed4, #229cff);
+  --accent-hover: light-dark(#095eb8, #4db0ff);
+  --accent-text: light-dark(#0a5fb3, #4db0ff);
+  --accent-soft: light-dark(rgb(11 110 212 / 0.1), rgb(34 156 255 / 0.14));
+  --chip-count-active: light-dark(rgb(0 0 0 / 0.18), rgb(255 255 255 / 0.28));
+  --on-accent: light-dark(#ffffff, #04101f);
   --text: light-dark(#0b1626, #f2f6fc);
   --body: light-dark(#33445c, #c7d2e4);
-  --muted: light-dark(#53667e, #8fa3bd);
-  --success: light-dark(#0b7048, #34d399);
-  --warning: light-dark(#835300, #f5b544);
-  --danger: light-dark(#b02a2a, #f08080);
+  --muted: light-dark(#4b5f7a, #92a7c4);
+  --success: light-dark(#0a6e47, #34d399);
+  --warning: light-dark(#8a5300, #f5b544);
+  --danger: light-dark(#b42323, #f28585);
+  --glow-top: light-dark(rgb(11 110 212 / 0.075), rgb(34 156 255 / 0.11));
+  --glow-corner: light-dark(rgb(15 152 168 / 0.045), rgb(53 208 224 / 0.06));
+  --panel-shadow: light-dark(
+    0 1px 2px rgb(11 22 38 / 0.05),
+    0 1px 0 rgb(255 255 255 / 0.035) inset,
+    0 12px 32px -18px rgb(0 0 0 / 0.65)
+  );
+  --panel-shadow-hover: light-dark(
+    0 4px 12px -4px rgb(11 22 38 / 0.1),
+    0 1px 0 rgb(255 255 255 / 0.06) inset,
+    0 18px 36px -16px rgb(0 0 0 / 0.72)
+  );
+  --thumb-shadow: light-dark(
+    0 1px 3px rgb(11 22 38 / 0.14),
+    0 1px 0 rgb(255 255 255 / 0.08) inset
+  );
+  --btn-primary-shadow: light-dark(
+    0 6px 18px -6px rgb(11 110 212 / 0.42),
+    0 8px 24px -8px rgb(34 156 255 / 0.5)
+  );
+  --viewfinder-shadow: light-dark(
+    0 16px 36px -14px rgb(11 22 38 / 0.28),
+    0 20px 44px -20px rgb(0 0 0 / 0.75)
+  );
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 :root[data-theme="light"] {
@@ -31,12 +61,17 @@
 @theme inline {
   --color-bg: var(--bg);
   --color-panel: var(--panel);
+  --color-panel-subtle: var(--panel-subtle);
   --color-input: var(--input);
   --color-pill: var(--pill);
+  --color-thumb: var(--thumb);
   --color-border: var(--border);
   --color-hairline: var(--hairline);
   --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
   --color-accent-text: var(--accent-text);
+  --color-accent-soft: var(--accent-soft);
+  --color-chip-count-active: var(--chip-count-active);
   --color-on-accent: var(--on-accent);
   --color-text: var(--text);
   --color-body: var(--body);
@@ -53,12 +88,28 @@
 @layer base {
   html {
     scroll-padding-top: 5rem;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
   body {
     background: var(--bg);
     color: var(--body);
     caret-color: var(--accent);
+    overflow-x: clip;
+  }
+
+  /* Subtle non-scrolling ambient radial light matching the brand motif. */
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background:
+      radial-gradient(62rem 28rem at 50% -6rem, var(--glow-top), transparent 70%),
+      radial-gradient(36rem 24rem at 92% 18%, var(--glow-corner), transparent 72%);
   }
 
   h1,
@@ -67,11 +118,17 @@
   }
 
   h1 {
-    @apply text-[1.75rem] leading-tight tracking-tight;
+    @apply text-[1.875rem] leading-[1.12] tracking-[-0.025em];
   }
 
   h2 {
-    @apply text-lg leading-snug;
+    @apply text-[1.0625rem] leading-snug tracking-[-0.01em];
+  }
+
+  /* Remove native WebKit search cancel button so our themed clear button is consistent. */
+  input[type="search"]::-webkit-search-cancel-button {
+    -webkit-appearance: none;
+    appearance: none;
   }
 
   ::selection {
@@ -87,32 +144,49 @@
 
 @layer components {
   .btn {
-    @apply inline-flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-[10px] border border-border px-4 font-bold whitespace-nowrap text-text transition-colors hover:bg-pill disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-[10px] border border-border bg-panel px-4 text-[0.9375rem] font-bold whitespace-nowrap text-text transition-[background-color,border-color,color,transform,box-shadow] duration-150 hover:border-muted hover:bg-pill active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-45 disabled:active:scale-100;
   }
 
   .btn-primary {
-    @apply border-accent bg-accent text-on-accent hover:border-[#4db0ff] hover:bg-[#4db0ff];
+    @apply border-accent bg-accent text-on-accent hover:border-accent-hover hover:bg-accent-hover;
+    box-shadow: var(--btn-primary-shadow);
+  }
+
+  .btn-primary:disabled {
+    @apply border-hairline bg-pill text-muted opacity-100;
+    box-shadow: none;
   }
 
   .btn-danger {
-    @apply text-danger;
+    @apply border-danger/35 bg-danger/5 text-danger hover:border-danger/60 hover:bg-danger/12;
+  }
+
+  .btn-danger-solid {
+    @apply border-danger bg-danger text-[#0b1626] hover:opacity-90;
+  }
+
+  :root[data-theme="light"] .btn-danger-solid {
+    color: #ffffff;
   }
 
   /* A low-emphasis action that still has a full-size touch target. */
   .btn-quiet {
-    @apply border-transparent px-3 font-medium text-accent-text;
+    @apply min-h-11 border-transparent bg-transparent px-3 font-medium text-muted hover:border-transparent hover:bg-pill/65 hover:text-text;
   }
 
   .icon-btn {
-    @apply inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-[10px] text-muted transition-colors hover:bg-pill hover:text-text;
+    @apply inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-[10px] text-muted transition-[background-color,color,transform] duration-150 hover:bg-pill hover:text-text active:scale-[0.94];
   }
 
   .label {
-    @apply block text-sm font-bold text-text;
+    @apply block text-[0.875rem] font-bold text-text;
   }
 
   .field {
-    @apply block min-h-12 w-full rounded-[10px] border border-border bg-input px-3 py-2.5 text-base font-normal text-text transition-colors placeholder:text-muted hover:border-muted;
+    @apply block min-h-12 w-full rounded-[10px] border border-border bg-input px-3.5 py-2.5 text-[0.9375rem] font-normal text-text transition-[border-color,background-color,box-shadow] duration-150 placeholder:text-muted/85 hover:border-muted focus:border-accent-text focus:bg-panel focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-accent-text;
+    &:focus {
+      box-shadow: 0 0 0 3px var(--accent-soft);
+    }
   }
 
   .label > .field {
@@ -120,19 +194,59 @@
   }
 
   .panel {
-    @apply rounded-xl border border-hairline bg-panel p-4 sm:p-5;
+    @apply rounded-2xl border border-hairline bg-panel p-4 sm:p-5;
+    box-shadow: var(--panel-shadow);
+  }
+
+  .panel-interactive {
+    transition: border-color 180ms ease, box-shadow 180ms ease, transform 180ms var(--ease-out-expo);
+  }
+
+  .panel-interactive:hover {
+    border-color: var(--border);
+    box-shadow: var(--panel-shadow-hover);
   }
 
   .chip {
-    @apply inline-flex items-center rounded-full border px-2.5 py-0.5 text-[0.8125rem] font-medium whitespace-nowrap;
+    @apply inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[0.8125rem] font-medium whitespace-nowrap;
   }
 
   .photo {
     @apply w-full rounded-2xl border border-hairline bg-[#050910] object-contain;
+    box-shadow: var(--viewfinder-shadow);
+  }
+
+  .range-input {
+    @apply mt-2 block h-2 w-full cursor-pointer appearance-none rounded-full bg-pill accent-accent;
+  }
+
+  .range-input::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 1.25rem;
+    height: 1.25rem;
+    border-radius: 9999px;
+    background: var(--accent);
+    border: 2.5px solid var(--panel);
+    box-shadow: 0 2px 6px rgb(0 0 0 / 0.35);
+    transition: transform 120ms ease;
+  }
+
+  .range-input::-webkit-slider-thumb:hover {
+    transform: scale(1.08);
+  }
+
+  .range-input::-moz-range-thumb {
+    width: 1.25rem;
+    height: 1.25rem;
+    border-radius: 9999px;
+    background: var(--accent);
+    border: 2.5px solid var(--panel);
+    box-shadow: 0 2px 6px rgb(0 0 0 / 0.35);
   }
 
   .reading {
-    @apply block h-1.5 w-full appearance-none overflow-hidden rounded-full border-0 bg-pill;
+    @apply block h-2 w-full appearance-none overflow-hidden rounded-full border-0 bg-pill;
 
     &::-webkit-progress-bar {
       @apply bg-pill;
@@ -140,39 +254,99 @@
 
     &::-webkit-progress-value {
       @apply rounded-full bg-accent;
+      transition: width 220ms var(--ease-out-expo);
     }
 
     &::-moz-progress-bar {
       @apply rounded-full bg-accent;
     }
 
-    /* No percentage yet, so pulse instead of showing an empty or full bar. */
+    /* No percentage yet, so shimmer instead of showing an empty bar. */
     &:indeterminate {
-      @apply animate-pulse bg-accent;
+      background: linear-gradient(
+        90deg,
+        var(--pill) 0%,
+        var(--accent) 45%,
+        #35d0e0 55%,
+        var(--pill) 100%
+      );
+      background-size: 200% 100%;
+      animation: shimmer 1.4s ease-in-out infinite;
     }
 
     &:indeterminate::-webkit-progress-bar {
-      @apply bg-accent;
+      background: transparent;
     }
 
     &:indeterminate::-moz-progress-bar {
-      @apply bg-accent;
+      background: transparent;
     }
   }
 
   .viewfinder {
-    @apply relative overflow-hidden rounded-2xl border border-[#22314c] bg-[#0b1322];
-    background-image: radial-gradient(ellipse at center, rgb(53 208 224 / 0.09), transparent 65%);
+    @apply relative overflow-hidden rounded-2xl border border-[#243552] bg-[#0a1220];
+    background-image:
+      radial-gradient(ellipse 68% 64% at 50% 50%, rgb(53 208 224 / 0.11), transparent 72%),
+      radial-gradient(rgb(146 167 196 / 0.14) 1px, transparent 1px);
+    background-size: 100% 100%, 20px 20px;
+    box-shadow: var(--viewfinder-shadow);
+  }
+
+  .scan-sweep {
+    position: absolute;
+    inset-inline: 1.5rem;
+    top: 12%;
+    height: 1.5px;
+    pointer-events: none;
+    background: linear-gradient(90deg, transparent, rgb(53 208 224 / 0.65), transparent);
+    box-shadow: 0 0 12px rgb(53 208 224 / 0.45);
+    opacity: 0;
+    animation: scanline 3.8s var(--ease-out-expo) infinite;
   }
 
   .fade {
-    animation: fade 220ms ease-out;
+    animation: fade-up 260ms var(--ease-out-expo);
   }
 }
 
-@keyframes fade {
+@keyframes fade-up {
   from {
     opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes scanline {
+  0% {
+    top: 14%;
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.7;
+  }
+  50% {
+    top: 84%;
+    opacity: 0.55;
+  }
+  65% {
+    opacity: 0;
+  }
+  100% {
+    top: 14%;
+    opacity: 0;
+  }
+}
+
+@keyframes shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
   }
 }
 
@@ -182,5 +356,9 @@
   ::after {
     animation: none !important;
     transition: none !important;
+  }
+
+  .scan-sweep {
+    display: none;
   }
 }

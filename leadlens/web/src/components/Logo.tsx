@@ -2,8 +2,13 @@
 export function Logo() {
   return (
     <span className="flex items-center gap-2">
-      <svg aria-hidden="true" viewBox="0 0 32 32" className="size-8 shrink-0" fill="none">
-        <rect x="0.5" y="0.5" width="31" height="31" rx="8.5" fill="#0c1424" stroke="#22314c" />
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 32 32"
+        className="size-8 shrink-0 drop-shadow-[0_2px_6px_rgb(11_22_38/0.18)]"
+        fill="none"
+      >
+        <rect x="0.5" y="0.5" width="31" height="31" rx="8.5" fill="#0c1424" stroke="#243552" />
         <g strokeWidth="1.8" strokeLinecap="round" transform="translate(5.2 5.2) scale(0.9)">
           <circle cx="12" cy="12" r="10" stroke="#229cff" />
           <path
@@ -12,7 +17,7 @@ export function Logo() {
           />
         </g>
       </svg>
-      <span className="text-lg font-black tracking-tight text-text italic sm:text-xl">
+      <span className="text-[1.0625rem] font-black tracking-tight text-text italic sm:text-xl">
         Lead<span className="text-accent-text">Lens</span>
       </span>
     </span>

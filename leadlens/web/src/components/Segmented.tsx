@@ -1,7 +1,9 @@
+import { Icon, type IconName } from "./Icon";
+
 interface SegmentedProps<Value extends string> {
   /** Read by screen readers; also groups the radio buttons. */
   label: string;
-  options: ReadonlyArray<{ value: Value; label: string }>;
+  options: ReadonlyArray<{ value: Value; label: string; icon?: IconName }>;
   value: Value;
   onChange: (value: Value) => void;
 }
@@ -10,12 +12,12 @@ interface SegmentedProps<Value extends string> {
 export function Segmented<Value extends string>(props: SegmentedProps<Value>) {
   const { label, options, value, onChange } = props;
   return (
-    <fieldset className="flex rounded-xl border border-hairline bg-input p-1">
+    <fieldset className="flex gap-1 rounded-xl border border-hairline bg-input p-1">
       <legend className="sr-only">{label}</legend>
       {options.map((option) => (
         <label
           key={option.value}
-          className="relative flex min-h-11 flex-1 cursor-pointer items-center justify-center rounded-[9px] px-2 text-center text-[0.9375rem] font-medium text-muted transition-colors hover:text-text has-checked:bg-pill has-checked:font-bold has-checked:text-text has-focus-visible:outline-2 has-focus-visible:outline-accent-text"
+          className="relative flex min-h-10 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-[8px] px-2.5 text-center text-[0.875rem] font-medium text-muted transition-[background-color,color,box-shadow] duration-150 hover:text-text has-checked:bg-thumb has-checked:font-bold has-checked:text-text has-checked:shadow-(--thumb-shadow) has-focus-visible:outline-2 has-focus-visible:outline-accent-text"
         >
           <input
             type="radio"
@@ -24,7 +26,8 @@ export function Segmented<Value extends string>(props: SegmentedProps<Value>) {
             checked={option.value === value}
             onChange={() => onChange(option.value)}
           />
-          {option.label}
+          {option.icon && <Icon name={option.icon} className="size-4 shrink-0" />}
+          <span>{option.label}</span>
         </label>
       ))}
     </fieldset>
