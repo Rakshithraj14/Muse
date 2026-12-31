@@ -119,8 +119,20 @@ describe("SyncClient", () => {
     await wait(8 * 86_400_000);
     leads.add(asha);
     await wait(60_000);
-    expect(reloaded.client.getStatus()).toMatchObject({ user: null, ownerEmail: "asha@example.com", waiting: 1 });
+    reloaded.client.syncNow();
+    expect(reloaded.client.getStatus()).toMatchObject({ user: null, hasLapsed: true, ownerEmail: "asha@example.com", waiting: 1 });
     expect(leads.list()).toHaveLength(1);
+  });
+
+  it("signs out even when the storage is full", async () => {
+    const { client, storage } = setUp();
+    await client.signIn("asha");
+    await wait(0);
+    storage.setItem = () => {
+      throw new Error("QuotaExceededError");
+    };
+    client.signOut();
+    expect(client.getStatus().user).toBeNull();
   });
 
   it("keeps the leads after signing out, and stops sending", async () => {
@@ -133,6 +145,42 @@ describe("SyncClient", () => {
     await wait(60_000);
     expect(leads.list()).toHaveLength(2);
     expect(sent()).toHaveLength(2);
+  });
+
+  it("notices the end of a session while the app stays open, but not a sign-out", async () => {
+    const { client } = setUp();
+    await client.signIn("asha");
+    await wait(0);
+    expect(client.getStatus().hasLapsed).toBe(false);
+    const listener = vi.fn();
+    client.subscribe(listener);
+    await wait(8 * 86_400_000);
+    client.syncNow();
+    expect(listener).toHaveBeenCalled();
+    expect(client.getStatus().hasLapsed).toBe(true);
+    await client.signIn("asha");
+    expect(client.getStatus().hasLapsed).toBe(false);
+    client.signOut();
+    expect(client.getStatus().hasLapsed).toBe(false);
+  });
+
+  it("keeps open questions when changing the account", async () => {
+    const { client, leads, reply } = setUp();
+    const { id } = leads.add(asha);
+    await client.signIn("asha");
+    await wait(0);
+    const accept = reply.getMockImplementation()!;
+    reply.mockImplementation(async (method, path, body) =>
+      method === "PATCH" ? Response.json({ error: { code: "deleted", message: "" } }, { status: 410 }) : accept(method, path, body));
+    leads.update(id, { notes: "only copy" });
+    await wait(1500);
+    expect(leads.list()).toEqual([]);
+    client.signOut();
+    const result = await client.signIn("bela");
+    if (result.kind === "other-account") result.accept();
+    await wait(0);
+    client.resolve(client.getStatus().conflicts[0]!, true);
+    expect(leads.list()).toMatchObject([{ notes: "only copy" }]);
   });
 
   it("asks before adding the leads of one account to another", async () => {

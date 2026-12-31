@@ -12,6 +12,8 @@ export interface SyncStatus {
   user: User | null;
   /** Whose records are on this device, also while signed out. */
   ownerEmail: string | null;
+  /** The session ended by itself, so new leads are no longer saved in the account. */
+  hasLapsed: boolean;
   phase: SyncPhase;
   /** Records with changes that are not in the account yet. */
   waiting: number;
@@ -91,6 +93,7 @@ export class SyncClient {
       this.#status = {
         user,
         ownerEmail: data?.email ?? null,
+        hasLapsed: !user && data !== null && !data.signedOut,
         phase: user ? this.#phase : "idle",
         ...this.#engine.pending(),
         conflicts: data?.conflicts ?? [],
@@ -131,12 +134,22 @@ export class SyncClient {
   /** The records stay on the device, as before signing in. */
   signOut(): void {
     this.#runner.stop();
+    // First, so that the end of the session is not taken for one that ran out.
+    try {
+      this.#state.change((data) => {
+        data.signedOut = true;
+      });
+    } catch (error) {
+      console.warn("Signing out could not be noted, so the app will ask to sign in again.", error);
+    }
     this.#session.clear();
   }
 
   /** Call when the app is opened, comes back into view or online, and when the user asks. */
   syncNow = (): void => {
     if (this.#session.get()) this.#runner.now();
+    // Sessions end without an event, so this is where an open app notices.
+    else if (this.#status?.user) this.#changed();
   };
 
   /** Another tab changed the storage. */
@@ -151,7 +164,15 @@ export class SyncClient {
 
   #open(session: Session, startOver: boolean): SignInResult {
     try {
-      if (startOver) this.#state.set(newSyncData(session.user));
+      if (startOver) {
+        // Open questions stay: they can hold the only copy of an edit.
+        const conflicts = this.#state.get()?.conflicts ?? [];
+        this.#state.set({ ...newSyncData(session.user), conflicts });
+      } else {
+        this.#state.change((data) => {
+          delete data.signedOut;
+        });
+      }
       this.#session.set(session);
     } catch (error) {
       console.warn("The session could not be stored.", error);

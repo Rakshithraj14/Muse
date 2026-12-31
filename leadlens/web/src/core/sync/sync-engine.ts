@@ -149,6 +149,9 @@ export class SyncEngine {
       // The API never brings a deleted id back, so this becomes a new record.
       const item = { ...(conflict.item as Item), id: createId(), updatedAt: new Date().toISOString() };
       this.#tables[table].store.applySynced((items) => insert(items, [item]));
+      for (const lead of leads.list()) {
+        if (conflict.leadIds?.includes(lead.id) && !lead.eventId) leads.update(lead.id, { eventId: item.id });
+      }
     } else if (again) {
       if (table === "events") leads.leaveEvent(id);
       this.#tables[table].store.remove(id);
@@ -182,6 +185,10 @@ export class SyncEngine {
       this.#rejected.delete(`${name}/${id}`);
       this.#accept(table, saved, sent);
     } catch (error) {
+      if (!base && (error instanceof NetworkError || (error instanceof ApiError && error.status >= 500))) {
+        // It may have been saved all the same. This tells later which edits came after it.
+        this.#change((data) => (data.unanswered[name][id] = sent));
+      }
       if (!(error instanceof ApiError)) throw error;
       if (error.status === 409 && error.current) this.#lost(table, error.current, base);
       else if (error.status === 410) this.#deletedElsewhere(table, id, base);
@@ -212,7 +219,7 @@ export class SyncEngine {
       if (untouched.length === table.keys.length) next.updatedAt = saved.updatedAt;
       return items.map((item) => (item === local ? next : item));
     });
-    this.#change((data) => (data.base[table.name][saved.id] = copy));
+    this.#setBase(table, saved.id, copy);
   }
 
   /** 409: the account's copy is newer. It is used here, and what the user had is kept aside. */
@@ -222,34 +229,63 @@ export class SyncEngine {
     const local = find(table, id);
     // Deleted here meanwhile. With the old version, the API still protects the newer copy.
     if (!local && base) return;
-    const theirs = baseOf(table, current).fields;
-    if (local && (base || local.updatedAt <= current.updatedAt)) {
+    const copy = baseOf(table, current);
+    if (local) {
+      const theirs = copy.fields;
       const now = fieldsOf(local, keys);
-      const mine = changesOf(base ? { ...theirs, ...changesOf(now, base.fields) } : now, theirs);
+      const sent = this.#data.unanswered[name][id];
+      const known = base?.fields ?? sent;
+      const edits = known ? changesOf(now, known) : now;
+      // The API knew this record all along, only its answer was lost. So this is an ordinary
+      // edit, and the later one counts, as the API would decide it.
+      const isLater = !base && sent !== undefined && local.updatedAt > current.updatedAt;
+      const mine = changesOf({ ...theirs, ...edits }, theirs);
+      if (isLater) this.#again = true;
       // Kept aside first, so that it cannot get lost if one of the next steps fails.
-      if (Object.keys(mine).length > 0) {
-        this.#addConflict({ table: name, id, kind: "changed", mine });
-      }
-      this.#apply(table, (items) =>
-        items.map((item) => (item.id === id ? { ...item, ...theirs, updatedAt: current.updatedAt } : item)),
-      );
-    } else {
-      // Sent earlier, but the answer never came, and edited since. That edit is sent next.
-      this.#again = true;
+      else if (Object.keys(mine).length > 0) this.#addConflict({ table: name, id, kind: "changed", mine });
+      const next = isLater ? { ...theirs, ...edits } : { ...theirs, updatedAt: current.updatedAt };
+      this.#apply(table, (items) => items.map((item) => (item.id === id ? { ...item, ...next } : item)));
     }
-    this.#change((data) => (data.base[name][id] = baseOf(table, current)));
+    this.#setBase(table, id, copy);
+  }
+
+  #setBase({ name }: Table, id: string, copy: BaseRecord): void {
+    this.#change((data) => {
+      data.base[name][id] = copy;
+      delete data.unanswered[name][id];
+    });
   }
 
   /** 410: deleted on another device, while it was changed on this one. */
   #deletedElsewhere(table: Table, id: string, base: BaseRecord | undefined): void {
     const item = find(table, id);
-    if (item && (!base || this.#isChanged(table, item, base))) {
-      this.#addConflict({ table: table.name, id, kind: "deleted", item });
-    }
+    if (item && (!base || this.#isChanged(table, item, base))) this.#keepAside(table, item, base);
     this.#dropLocally(table, [id]);
   }
 
+  /** Keeps a record that is about to go, for the user to restore. */
+  #keepAside(table: Table, item: Item, base: BaseRecord | undefined): void {
+    const { name, keys } = table;
+    const earlier = this.#data.conflicts.find((other) => other.table === name && other.id === item.id);
+    // An edit that already lost once and that the user has not decided on, unless typed over.
+    const undecided = earlier?.kind === "changed" ? earlier.mine : {};
+    const now = fieldsOf(item, keys);
+    const untouched = Object.keys(undecided).filter((key) => !base || now[key] === base.fields[key]);
+    const leadIds = this.#options.leads.list().filter(({ eventId }) => eventId === item.id).map(({ id }) => id);
+    this.#addConflict({
+      table: name,
+      id: item.id,
+      kind: "deleted",
+      item: { ...item, ...pick(undecided, untouched) },
+      ...(name === "events" && { leadIds }),
+    });
+  }
+
   #dropLocally(table: Table, ids: string[]): void {
+    for (const { table: name, id, kind } of this.#data.conflicts) {
+      const item = name === table.name && kind === "changed" && ids.includes(id) && find(table, id);
+      if (item) this.#keepAside(table, item, this.#data.base[name][id]);
+    }
     if (table.name === "events") {
       this.#asSync(() => ids.forEach((id) => this.#options.leads.leaveEvent(id)));
     }
@@ -258,7 +294,10 @@ export class SyncEngine {
       return kept.length === items.length ? items : kept;
     });
     this.#change((data) => {
-      for (const id of ids) delete data.base[table.name][id];
+      for (const id of ids) {
+        delete data.base[table.name][id];
+        delete data.unanswered[table.name][id];
+      }
       data.removed[table.name] = data.removed[table.name].filter((id) => !ids.includes(id));
       if (table.name === "events") {
         // The API takes the leads out of a deleted event as well, so that is no news to it.

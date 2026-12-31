@@ -17,7 +17,13 @@ export interface BaseRecord {
 /** Something the user did here that lost to another device. They decide what happens. */
 export type Conflict = { table: TableName; id: string } & (
   | { kind: "changed"; /** The user's values that were not kept. */ mine: Fields }
-  | { kind: "deleted"; /** The whole record, which was deleted elsewhere. */ item: { id: string } }
+  | {
+      kind: "deleted";
+      /** The whole record, which was deleted elsewhere. */
+      item: { id: string };
+      /** The leads a deleted event had, to put them back into a restored one. */
+      leadIds?: string[];
+    }
   /** Deleted here, but changed elsewhere, so it was kept. */
   | { kind: "kept" }
 );
@@ -33,6 +39,10 @@ export interface SyncData {
    * from what is missing, so that lost local data never deletes anything from the account.
    */
   removed: Record<TableName, string[]>;
+  /** New records that were sent without getting an answer, as they were sent. */
+  unanswered: Record<TableName, Record<string, Fields>>;
+  /** The user chose to sign out, so there is no need to ask them back. */
+  signedOut?: boolean;
   conflicts: Conflict[];
 }
 
@@ -50,6 +60,7 @@ export function newSyncData({ id, email }: User): SyncData {
     cursors: { events: null, leads: null },
     base: { events: {}, leads: {} },
     removed: { events: [], leads: [] },
+    unanswered: { events: {}, leads: {} },
     conflicts: [],
   };
 }
@@ -64,6 +75,8 @@ function isSyncData(value: unknown): boolean {
       data.base.leads &&
       Array.isArray(data.removed?.events) &&
       Array.isArray(data.removed.leads) &&
+      data.unanswered?.events &&
+      data.unanswered.leads &&
       Array.isArray(data.conflicts),
   );
 }

@@ -76,7 +76,10 @@ export function SettingsView() {
 function GeneralTab() {
   const leads = useLeads();
   const events = useEvents();
-  const isSignedIn = Boolean(useSyncStatus()?.user);
+  const account = useSyncStatus();
+  const isSignedIn = Boolean(account?.user);
+  /** Signed out, but deletions here still reach the account at the next sign-in. */
+  const isPaused = !isSignedIn && Boolean(account?.ownerEmail);
   const [theme, setSelectedTheme] = useState(getTheme);
   const [exported, setExported] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -128,7 +131,9 @@ function GeneralTab() {
           <p className="text-[0.9375rem] leading-relaxed text-body">
             {isSignedIn
               ? "Leads are stored in this browser and in your account. Photos and posters stay in this browser only and are not included in CSV exports."
-              : "Leads are stored only in this browser. Clearing site data removes them, so export a CSV copy when you need a backup. Photos and posters are not included in CSV exports."}
+              : isPaused
+                ? "Leads are stored in this browser. Changes reach your account when you sign in again. Photos and posters are not included in CSV exports."
+                : "Leads are stored only in this browser. Clearing site data removes them, so export a CSV copy when you need a backup. Photos and posters are not included in CSV exports."}
           </p>
 
           <div className="space-y-2">
@@ -169,7 +174,9 @@ function GeneralTab() {
             <p className="text-[0.9375rem] text-body">
               {isSignedIn
                 ? "Permanently removes every saved lead and card photo from your account and all your devices. Events are kept."
-                : "Permanently removes every saved lead and card photo from this device. Events are kept."}
+                : isPaused
+                  ? "Permanently removes every saved lead and card photo from this device, and from your account and all your devices once you sign in here again. Events are kept."
+                  : "Permanently removes every saved lead and card photo from this device. Events are kept."}
             </p>
           </div>
           {confirmClear ? (

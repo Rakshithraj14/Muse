@@ -123,6 +123,17 @@ function StorageChip() {
       </button>
     );
   }
+  if (status?.hasLapsed) {
+    return (
+      <a
+        href="#/settings"
+        title="New leads are only saved on this device until you sign in again"
+        className="btn min-h-9 justify-self-end border-warning/40 bg-warning/12 px-3 text-[0.75rem] text-warning"
+      >
+        Sign in to sync
+      </a>
+    );
+  }
   const [title, short, long, color] = !status?.user
     ? ["Leads are stored locally on this device", "Local", "On this device", "bg-success"]
     : status.phase === "syncing"

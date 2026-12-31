@@ -175,6 +175,43 @@ describe("two devices of one user", () => {
     expect(phone.engine.pending().waiting).toBe(0);
   });
 
+  it("still offer the lost edit when the lead is deleted before the user decides", async () => {
+    const { phone, laptop, id } = await conflicting();
+    laptop.leads.remove(id);
+    await laptop.sync();
+    await phone.sync();
+    expect(phone.leads.list()).toEqual([]);
+    expect(phone.conflicts()).toMatchObject([{ id, kind: "deleted", item: { notes: "from phone", company: "Rao" } }]);
+    phone.engine.resolve(phone.conflicts()[0]!, true);
+    await phone.sync();
+    await laptop.sync();
+    expect(laptop.leads.list()).toMatchObject([{ notes: "from phone", company: "Rao" }]);
+  });
+
+  it("restore a deleted event together with its leads", async () => {
+    const phone = await device();
+    const laptop = await device();
+    const event = phone.events.add(expo);
+    const { id } = phone.leads.add({ ...asha, eventId: event.id });
+    phone.leads.add({ ...asha, name: "Not from there" });
+    await phone.sync();
+    await laptop.sync();
+    laptop.leads.leaveEvent(event.id);
+    laptop.events.remove(event.id);
+    await laptop.sync();
+    tick();
+    phone.events.update(event.id, { ...expo, name: "Textile Expo" });
+    await phone.sync();
+    expect(phone.lead(id)!.eventId).toBeNull();
+    tick();
+    phone.engine.resolve(phone.conflicts()[0]!, true);
+    await phone.sync();
+    await laptop.sync();
+    const restored = laptop.events.list()[0]!;
+    expect(restored.name).toBe("Textile Expo");
+    expect(laptop.leads.list().filter(({ eventId }) => eventId === restored.id).map((lead) => lead.id)).toEqual([id]);
+  });
+
   it("delete on both, and a clean copy goes without a question", async () => {
     const phone = await device();
     const laptop = await device();
@@ -328,6 +365,27 @@ describe("when requests fail", () => {
     expect(laptop.leads.list()).toMatchObject([{ notes: "edited since" }]);
   });
 
+  it("keeps an edit from elsewhere to a lead whose first answer was lost", async () => {
+    const phone = await device();
+    const laptop = await device();
+    const { id } = phone.leads.add(asha);
+    after = once("POST /leads", lose);
+    await expect(phone.sync()).rejects.toThrow(NetworkError);
+    await laptop.sync();
+    tick();
+    laptop.leads.update(id, { notes: "from laptop" });
+    await laptop.sync();
+    tick();
+    phone.leads.update(id, { company: "Rao" });
+    await phone.sync();
+    await laptop.sync();
+    for (const { lead, conflicts } of [phone, laptop]) {
+      expect(lead(id)).toMatchObject({ notes: "from laptop", company: "Rao" });
+      expect(conflicts()).toEqual([]);
+    }
+    expect(phone.state.get()!.unanswered.leads).toEqual({});
+  });
+
   it("does not bring back a lead that was deleted after its answer was lost", async () => {
     const phone = await device();
     const { id } = phone.leads.add(asha);
@@ -469,9 +527,10 @@ describe("when data on the device is lost or cannot be stored", () => {
     await phone.sync();
     const laptop = await device();
     await laptop.sync();
-    expect(laptop.leads.list()).toMatchObject([{ notes: "unsent" }]);
+    expect(laptop.leads.list()).toHaveLength(1);
     expect(laptop.events.list()).toHaveLength(1);
-    expect(phone.conflicts()).toEqual([]);
+    // Nobody can tell any more who changed what, so the user is asked.
+    expect(phone.conflicts()).toEqual([{ table: "leads", id, kind: "changed", mine: { notes: "unsent" } }]);
   });
 
   it("keeps the lead and its edit when a conflict does not fit in the storage", async () => {
