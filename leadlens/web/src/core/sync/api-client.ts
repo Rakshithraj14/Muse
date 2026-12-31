@@ -40,7 +40,7 @@ export class ApiError extends Error {
 /** No answer, or one that did not come from the API, such as a hotel Wi-Fi sign-in page. */
 export class NetworkError extends Error {}
 
-const TIMEOUT_MS = 20_000;
+const TIMEOUT_MS = 90_000;
 
 export class ApiClient {
   constructor(
