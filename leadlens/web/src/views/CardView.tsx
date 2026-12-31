@@ -34,12 +34,32 @@ export function CardView({ slug }: { slug: string }) {
     if (result.kind === "loading") return;
     const card = result.kind === "ready" ? result.card : null;
     document.title = card ? [card.name, card.company].filter(Boolean).join(", ") : "Visiting card";
-    if (card?.isListed) return;
+
+    const existingCanonical = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    const previousCanonical = existingCanonical?.getAttribute("href") ?? null;
+    if (card?.isListed) {
+      const canonical = existingCanonical ?? document.createElement("link");
+      canonical.rel = "canonical";
+      canonical.href = cardUrl(window.location.origin, card.slug);
+      if (!existingCanonical) document.head.append(canonical);
+      return () => {
+        if (existingCanonical && previousCanonical) existingCanonical.href = previousCanonical;
+        else canonical.remove();
+      };
+    }
+
+    existingCanonical?.remove();
     const robots = document.createElement("meta");
     robots.name = "robots";
     robots.content = "noindex";
     document.head.append(robots);
-    return () => robots.remove();
+    return () => {
+      robots.remove();
+      if (existingCanonical && previousCanonical) {
+        existingCanonical.href = previousCanonical;
+        document.head.append(existingCanonical);
+      }
+    };
   }, [result]);
 
   return (
