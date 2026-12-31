@@ -38,16 +38,15 @@ function initialsOf(text: string): string {
   return text.trim().slice(0, 2).toUpperCase() || "?";
 }
 
-function breakableTitle(title: string) {
-  const at = title.indexOf("@");
-  if (at < 0 || /\s/.test(title)) return title;
-  return (
-    <>
-      {title.slice(0, at + 1)}
-      <wbr />
-      {title.slice(at + 1)}
-    </>
-  );
+function breakableText(text: string) {
+  if (!/[.@_-]/.test(text) || /\s/.test(text)) return text;
+  const parts = text.split(/([.@_-])/);
+  return parts.map((part, index) => (
+    <span key={index}>
+      {part}
+      {(part === "@" || part === "." || part === "-") && <wbr />}
+    </span>
+  ));
 }
 
 export function LeadsView() {
@@ -104,7 +103,7 @@ export function LeadsView() {
           <p className="numeral mt-3 text-[2.375rem] text-text sm:text-[3rem]">{readyCount}</p>
         </div>
         <div className="panel flex flex-col justify-between p-4 sm:p-5">
-          <p className="text-[0.75rem] font-bold tracking-[0.02em] text-muted">Missing</p>
+          <p className="text-[0.75rem] font-bold tracking-[0.02em] text-muted">Incomplete</p>
           <p
             className={`numeral mt-3 text-[2.375rem] sm:text-[3rem] ${
               incompleteCount > 0 ? "text-warning" : "text-text"
@@ -124,15 +123,15 @@ export function LeadsView() {
         <input
           type="search"
           aria-label="Search leads"
-          placeholder="Search name, company, email, or phone"
-          className="field field-pill pr-11 pl-11"
+          placeholder="Search name, company, email..."
+          className="field field-pill pr-12 pl-11"
           value={search}
           onChange={(event) => setSearch(event.target.value)}
         />
         {search && (
           <button
             type="button"
-            className="icon-btn absolute top-1/2 right-1.5 size-9 -translate-y-1/2"
+            className="icon-btn absolute top-1/2 right-1 -translate-y-1/2"
             aria-label="Clear search"
             onClick={() => setSearch("")}
           >
@@ -150,7 +149,7 @@ export function LeadsView() {
         {events.length > 0 && (
           <PillSelect
             label="Event"
-            className={`min-h-10 max-w-56 shrink-0 px-4 text-[0.875rem] ${
+            className={`min-h-11 max-w-56 shrink-0 px-4 text-[0.875rem] ${
               event
                 ? "border-accent bg-accent text-on-accent"
                 : "border-hairline bg-panel text-text hover:border-border"
@@ -171,7 +170,7 @@ export function LeadsView() {
               type="button"
               aria-pressed={filter === value}
               onClick={() => setFilter(value)}
-              className="group inline-flex min-h-10 shrink-0 cursor-pointer items-center gap-2 rounded-full border border-hairline bg-panel px-4 text-[0.875rem] font-semibold text-muted transition-[background-color,border-color,color,transform] duration-150 hover:border-border hover:text-text active:scale-[0.97] aria-pressed:border-accent aria-pressed:bg-accent aria-pressed:font-extrabold aria-pressed:text-on-accent"
+              className="group inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 rounded-full border border-hairline bg-panel px-4 text-[0.875rem] font-semibold text-muted transition-[background-color,border-color,color,transform] duration-150 hover:border-border hover:text-text active:scale-[0.97] aria-pressed:border-accent aria-pressed:bg-accent aria-pressed:font-extrabold aria-pressed:text-on-accent"
             >
               <span>{label}</span>
               <span className="rounded-full bg-pill px-2 py-0.5 text-[0.75rem] leading-none font-bold text-text tabular-nums group-aria-pressed:bg-chip-count-active group-aria-pressed:text-on-accent">
@@ -200,7 +199,7 @@ export function LeadsView() {
           {hasActiveFilter && (
             <button
               type="button"
-              className="btn mt-5 min-h-10 px-5 text-sm"
+              className="btn mt-5 min-h-11 px-5 text-sm"
               onClick={() => {
                 setSearch("");
                 setFilter("all");
@@ -343,19 +342,120 @@ function LeadCard({ lead, event, onEdit }: LeadCardProps) {
             {initialsOf(title)}
           </span>
         )}
-        <div className="min-w-0 flex-1 wrap-anywhere">
-          <h2 className="text-[1.125rem] text-pretty">{breakableTitle(title)}</h2>
+        <div className="min-w-0 flex-1 break-words">
+          <h2 className="text-[1.125rem] leading-snug text-pretty">{breakableText(title)}</h2>
           {lead.company && lead.company !== title && (
             <p className="mt-0.5 text-[0.875rem] font-medium text-muted">{lead.company}</p>
           )}
           {event && (
-            <p className="mt-1 flex items-center gap-1.5 text-[0.8125rem] font-semibold text-accent-text">
-              <Icon name="calendar" className="size-3.5" strokeWidth={2.2} />
-              {event.name}
+            <p className="mt-1.5 flex items-start gap-1.5 text-[0.8125rem] leading-snug font-semibold text-accent-text">
+              <Icon name="calendar" className="mt-0.5 size-3.5" strokeWidth={2.2} />
+              <span className="min-w-0">{event.name}</span>
             </p>
           )}
         </div>
-        <div className="-mt-1 -mr-1.5 flex items-center gap-0.5">
+      </div>
+
+      {sharing && (
+        <div className="fade space-y-2 rounded-[18px] border border-hairline bg-input p-3">
+          <p className="text-[0.75rem] font-bold tracking-[0.04em] text-muted uppercase">
+            Share contact
+          </p>
+          <ShareBar
+            title={title}
+            message={leadShareText(lead)}
+            compact
+            copyLabel="Copy details"
+            ariaLabel={`Share ${title}`}
+          />
+        </div>
+      )}
+
+      {confirmingDelete && (
+        <div className="fade flex flex-wrap items-center justify-between gap-2 rounded-[18px] border border-danger/35 bg-danger/10 px-4 py-3 text-sm">
+          <p className="font-bold text-text">Delete {breakableText(title)}?</p>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              className="btn min-h-11 px-4 text-xs"
+              onClick={() => setConfirmingDelete(false)}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn-danger-solid min-h-11 px-4 text-xs"
+              onClick={() => leadStore.remove(lead.id)}
+            >
+              Delete
+            </button>
+          </div>
+        </div>
+      )}
+
+      {(lead.phone || lead.email || lead.website) && (
+        <div className="space-y-0.5 rounded-[18px] border border-hairline bg-panel-subtle px-2 py-1">
+          {lead.phone && (
+            <ContactLine icon="phone" copyValue={lead.phone}>
+              {lead.phone}
+            </ContactLine>
+          )}
+          {lead.email && (
+            <ContactLine icon="mail" copyValue={lead.email}>
+              {lead.email}
+            </ContactLine>
+          )}
+          {lead.website && <ContactLine icon="globe">{lead.website}</ContactLine>}
+        </div>
+      )}
+
+      <div className="flex gap-2">
+        {links.whatsapp && <ActionTile icon="message" label="WhatsApp" href={links.whatsapp} title={title} />}
+        {links.call && <ActionTile icon="phone" label="Call" href={links.call} title={title} />}
+        {links.email && <ActionTile icon="mail" label="Email" href={links.email} title={title} />}
+        <button type="button" className="action-tile" onClick={() => downloadVcard(lead)}>
+          <Icon name="userPlus" strokeWidth={2} />
+          Save
+          <span className="sr-only"> {title} to phone contacts</span>
+        </button>
+      </div>
+      {links.call && !links.whatsapp && (
+        <p className="text-[0.8125rem] text-muted">Add the country code to message on WhatsApp.</p>
+      )}
+
+      {lead.notes && (
+        <p className="rounded-[18px] border border-hairline bg-input px-4 py-3 text-[0.875rem] leading-relaxed whitespace-pre-line break-words text-body">
+          {lead.notes}
+        </p>
+      )}
+
+      {statusError && (
+        <p role="alert" className="text-sm font-semibold text-danger">
+          {statusError}
+        </p>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+        <PillSelect
+          label={`Status of ${title}`}
+          className={`min-h-11 px-3.5 text-[0.8125rem] ${STATUS_COLORS[lead.status]}`}
+          dot
+          value={lead.status}
+          options={STATUS_OPTIONS}
+          onChange={changeStatus}
+        />
+        {missing.map((label) => (
+          <span key={label} className="chip border-hairline text-muted">
+            {label}
+          </span>
+        ))}
+      </div>
+
+      <div className="flex items-center justify-between gap-2 border-t border-hairline pt-2">
+        <span className="text-[0.8125rem] font-medium text-muted tabular-nums">
+          Added {dateFormat.format(new Date(lead.createdAt))}
+        </span>
+        <div className="-mr-1.5 flex items-center gap-0.5">
           <button
             type="button"
             className="icon-btn aria-expanded:bg-pill aria-expanded:text-text"
@@ -386,104 +486,6 @@ function LeadCard({ lead, event, onEdit }: LeadCardProps) {
             <Icon name="trash" className="size-4.5" strokeWidth={2} />
           </button>
         </div>
-      </div>
-
-      {sharing && (
-        <div className="fade space-y-2 rounded-[18px] border border-hairline bg-input p-3">
-          <p className="text-[0.75rem] font-bold tracking-[0.04em] text-muted uppercase">
-            Share contact
-          </p>
-          <ShareBar
-            title={title}
-            message={leadShareText(lead)}
-            compact
-            copyLabel="Copy details"
-            ariaLabel={`Share ${title}`}
-          />
-        </div>
-      )}
-
-      {confirmingDelete && (
-        <div className="fade flex flex-wrap items-center justify-between gap-2 rounded-[18px] border border-danger/35 bg-danger/10 px-4 py-3 text-sm">
-          <p className="font-bold text-text">Delete {title}?</p>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              className="btn min-h-9 px-3.5 text-xs"
-              onClick={() => setConfirmingDelete(false)}
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              className="btn btn-danger-solid min-h-9 px-3.5 text-xs"
-              onClick={() => leadStore.remove(lead.id)}
-            >
-              Delete
-            </button>
-          </div>
-        </div>
-      )}
-
-      {(lead.phone || lead.email || lead.website) && (
-        <div className="space-y-0.5 rounded-[18px] border border-hairline bg-panel-subtle px-2.5 py-1.5">
-          {lead.phone && (
-            <ContactLine icon="phone" copyValue={lead.phone}>
-              {lead.phone}
-            </ContactLine>
-          )}
-          {lead.email && (
-            <ContactLine icon="mail" copyValue={lead.email}>
-              {lead.email}
-            </ContactLine>
-          )}
-          {lead.website && <ContactLine icon="globe">{lead.website}</ContactLine>}
-        </div>
-      )}
-
-      <div className="flex gap-2">
-        {links.whatsapp && <ActionTile icon="message" label="WhatsApp" href={links.whatsapp} title={title} />}
-        {links.call && <ActionTile icon="phone" label="Call" href={links.call} title={title} />}
-        {links.email && <ActionTile icon="mail" label="Email" href={links.email} title={title} />}
-        <button type="button" className="action-tile" onClick={() => downloadVcard(lead)}>
-          <Icon name="userPlus" strokeWidth={2} />
-          Save
-          <span className="sr-only"> {title} to phone contacts</span>
-        </button>
-      </div>
-      {links.call && !links.whatsapp && (
-        <p className="text-[0.8125rem] text-muted">Add the country code to message on WhatsApp.</p>
-      )}
-
-      {lead.notes && (
-        <p className="rounded-[18px] border border-hairline bg-input px-4 py-3 text-[0.875rem] leading-relaxed whitespace-pre-line wrap-anywhere text-body">
-          {lead.notes}
-        </p>
-      )}
-
-      {statusError && (
-        <p role="alert" className="text-sm font-semibold text-danger">
-          {statusError}
-        </p>
-      )}
-
-      <div className="flex flex-wrap items-center gap-2 pt-0.5">
-        <PillSelect
-          label={`Status of ${title}`}
-          className={`min-h-9 px-3.5 text-[0.8125rem] ${STATUS_COLORS[lead.status]}`}
-          dot
-          value={lead.status}
-          options={STATUS_OPTIONS}
-          onChange={changeStatus}
-        />
-        {missing.map((label) => (
-          <span key={label} className="chip border-hairline text-muted">
-            {label}
-          </span>
-        ))}
-        <span className="ml-auto text-[0.8125rem] font-medium text-muted tabular-nums">
-          Added {dateFormat.format(new Date(lead.createdAt))}
-        </span>
       </div>
     </li>
   );
@@ -531,14 +533,14 @@ function ContactLine({ icon, copyValue, children }: ContactLineProps) {
 
   return (
     <div className="flex items-center gap-1 rounded-xl">
-      <p className="flex min-h-10 min-w-0 flex-1 items-center gap-2.5 px-1.5 text-[0.9rem] font-semibold wrap-anywhere text-text tabular-nums">
+      <p className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 px-2 text-[0.9rem] leading-snug font-semibold break-words text-text tabular-nums">
         <Icon name={icon} className="size-4 text-muted" strokeWidth={2} />
-        <span className="min-w-0">{children}</span>
+        <span className="min-w-0">{breakableText(children)}</span>
       </p>
       {copyValue && (
         <button
           type="button"
-          className="icon-btn size-9 shrink-0"
+          className="icon-btn shrink-0"
           aria-label={copied ? `Copied ${copyValue}` : `Copy ${copyValue}`}
           title={copied ? "Copied" : "Copy"}
           onClick={copy}

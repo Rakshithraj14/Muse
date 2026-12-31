@@ -24,17 +24,22 @@ export function EventsView() {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="space-y-3 sm:flex sm:items-center sm:justify-between sm:gap-3 sm:space-y-0">
         <SectionTabs current="Events" />
         {events.length > 0 && (
-          <button
-            type="button"
-            className="btn btn-primary min-h-11 px-4 text-sm"
-            onClick={() => setEditing("new")}
-          >
-            <Icon name="plus" className="size-4.5" strokeWidth={2.4} />
-            New event
-          </button>
+          <div className="flex items-center justify-between gap-3 sm:justify-end">
+            <span className="text-[0.875rem] font-semibold text-muted tabular-nums sm:hidden">
+              {events.length} {events.length === 1 ? "event" : "events"}
+            </span>
+            <button
+              type="button"
+              className="btn btn-primary min-h-11 px-4 text-sm"
+              onClick={() => setEditing("new")}
+            >
+              <Icon name="plus" className="size-4.5" strokeWidth={2.4} />
+              New event
+            </button>
+          </div>
         )}
       </div>
 
@@ -141,22 +146,24 @@ function EventCard({ event, leadCount, onEdit }: EventCardProps) {
             </span>
           </span>
         )}
-        <div className="min-w-0 flex-1 space-y-1.5 wrap-anywhere">
-          <h2 className="text-[1.1875rem]">{name}</h2>
-          <p className="flex items-center gap-2 text-[0.875rem] font-medium text-muted">
-            <Icon name="calendar" className="size-4" strokeWidth={2} />
-            {dateFormat.format(day)}
+        <div className="min-w-0 flex-1 space-y-1.5 break-words">
+          {isToday && (
+            <span className="chip mb-0.5 border-accent bg-accent px-2.5 py-0.5 text-[0.6875rem] text-on-accent">
+              Today
+            </span>
+          )}
+          <h2 className="text-[1.1875rem] leading-snug text-pretty">{name}</h2>
+          <p className="flex items-start gap-2 text-[0.875rem] leading-snug font-medium text-muted">
+            <Icon name="calendar" className="mt-0.5 size-4" strokeWidth={2} />
+            <span className="min-w-0">{dateFormat.format(day)}</span>
           </p>
           {location && (
-            <p className="flex items-center gap-2 text-[0.875rem] font-medium text-muted">
-              <Icon name="mapPin" className="size-4" strokeWidth={2} />
-              {location}
+            <p className="flex items-start gap-2 text-[0.875rem] leading-snug font-medium text-muted">
+              <Icon name="mapPin" className="mt-0.5 size-4" strokeWidth={2} />
+              <span className="min-w-0">{location}</span>
             </p>
           )}
         </div>
-        {isToday && (
-          <span className="chip border-accent bg-accent text-on-accent">Today</span>
-        )}
       </div>
 
       {error && (
@@ -174,14 +181,14 @@ function EventCard({ event, leadCount, onEdit }: EventCardProps) {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              className="btn min-h-10 px-4 text-xs"
+              className="btn min-h-11 px-4 text-xs"
               onClick={() => setConfirmingDelete(false)}
             >
               Cancel
             </button>
             <button
               type="button"
-              className="btn btn-danger-solid min-h-10 px-4 text-xs"
+              className="btn btn-danger-solid min-h-11 px-4 text-xs"
               onClick={remove}
             >
               Delete
