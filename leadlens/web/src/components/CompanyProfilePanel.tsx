@@ -43,6 +43,8 @@ export function CompanyProfilePanel() {
   const [attempt, setAttempt] = useState(0);
 
   const [isFilling, setIsFilling] = useState(false);
+  const [website, setWebsite] = useState("");
+  const [websiteError, setWebsiteError] = useState("");
   const [draft, setDraft] = useState<CompanyProfileDraft | null>(null);
   const [fillError, setFillError] = useState<{ message: string; showPlansLink: boolean } | null>(null);
   const [fillRevision, setFillRevision] = useState(0);
@@ -112,12 +114,25 @@ export function CompanyProfilePanel() {
   async function fillWithAi() {
     setSaveMessage("");
     setFillError(null);
-    const parsed = companyProfileLookupSchema.safeParse({ company: profile.company });
+    setWebsiteError("");
+    const parsed = companyProfileLookupSchema.safeParse({
+      company: profile.company,
+      website,
+    });
     if (!parsed.success) {
-      setFieldErrors((prev) => ({
-        ...prev,
-        company: parsed.error.issues[0]?.message ?? "Enter a company name",
-      }));
+      let nextCompanyError: string | undefined;
+      let nextWebsiteError = "";
+      for (const issue of parsed.error.issues) {
+        if (issue.path[0] === "website" && !nextWebsiteError) {
+          nextWebsiteError = issue.message;
+        } else if (issue.path[0] === "company" && !nextCompanyError) {
+          nextCompanyError = issue.message;
+        }
+      }
+      if (nextCompanyError) {
+        setFieldErrors((prev) => ({ ...prev, company: nextCompanyError }));
+      }
+      if (nextWebsiteError) setWebsiteError(nextWebsiteError);
       return;
     }
     const token = sync?.getToken();
@@ -132,13 +147,19 @@ export function CompanyProfilePanel() {
     setFieldErrors((prev) => ({ ...prev, company: undefined, offering: undefined }));
     setIsFilling(true);
     try {
-      const result = await sync.getApi().fetchCompanyProfile(token, parsed.data.company);
+      const result = await sync
+        .getApi()
+        .fetchCompanyProfile(token, parsed.data.company, parsed.data.website);
       setProfile((current) => applyCompanyProfileDraft(current, result.draft));
       setQuota(result.quota);
       setDraft(result.draft);
       setFillRevision((n) => n + 1);
     } catch (error) {
-      setFillError(describeProfileLookupError(error));
+      if (error instanceof ApiError && error.code === "blocked_website") {
+        setWebsiteError(error.message);
+      } else {
+        setFillError(describeProfileLookupError(error));
+      }
     } finally {
       setIsFilling(false);
     }
@@ -287,6 +308,38 @@ export function CompanyProfilePanel() {
           </div>
           {fieldErrors.company && (
             <p className="mt-1.5 text-[0.8125rem] font-semibold text-danger">{fieldErrors.company}</p>
+          )}
+        </div>
+
+        <div>
+          <label htmlFor="company-profile-website" className="label">
+            Website (optional)
+          </label>
+          <input
+            id="company-profile-website"
+            type="url"
+            inputMode="url"
+            autoComplete="url"
+            className={`field mt-1.5 ${websiteError ? "border-danger" : ""}`}
+            value={website}
+            aria-invalid={Boolean(websiteError)}
+            aria-describedby={websiteError ? "company-profile-website-error" : "company-profile-website-hint"}
+            placeholder="https://www.example.com"
+            onChange={(event) => {
+              setWebsite(event.target.value);
+              setWebsiteError("");
+              setFillError(null);
+              setSaveMessage("");
+            }}
+          />
+          {websiteError ? (
+            <p id="company-profile-website-error" role="alert" className="mt-1.5 text-[0.8125rem] font-semibold text-danger">
+              {websiteError}
+            </p>
+          ) : (
+            <p id="company-profile-website-hint" className="mt-1.5 text-[0.8125rem] text-muted">
+              Used when filling with AI to ground the draft in your homepage. Requires https://.
+            </p>
           )}
           {quota && !isPaidPlan && (
             <p className="mt-1.5 text-[0.8125rem] text-muted">

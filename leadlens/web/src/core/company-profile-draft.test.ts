@@ -1,4 +1,5 @@
 import type { CompanyProfile, CompanyProfileDraft } from "@leadlens/shared";
+import { companyProfileLookupSchema } from "@leadlens/shared/schemas";
 import { describe, expect, it, vi } from "vitest";
 import {
   applyCompanyProfileDraft,
@@ -120,6 +121,23 @@ describe("ApiClient.fetchCompanyProfile", () => {
     expect(new Headers(init.headers).get("Authorization")).toBe("Bearer tok");
   });
 
+  it("includes optional website when provided and omits it when blank", async () => {
+    const quota = { used: 1, limit: 200, resetsAt: "2027-02-01T00:00:00.000Z" };
+    const fetcher = vi.fn(async () => Response.json({ draft: KNOWN, quota }));
+    const client = new ApiClient("https://api.example.com", fetcher as unknown as typeof fetch);
+
+    await client.fetchCompanyProfile("tok", "GPU.net", "https://www.gpu.net/");
+    await client.fetchCompanyProfile("tok", "GPU.net", "");
+
+    expect(JSON.parse((fetcher.mock.calls[0] as unknown as [string, RequestInit])[1].body as string)).toEqual({
+      company: "GPU.net",
+      website: "https://www.gpu.net/",
+    });
+    expect(JSON.parse((fetcher.mock.calls[1] as unknown as [string, RequestInit])[1].body as string)).toEqual({
+      company: "GPU.net",
+    });
+  });
+
   it("rejects malformed draft payloads with NetworkError", async () => {
     const quota = { used: 0, limit: 200, resetsAt: "2027-02-01T00:00:00.000Z" };
     const fetcher = vi.fn(async () => Response.json({ draft: { company: "Stripe", confidence: "maybe" }, quota }));
@@ -127,4 +145,27 @@ describe("ApiClient.fetchCompanyProfile", () => {
 
     await expect(client.fetchCompanyProfile("tok", "Stripe")).rejects.toBeInstanceOf(NetworkError);
   });
+});
+
+describe("companyProfileLookupSchema website validation", () => {
+  it("accepts omitted, blank, and valid https:// URLs", () => {
+    expect(companyProfileLookupSchema.parse({ company: "GPU.net" })).toEqual({ company: "GPU.net" });
+    expect(companyProfileLookupSchema.parse({ company: "GPU.net", website: "   " })).toEqual({
+      company: "GPU.net",
+      website: undefined,
+    });
+    expect(companyProfileLookupSchema.parse({ company: "GPU.net", website: "https://www.gpu.net/" })).toEqual({
+      company: "GPU.net",
+      website: "https://www.gpu.net/",
+    });
+  });
+
+  it.each(["http://www.gpu.net/", "www.gpu.net", "not-a-url", "https://user:pass@gpu.net/", "https://gpu.net:8443/"])(
+    "rejects invalid website URL %s",
+    (website) => {
+      const parsed = companyProfileLookupSchema.safeParse({ company: "GPU.net", website });
+      expect(parsed.success).toBe(false);
+      if (!parsed.success) expect(parsed.error.issues[0]?.path).toEqual(["website"]);
+    },
+  );
 });

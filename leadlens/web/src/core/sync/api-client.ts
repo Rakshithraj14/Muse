@@ -124,10 +124,13 @@ export class ApiClient {
   async fetchCompanyProfile(
     token: string,
     company: string,
+    website?: string,
   ): Promise<{ draft: CompanyProfileDraft; quota: ScanQuota }> {
+    const body: { company: string; website?: string } = { company };
+    if (website) body.website = website;
     const data = (await this.#send("POST", "/ai/company-profile", {
       token,
-      body: { company },
+      body,
     })) as { draft?: unknown; quota?: ScanQuota };
     const parsed = companyProfileDraftSchema.safeParse(data?.draft);
     if (!parsed.success || !data?.quota || typeof data.quota.limit !== "number") {
