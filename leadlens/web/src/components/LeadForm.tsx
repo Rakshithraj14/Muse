@@ -1,14 +1,15 @@
-import type { ContactFields, Lead, LeadStatus } from "@leadlens/shared";
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import type { ContactFields, Lead } from "@leadlens/shared";
+import { useEffect, useState, type FormEvent } from "react";
 import { findDuplicates, type Duplicate } from "../core/duplicates";
 import { sortEvents } from "../core/events";
 import { hasContactField, type LeadFields } from "../core/lead-fields";
-import { STATUS_LABELS, STATUSES } from "../core/lead-status";
+import { STATUS_OPTIONS } from "../core/lead-status";
 import { leadStore, useEvents } from "../leads";
 import { DuplicateNotice } from "./DuplicateNotice";
 import { EventDialog } from "./EventDialog";
 import { Icon } from "./Icon";
 import { NotesField } from "./NotesField";
+import { PillSelect, type PillSelectOption } from "./PillSelect";
 
 const FIELDS: ReadonlyArray<{
   key: keyof ContactFields;
@@ -184,30 +185,23 @@ export function LeadForm({
         <SelectField
           label="Status"
           value={draft.status}
-          onChange={(value) => change({ status: value as LeadStatus })}
-        >
-          {STATUSES.map((status) => (
-            <option key={status} value={status}>
-              {STATUS_LABELS[status]}
-            </option>
-          ))}
-        </SelectField>
+          options={STATUS_OPTIONS}
+          dot
+          onChange={(status) => change({ status })}
+        />
         <SelectField
           label="Event"
+          options={[
+            { value: "", label: "No event" },
+            ...sortEvents(events).map(({ id, name }) => ({ value: id, label: name })),
+            { value: NEW_EVENT, label: "New event..." },
+          ]}
           value={events.some(({ id }) => id === draft.eventId) ? draft.eventId! : ""}
           onChange={(value) => {
             if (value === NEW_EVENT) setAddingEvent(true);
             else change({ eventId: value || null });
           }}
-        >
-          <option value="">No event</option>
-          {sortEvents(events).map(({ id, name }) => (
-            <option key={id} value={id}>
-              {name}
-            </option>
-          ))}
-          <option value={NEW_EVENT}>New event...</option>
-        </SelectField>
+        />
       </div>
 
       {posterDropped && (
@@ -264,31 +258,22 @@ export function LeadForm({
 /** Not an id: those are hexadecimal. */
 const NEW_EVENT = "new";
 
-interface SelectFieldProps {
+interface SelectFieldProps<Value extends string> {
   label: string;
-  value: string;
-  onChange: (value: string) => void;
-  children: ReactNode;
+  value: Value;
+  options: ReadonlyArray<PillSelectOption<Value>>;
+  dot?: boolean;
+  onChange: (value: Value) => void;
 }
 
-function SelectField({ label, value, onChange, children }: SelectFieldProps) {
+/** Not a <label>: that would pass clicks in the open menu on to the trigger. */
+function SelectField<Value extends string>({ label, ...select }: SelectFieldProps<Value>) {
   return (
-    <label className="label min-w-0">
-      {label}
-      <span className="relative mt-1.5 block">
-        <select
-          className="field field-select"
-          value={value}
-          onChange={(event) => onChange(event.target.value)}
-        >
-          {children}
-        </select>
-        <Icon
-          name="chevronDown"
-          className="pointer-events-none absolute top-1/2 right-4 size-4 -translate-y-1/2 text-muted"
-          strokeWidth={2.2}
-        />
+    <div className="min-w-0 space-y-1.5">
+      <span aria-hidden="true" className="label">
+        {label}
       </span>
-    </label>
+      <PillSelect label={label} fill className="field field-pill" {...select} />
+    </div>
   );
 }

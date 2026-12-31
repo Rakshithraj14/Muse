@@ -20,7 +20,7 @@ import { contactLinks, introMessage, introSubject, websiteUrl } from "../core/le
 import { changedFields, type LeadFields } from "../core/lead-fields";
 import { filterLeads, missingContact, type LeadFilter } from "../core/lead-filter";
 import { profileHashOf } from "../core/lead-score";
-import { STATUS_LABELS, STATUSES } from "../core/lead-status";
+import { STATUS_LABELS, STATUS_OPTIONS, STATUSES } from "../core/lead-status";
 import { leadShareText } from "../core/social";
 import { ApiError } from "../core/sync/api-client";
 import { downloadVcard, leadStore, titleOf, useEvents, useLeads } from "../leads";
@@ -35,8 +35,6 @@ const FILTERS: ReadonlyArray<{ value: LeadFilter; label: string }> = [
 ];
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
-
-const STATUS_OPTIONS = STATUSES.map((value) => ({ value, label: STATUS_LABELS[value] }));
 
 const STATUS_COLORS: Record<LeadStatus, string> = {
   "follow-up": "border-warning/40 bg-warning/12 text-warning",
@@ -596,7 +594,7 @@ function LeadCard({ lead, event, ai, onEdit }: LeadCardProps) {
       <div className="flex flex-wrap items-center gap-2 pt-0.5">
         <PillSelect
           label={`Status of ${title}`}
-          className={`min-h-11 px-3.5 text-[0.8125rem] ${STATUS_COLORS[lead.status]}`}
+          className={`px-3.5 text-[0.8125rem] ${STATUS_COLORS[lead.status]}`}
           dot
           value={lead.status}
           options={STATUS_OPTIONS}
