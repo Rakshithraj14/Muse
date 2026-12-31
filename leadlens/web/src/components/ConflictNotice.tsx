@@ -14,6 +14,11 @@ const LABELS: Record<string, string> = {
   notes: "Notes",
   status: "Status",
   eventId: "Event",
+  scoreRating: "AI rating",
+  scorePoints: "AI score",
+  scoreWhy: "AI reason",
+  scorePitch: "AI pitch",
+  scoreProfileHash: "Scored profile",
   date: "Date",
   location: "Location",
 };
@@ -40,10 +45,10 @@ export function ConflictNotice() {
     }
   }
 
-  const showValue = (key: string, value: string | null | undefined) => {
-    if (!value) return "Empty";
+  const showValue = (key: string, value: string | number | null | undefined) => {
+    if (value === null || value === undefined || value === "") return "Empty";
     if (key === "status") return STATUS_LABELS[value as LeadStatus];
-    return key === "eventId" ? (events.find(({ id }) => id === value)?.name ?? "Deleted event") : value;
+    return key === "eventId" ? (events.find(({ id }) => id === value)?.name ?? "Deleted event") : String(value);
   };
 
   return (
@@ -66,7 +71,7 @@ export function ConflictNotice() {
               <dd className="grid gap-x-4 gap-y-1 whitespace-pre-line wrap-anywhere text-text sm:grid-cols-2">
                 <span>
                   <span className="font-medium text-muted">Saved: </span>
-                  {showValue(key, (saved as unknown as Record<string, string | null>)?.[key])}
+                  {showValue(key, (saved as unknown as Record<string, string | number | null>)?.[key])}
                 </span>
                 <span>
                   <span className="font-medium text-muted">Yours: </span>

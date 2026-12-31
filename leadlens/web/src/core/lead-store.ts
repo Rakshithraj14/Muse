@@ -1,4 +1,4 @@
-import type { Lead } from "@leadlens/shared";
+import type { Lead, LeadScore } from "@leadlens/shared";
 import { combineLead } from "./duplicates";
 import { cleanFields, mergeLead, type LeadFields } from "./lead-fields";
 import { toStatus } from "./lead-status";
@@ -23,6 +23,11 @@ export class LeadStore extends LocalList<Lead> {
         ...lead,
         status: toStatus(lead.status),
         eventId: lead.eventId ?? null,
+        scoreRating: lead.scoreRating ?? null,
+        scorePoints: lead.scorePoints ?? null,
+        scoreWhy: lead.scoreWhy ?? null,
+        scorePitch: lead.scorePitch ?? null,
+        scoreProfileHash: lead.scoreProfileHash ?? null,
       }),
     });
   }
@@ -50,6 +55,26 @@ export class LeadStore extends LocalList<Lead> {
   update(id: string, edits: Partial<LeadFields>): void {
     const now = new Date().toISOString();
     this.write(this.list().map((lead) => (lead.id === id ? mergeLead(lead, edits, now) : lead)));
+  }
+
+  /** Saves an AI fit score and the company profile fingerprint used to produce it. */
+  setScore(id: string, score: LeadScore, profileHash: string): void {
+    const now = new Date().toISOString();
+    this.write(
+      this.list().map((lead) =>
+        lead.id === id
+          ? {
+              ...lead,
+              scoreRating: score.rating,
+              scorePoints: score.points,
+              scoreWhy: score.why,
+              scorePitch: score.pitch,
+              scoreProfileHash: profileHash,
+              updatedAt: now,
+            }
+          : lead,
+      ),
+    );
   }
 
   /**

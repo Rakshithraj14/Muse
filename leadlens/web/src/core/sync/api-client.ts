@@ -1,10 +1,12 @@
 import type {
   AiScan,
+  AiScoreLead,
   AnalyticsSummary,
   Card,
   Checkout,
   CompanyProfile,
   CompanyProfileDraft,
+  ContactFields,
   CrmProviderId,
   CrmPushResult,
   EnrichmentResult,
@@ -19,7 +21,7 @@ import type {
   SyncedLead,
   SyncPage,
 } from "@leadlens/shared";
-import { companyProfileDraftSchema } from "@leadlens/shared/schemas";
+import { companyProfileDraftSchema, leadScoreSchema } from "@leadlens/shared/schemas";
 
 export type SyncedRecord = SyncedLead | SyncedEvent;
 
@@ -146,6 +148,29 @@ export class ApiClient {
 
   async aiScan(token: string, id: string, image: { mimeType: "image/jpeg" | "image/png" | "image/webp"; data: string }): Promise<AiScan> {
     return (await this.#send("POST", "/ai/scan", { token, body: { id, image } })) as AiScan;
+  }
+
+  async scoreLead(token: string, id: string, contact: ContactFields): Promise<AiScoreLead> {
+    const data = (await this.#send("POST", "/ai/score-lead", {
+      token,
+      body: { id, ...contact },
+    })) as { id?: unknown; score?: unknown; profileHash?: unknown; quota?: ScanQuota };
+    const parsedScore = leadScoreSchema.safeParse(data?.score);
+    if (
+      typeof data?.id !== "string" ||
+      !parsedScore.success ||
+      typeof data.profileHash !== "string" ||
+      !data.quota ||
+      typeof data.quota.limit !== "number"
+    ) {
+      throw new NetworkError("Not a lead score.");
+    }
+    return {
+      id: data.id,
+      score: parsedScore.data,
+      profileHash: data.profileHash,
+      quota: data.quota,
+    };
   }
 
   async getMyCard(token: string): Promise<Card | null> {

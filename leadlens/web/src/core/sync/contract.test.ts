@@ -645,4 +645,57 @@ describe("sessions", () => {
     expect(requests).toEqual([]);
     expect(phone.session.get()).toBeNull();
   });
+
+  it("syncs lead AI scores across devices and preserves them on subsequent edits", async () => {
+    const phone = await device();
+    const laptop = await device();
+    const saved = phone.leads.add(asha);
+    await phone.sync();
+    await laptop.sync();
+
+    phone.leads.setScore(
+      saved.id,
+      { rating: "hot", points: 86, why: "Matches target buyers.", pitch: "Offer a sample kit." },
+      "0123456789abcdef",
+    );
+    await phone.sync();
+    await laptop.sync();
+
+    expect(laptop.lead(saved.id)).toMatchObject({
+      scoreRating: "hot",
+      scorePoints: 86,
+      scoreWhy: "Matches target buyers.",
+      scorePitch: "Offer a sample kit.",
+      scoreProfileHash: "0123456789abcdef",
+    });
+
+    // Editing notes preserves the score fields.
+    tick();
+    laptop.leads.update(saved.id, { notes: "Follow up Tuesday" });
+    await laptop.sync();
+    await phone.sync();
+    expect(phone.lead(saved.id)).toMatchObject({
+      notes: "Follow up Tuesday",
+      scoreRating: "hot",
+      scorePoints: 86,
+      scoreProfileHash: "0123456789abcdef",
+    });
+
+    // Upgrading an older unscored base record without score keys does not trigger a spurious PATCH.
+    const unscored = phone.leads.add({ ...asha, name: "Ravi" });
+    await phone.sync();
+    phone.state.change((data) => {
+      const base = data.base.leads[unscored.id];
+      if (base) {
+        delete base.fields.scoreRating;
+        delete base.fields.scorePoints;
+        delete base.fields.scoreWhy;
+        delete base.fields.scorePitch;
+        delete base.fields.scoreProfileHash;
+      }
+    });
+    requests = [];
+    await phone.sync();
+    expect(requests.filter((r) => r.startsWith("PATCH"))).toEqual([]);
+  });
 });

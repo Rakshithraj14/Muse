@@ -161,4 +161,24 @@ describe("ApiClient", () => {
       "POST https://api.example.com/ai/scan",
     ]);
   });
+
+  it("calls POST /ai/score-lead and validates the returned score shape", async () => {
+    const score = { rating: "hot" as const, points: 82, why: "Strong fit.", pitch: "Book a demo." };
+    const quota = { used: 1, limit: 200, resetsAt: "2027-02-01T00:00:00.000Z" };
+    const contact = { name: "Meera", phone: "", email: "m@x.com", company: "Northline", website: "" };
+    const id = "0".repeat(32);
+
+    const ok = clientFor(() => answer({ id, score, profileHash: "0123456789abcdef", quota }));
+    expect(await ok.client.scoreLead("t", id, contact)).toEqual({
+      id,
+      score,
+      profileHash: "0123456789abcdef",
+      quota,
+    });
+    expect(ok.fetcher.mock.calls[0]?.[0]).toBe("https://api.example.com/ai/score-lead");
+    expect(JSON.parse(ok.fetcher.mock.calls[0]?.[1]?.body as string)).toEqual({ id, ...contact });
+
+    const bad = clientFor(() => answer({ id, score: { points: 999 }, profileHash: "abc", quota }));
+    await expect(bad.client.scoreLead("t", id, contact)).rejects.toBeInstanceOf(NetworkError);
+  });
 });

@@ -9,7 +9,36 @@ import { newSyncData, type BaseRecord, type Conflict, type Fields, type SyncData
 type Item = { id: string; createdAt: string; updatedAt: string };
 type Table = { name: TableName; store: LocalList<Item>; keys: readonly string[] };
 
-const LEAD_KEYS = ["name", "phone", "email", "company", "website", "notes", "status", "eventId"] as const satisfies ReadonlyArray<keyof Lead>;
+const LEAD_KEYS = [
+  "name",
+  "phone",
+  "email",
+  "company",
+  "website",
+  "notes",
+  "status",
+  "eventId",
+  "scoreRating",
+  "scorePoints",
+  "scoreWhy",
+  "scorePitch",
+  "scoreProfileHash",
+] as const satisfies ReadonlyArray<keyof Lead>;
+const NULLABLE_KEYS = new Set([
+  "eventId",
+  "scoreRating",
+  "scorePoints",
+  "scoreWhy",
+  "scorePitch",
+  "scoreProfileHash",
+]);
+const OPTIONAL_KEYS = new Set([
+  "scoreRating",
+  "scorePoints",
+  "scoreWhy",
+  "scorePitch",
+  "scoreProfileHash",
+]);
 const EVENT_KEYS = ["name", "date", "location"] as const satisfies ReadonlyArray<keyof LeadEvent>;
 
 const PAGE_SIZE = 200;
@@ -309,7 +338,7 @@ export class SyncEngine {
       if (table.name === "events") {
         // The API takes the leads out of a deleted event as well, so that is no news to it.
         for (const { fields } of Object.values(data.base.leads)) {
-          if (ids.includes(fields.eventId ?? "")) fields.eventId = null;
+          if (typeof fields.eventId === "string" && ids.includes(fields.eventId)) fields.eventId = null;
         }
       }
     });
@@ -455,7 +484,7 @@ export class SyncEngine {
 
   #isChanged({ keys }: Table, item: Item, base: BaseRecord): boolean {
     const record = item as unknown as Fields;
-    return keys.some((key) => valueOf(record, key) !== base.fields[key]);
+    return keys.some((key) => valueOf(record, key) !== valueOf(base.fields, key));
   }
 
   /** Why the API refused the record, until the user changes it. */
@@ -533,8 +562,8 @@ function insert(items: Item[], added: Item[]): Item[] {
 }
 
 /** Very old records may lack a field. */
-function valueOf(record: Fields, key: string): string | null {
-  return record[key] ?? (key === "eventId" ? null : "");
+function valueOf(record: Fields, key: string): string | number | null {
+  return record[key] ?? (NULLABLE_KEYS.has(key) ? null : "");
 }
 
 function fieldsOf(record: object, keys: readonly string[]): Fields {
@@ -542,16 +571,18 @@ function fieldsOf(record: object, keys: readonly string[]): Fields {
 }
 
 function changesOf(fields: Fields, base: Fields): Fields {
-  return pick(fields, Object.keys(fields).filter((key) => fields[key] !== base[key]));
+  return pick(fields, Object.keys(fields).filter((key) => valueOf(fields, key) !== valueOf(base, key)));
 }
 
 function pick(fields: Fields, keys: readonly string[]): Fields {
   return Object.fromEntries(keys.map((key) => [key, fields[key] ?? null]));
 }
 
-/** Throws if a field is missing, which would otherwise be blanked on the device. */
+/** Throws if a required field is missing, which would otherwise be blanked on the device. */
 function baseOf({ keys }: Table, record: SyncedRecord): BaseRecord {
-  const missing = keys.filter((key) => (record as unknown as Fields)[key] === undefined);
+  const missing = keys.filter(
+    (key) => !OPTIONAL_KEYS.has(key) && (record as unknown as Fields)[key] === undefined,
+  );
   if (missing.length > 0) throw new Error(`The API sent a record without ${missing.join(", ")}.`);
   const { version, createdAt, updatedAt } = record;
   return { version, createdAt, updatedAt, fields: fieldsOf(record, keys) };
