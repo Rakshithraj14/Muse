@@ -5,6 +5,7 @@ import {
   DEFAULT_GPUNET_BASE_URL,
   DEFAULT_GPUNET_SCORING_MODEL,
   DEFAULT_GPUNET_VISION_MODEL,
+  GPUNET_USER_AGENT,
   gpunetReader,
 } from "../src/ai/gpunet";
 import { cardReader } from "../src/ai/provider";
@@ -82,6 +83,9 @@ describe("GPUNET scan flow", () => {
     expect(visionUrl).not.toContain("gpunet-test-secret");
     expect(new Headers(visionInit.headers).get("Authorization")).toBe("Bearer gpunet-test-secret");
     expect(new Headers(scoreInit.headers).get("Authorization")).toBe("Bearer gpunet-test-secret");
+    expect(new Headers(visionInit.headers).get("User-Agent")).toBe(GPUNET_USER_AGENT);
+    expect(new Headers(scoreInit.headers).get("User-Agent")).toBe(GPUNET_USER_AGENT);
+    expect(GPUNET_USER_AGENT).toMatch(/^Mozilla\/5\.0\b/);
 
     const visionBody = JSON.parse(visionInit.body as string);
     expect(visionBody.model).toBe(DEFAULT_GPUNET_VISION_MODEL);
@@ -296,5 +300,21 @@ describe("the GPUNET client, over a real connection", () => {
     await expect(read(IMAGE, null)).rejects.toMatchObject({ kind: "unavailable" });
     isDown = false;
     await expect(read(IMAGE, null)).resolves.toEqual({ contact: CONTACT, score: null });
+  });
+
+  it("sends the browser User-Agent header over HTTP", async () => {
+    let seenUserAgent: string | undefined;
+    const read = await readerFor((req, res) => {
+      seenUserAgent = req.headers["user-agent"];
+      if (!seenUserAgent?.startsWith("Mozilla/5.0")) {
+        res.statusCode = 403;
+        res.end("error code: 1010");
+        return;
+      }
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ contact: CONTACT }) }, finish_reason: "stop" }] }));
+    });
+    await expect(read(IMAGE, null)).resolves.toEqual({ contact: CONTACT, score: null });
+    expect(seenUserAgent).toBe(GPUNET_USER_AGENT);
   });
 });

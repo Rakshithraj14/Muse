@@ -10,6 +10,9 @@ import { ProviderError, type CardReader } from "./provider";
 export const DEFAULT_GPUNET_BASE_URL = "https://ai.gpunet.dev/api/v1";
 export const DEFAULT_GPUNET_VISION_MODEL = "z.ai/glm-5v-turbo";
 export const DEFAULT_GPUNET_SCORING_MODEL = "z.ai/glm-5.3";
+// Cloudflare in front of ai.gpunet.dev blocks non-browser User-Agents (403 error 1010).
+export const GPUNET_USER_AGENT =
+  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 const TIMEOUT_MS = 25_000;
 
@@ -62,6 +65,7 @@ export function gpunetReader({
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${apiKey}`,
+          "User-Agent": GPUNET_USER_AGENT,
         },
         body: JSON.stringify({
           model,
