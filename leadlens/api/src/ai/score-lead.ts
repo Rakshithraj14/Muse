@@ -4,6 +4,7 @@ import { HttpError } from "../http";
 import type { Env } from "../router";
 import { checkLeadScore } from "./answer";
 import { findProfile } from "./company-profile";
+import { TIMEOUT_MS } from "./gpunet";
 import { leadScorer, ProviderError, type LeadScorer } from "./provider";
 import {
   getScanQuota,
@@ -85,7 +86,12 @@ export async function scoreLead(
   const profileHash = companyProfileFingerprint(profile);
 
   try {
-    const score = checkLeadScore(await ask(scoreWithAi, contact, profile));
+    // One deadline for both tries, so the reservation cannot run out while the second is running.
+    const deadline = Date.now() + TIMEOUT_MS;
+    const tryOnce = async () => checkLeadScore(await ask(scoreWithAi, contact, profile, deadline));
+    // If the second try gets no answer at all, the first one still decides: an unusable answer,
+    // not an outage, so the app goes on with the next lead. `ask` has logged the reason.
+    const score = (await tryOnce()) ?? (await tryOnce().catch(() => null));
     if (!score) {
       throw new HttpError(502, "ai_bad_answer", `The AI's answer could not be used. ${FALLBACK}`);
     }
@@ -101,9 +107,10 @@ async function ask(
   scoreWithAi: LeadScorer,
   contact: ContactFields,
   profile: Parameters<LeadScorer>[1],
+  deadline: number,
 ): Promise<unknown> {
   try {
-    return await scoreWithAi(contact, profile);
+    return await scoreWithAi(contact, profile, deadline);
   } catch (error) {
     if (!(error instanceof ProviderError)) throw error;
     console.error(`AI lead scoring failed (${error.kind}).`, error);

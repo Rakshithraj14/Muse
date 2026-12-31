@@ -166,14 +166,14 @@ export function gpunetLeadScorer({
 }: Omit<GpunetOptions, "visionModel">): LeadScorer {
   const { complete } = makeGpunetClient({ apiKey, baseUrl, timeoutMs });
 
-  return async (contact, profile) => {
+  return async (contact, profile, deadline = Date.now() + timeoutMs) => {
     return complete(
       scoringModel,
       [
         { role: "system", content: SCORING_INSTRUCTIONS },
         { role: "user", content: scoringRequestText({ ...contact }, profile) },
       ],
-      Date.now() + timeoutMs,
+      deadline,
       "scoring",
     );
   };

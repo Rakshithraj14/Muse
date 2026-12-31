@@ -57,9 +57,11 @@ export class LeadStore extends LocalList<Lead> {
     this.write(this.list().map((lead) => (lead.id === id ? mergeLead(lead, edits, now) : lead)));
   }
 
-  /** Saves an AI fit score and the company profile fingerprint used to produce it. */
-  setScore(id: string, score: LeadScore, profileHash: string): void {
-    const now = new Date().toISOString();
+  /**
+   * Saves an AI fit score and the company profile fingerprint used to produce it, if known.
+   * Keeps `updatedAt`: nobody edited the lead, so this must not win over a real edit in sync.
+   */
+  setScore(id: string, score: LeadScore, profileHash: string | null): void {
     this.write(
       this.list().map((lead) =>
         lead.id === id
@@ -70,7 +72,6 @@ export class LeadStore extends LocalList<Lead> {
               scoreWhy: score.why,
               scorePitch: score.pitch,
               scoreProfileHash: profileHash,
-              updatedAt: now,
             }
           : lead,
       ),

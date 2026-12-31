@@ -87,6 +87,36 @@ describe("SyncClient", () => {
     expect(client.getStatus()).toMatchObject({ phase: "failed", waiting: 1 });
   });
 
+  it("asks the user about a lost edit, but never about a lost score", async () => {
+    const { client, leads, reply } = setUp();
+    const { id } = leads.add(asha);
+    const updatedAt = leads.list()[0]!.updatedAt;
+    await client.signIn("asha");
+    await wait(0);
+    const accept = reply.getMockImplementation()!;
+    const lose = (phone: string, version: number) =>
+      reply.mockImplementation(async (method, path, body) => {
+        if (method !== "PATCH") return accept(method, path, body);
+        const current = { ...asha, phone, id, version, createdAt: updatedAt, updatedAt, deletedAt: null };
+        return Response.json({ error: { code: "conflict", message: "" }, current }, { status: 409 });
+      });
+    const score = { rating: "hot" as const, points: 82, why: "Fit.", pitch: "Call." };
+
+    lose("111", 5);
+    leads.setScore(id, score, "hash");
+    expect(leads.list()[0]!.updatedAt).toBe(updatedAt);
+    await wait(1500);
+    expect(client.getStatus()).toMatchObject({ conflicts: [], waiting: 0 });
+    expect(leads.list()).toMatchObject([{ phone: "111", scorePoints: null }]);
+
+    lose("222", 6);
+    leads.setScore(id, score, "hash");
+    leads.update(id, { notes: "mine" });
+    await wait(1500);
+    expect(client.getStatus().conflicts).toMatchObject([{ kind: "changed", mine: { notes: "mine" } }]);
+    expect(Object.keys((client.getStatus().conflicts[0] as { mine: object }).mine)).toEqual(["notes"]);
+  });
+
   it("does not react to its own writes", async () => {
     const { client, reply } = setUp();
     reply.mockImplementation(async (_method, path, body) => {

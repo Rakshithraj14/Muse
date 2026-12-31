@@ -104,6 +104,10 @@ How syncing behaves:
 `POST /ai/scan` takes `{ id, image: { mimeType, data } }` (base64, about 4 MB) and returns the contact,
 a score against `/company-profile` (`GET`, `PUT`) and the quota. Without a profile there is no score.
 
+`POST /ai/score-lead` scores a saved lead. The leads page calls it by itself for every lead without a
+score, once: the request `id` is the lead's id, so other tabs and devices get the same result. It uses
+the same quota. A score is never renewed, also not when the company profile changes.
+
 - **Limit:** per calendar month (UTC) and plan, `402` when used up. Only usable results count.
 - **Repeats:** use a new `id` per photo. The same one returns the same result and counts once.
 - **AI down or slow** is `503`, a refused photo `422`, an unusable answer `502`. Each comes with a

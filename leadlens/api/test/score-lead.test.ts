@@ -128,6 +128,28 @@ describe("POST /ai/score-lead", () => {
     expect((await scoreLead()).body.score).toEqual({ ...SCORE, rating: "hot" });
   });
 
+  it.each([
+    ["no score wrapper", SCORE, SCORE],
+    ["points as a string", { score: { ...SCORE, points: "82" } }, SCORE],
+    ["points as a float string", { score: { ...SCORE, points: " 81.6 " } }, SCORE],
+    ["points as a float", { score: { ...SCORE, points: 81.6 } }, SCORE],
+    ["points out of 100", { score: { ...SCORE, points: "82/100" } }, SCORE],
+    ["points as a percentage", { ...SCORE, points: "82%" }, SCORE],
+    ["another word for the rating", { score: { ...SCORE, rating: "High" } }, SCORE],
+    ["a rating that is no word", { score: { ...SCORE, rating: 5 } }, SCORE],
+    ["long texts", { score: { ...SCORE, why: "w".repeat(1500), pitch: "p".repeat(1001) } },
+      { ...SCORE, why: "w".repeat(1000), pitch: "p".repeat(1000) }],
+    ["an emoji at the cut", { score: { ...SCORE, why: `${"w".repeat(999)}😀 more` } },
+      { ...SCORE, why: "w".repeat(999) }],
+  ])("accepts %s at the first try", async (_name, answer, expected) => {
+    gpunet.mockImplementation(async () => says(answer));
+    const { status, body } = await scoreLead();
+    expect(status).toBe(200);
+    expect(body.score).toEqual({ ...expected, rating: "hot" });
+    expect(leadScoreSchema.safeParse(body.score).success).toBe(true);
+    expect(gpunet).toHaveBeenCalledTimes(1);
+  });
+
   it("handles fenced JSON and array content parts", async () => {
     gpunet.mockResolvedValueOnce(
       Response.json({
@@ -251,19 +273,63 @@ describe("score-lead failure paths", () => {
     ["empty choices", null],
     ["null JSON", "null"],
     ["array JSON", "[]"],
-    ["missing score wrapper", JSON.stringify(SCORE)],
     ["null score", JSON.stringify({ score: null })],
     ["missing why", JSON.stringify({ score: { points: 80, pitch: "Hi" } })],
     ["empty pitch", JSON.stringify({ score: { points: 80, why: "Good", pitch: "  " } })],
     ["points above 100", JSON.stringify({ score: { ...SCORE, points: 140 } })],
     ["negative points", JSON.stringify({ score: { ...SCORE, points: -1 } })],
-    ["points as string", JSON.stringify({ score: { ...SCORE, points: "82" } })],
-  ])("rejects malformed scoring output (%s) with 502 and does not count", async (_name, payload) => {
-    gpunet.mockResolvedValueOnce(payload === null ? Response.json({ choices: [] }) : says(payload));
+    ["points as a word", JSON.stringify({ score: { ...SCORE, points: "high" } })],
+    ["empty points", JSON.stringify({ score: { ...SCORE, points: "" } })],
+    ["null points", JSON.stringify({ score: { ...SCORE, points: null } })],
+    ["rating without points", JSON.stringify({ score: { rating: "hot", why: "Good", pitch: "Hi" } })],
+  ])("rejects malformed scoring output (%s) twice with 502 and does not count", async (_name, payload) => {
+    gpunet.mockImplementation(async () => (payload === null ? Response.json({ choices: [] }) : says(payload)));
     const res = await scoreLead();
+    expect(gpunet).toHaveBeenCalledTimes(2);
     expect(res).toMatchObject({ status: 502, body: { error: { code: "ai_bad_answer" } } });
     expect(res.body.error.message).toContain("not counted");
     expect(scanStatuses()).toEqual(["failed"]);
+  });
+
+  it("asks once more after an unusable answer and counts 1 scan", async () => {
+    setLimit(1);
+    gpunet.mockResolvedValueOnce(says("Great fit!"));
+    const res = await scoreLead();
+    expect(res).toMatchObject({ status: 200, body: { score: { ...SCORE, rating: "hot" }, quota: { used: 1 } } });
+    expect(gpunet).toHaveBeenCalledTimes(2);
+    expect(scanStatuses()).toEqual(["done"]);
+  });
+
+  it("does not ask again after a provider error", async () => {
+    gpunet.mockImplementation(async () => new Response("overloaded", { status: 503 }));
+    expect((await scoreLead()).status).toBe(503);
+    expect(gpunet).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives the scan back if the provider goes down before the second try", async () => {
+    gpunet.mockResolvedValueOnce(says("Great fit!")).mockResolvedValueOnce(new Response("", { status: 503 }));
+    expect(await scoreLead()).toMatchObject({ status: 502, body: { error: { code: "ai_bad_answer" } } });
+    expect(scanStatuses()).toEqual(["failed"]);
+  });
+
+  it("has no time for a second try once the first used it up", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    gpunet.mockImplementationOnce(async () => {
+      vi.setSystemTime(Date.now() + 61_000);
+      return says("Great fit!");
+    });
+    expect(await scoreLead()).toMatchObject({ status: 502, body: { error: { code: "ai_bad_answer" } } });
+    expect(gpunet).toHaveBeenCalledTimes(1);
+    expect(scanStatuses()).toEqual(["failed"]);
+  });
+
+  it("logs where an answer was wrong, never what it said", async () => {
+    gpunet.mockImplementation(async () => says({ score: { points: "secret-points", why: "", pitch: "secret-pitch" } }));
+    await scoreLead();
+    const logged = JSON.stringify(vi.mocked(console.warn).mock.calls);
+    expect(logged).toContain("points");
+    expect(logged).toContain("why");
+    expect(logged).not.toContain("secret");
   });
 
   it("enforces atomic quota under parallel requests", async () => {
@@ -376,6 +442,28 @@ describe("lead score sync persistence", () => {
       scoreProfileHash: PROFILE_HASH,
       version: 2,
     });
+  });
+});
+
+describe("automatic scores and edits from other devices", () => {
+  it("saves a score that keeps the lead's time, and an earlier offline edit still wins", async () => {
+    const id = idOf(300);
+    const { body: lead } = await user.send("POST", "/leads", leadInput(id));
+    const scored = await user.send("PATCH", `/leads/${id}`, {
+      scoreRating: "hot",
+      scorePoints: 82,
+      scoreWhy: "Fit.",
+      scorePitch: "Call.",
+      scoreProfileHash: null,
+      version: lead.version,
+      updatedAt: lead.updatedAt,
+    });
+    expect(scored).toMatchObject({ status: 200, body: { scorePoints: 82, updatedAt: lead.updatedAt } });
+
+    // Made on a phone that has not seen the score.
+    const updatedAt = new Date(Date.parse(lead.updatedAt) + 1000).toISOString();
+    const edited = await user.send("PATCH", `/leads/${id}`, { phone: "222", version: lead.version, updatedAt });
+    expect(edited).toMatchObject({ status: 200, body: { phone: "222", scorePoints: 82 } });
   });
 });
 

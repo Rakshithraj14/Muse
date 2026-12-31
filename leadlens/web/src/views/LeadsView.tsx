@@ -4,7 +4,7 @@ import { EmailAction } from "../components/EmailAction";
 import { Icon, type IconName } from "../components/Icon";
 import { InstallBanner } from "../components/InstallBanner";
 import { LeadForm } from "../components/LeadForm";
-import { LeadScoreSection, type LeadAiContext } from "../components/LeadScoreSection";
+import { LeadScoreSection } from "../components/LeadScoreSection";
 import { PillSelect } from "../components/PillSelect";
 import { SectionTabs } from "../components/SectionTabs";
 import { ShareBar } from "../components/ShareBar";
@@ -14,12 +14,13 @@ import {
   commitAccountRead,
   getCachedAccount,
   invalidateAccountCache,
+  setAccountCache,
 } from "../core/account-cache";
+import { AutoScoreVisit } from "../core/auto-score";
 import { sortEvents } from "../core/events";
 import { contactLinks, introMessage, introSubject, websiteUrl } from "../core/lead-actions";
 import { changedFields, type LeadFields } from "../core/lead-fields";
 import { filterLeads, missingContact, type LeadFilter } from "../core/lead-filter";
-import { profileHashOf } from "../core/lead-score";
 import { STATUS_LABELS, STATUS_OPTIONS, STATUSES } from "../core/lead-status";
 import { leadShareText } from "../core/social";
 import { ApiError } from "../core/sync/api-client";
@@ -126,15 +127,35 @@ export function LeadsView() {
     };
   }, [user?.id, token, cacheKey]);
 
-  const ai: LeadAiContext = {
-    isSignedIn: Boolean(user && token && sync),
-    userId: user?.id ?? null,
-    token,
-    quota,
-    hasProfile: companyProfile === undefined ? null : companyProfile !== null,
-    profileHash: profileHashOf(companyProfile),
-    onQuotaUpdate: setQuota,
-  };
+  const autoScore = useRef<AutoScoreVisit | null>(null);
+  useEffect(() => {
+    if (!sync || !token || !cacheKey) return;
+    const client = sync;
+    let active = true;
+    const visit = new AutoScoreVisit({
+      store: leadStore,
+      request: (id, contact) => client.getApi().scoreLead(token, id, contact),
+      isSameSession: () => client.getToken() === token,
+      onQuota: (latest) => {
+        setAccountCache(cacheKey, "quota", latest);
+        if (active) setQuota(latest);
+      },
+    });
+    autoScore.current = visit;
+    return () => {
+      active = false;
+      visit.stop();
+      autoScore.current = null;
+    };
+  }, [token, cacheKey]);
+
+  // After the first sync, which may bring scores from other devices. If the server refuses one
+  // record that sync never completes, and the other leads should not wait for it.
+  const isSynced =
+    Boolean(account?.lastSyncedAt) || account?.phase === "server-trouble" || account?.phase === "failed";
+  useEffect(() => {
+    if (isSynced && companyProfile && quota) void autoScore.current?.run(quota);
+  }, [token, cacheKey, isSynced, companyProfile, quota, allLeads]);
 
   // Opens the form at the top, and returns to the same lead afterwards.
   useEffect(() => {
@@ -149,7 +170,7 @@ export function LeadsView() {
         key={editing.id}
         opened={editing}
         leads={allLeads}
-        ai={ai}
+        quota={quota}
         onClose={() => setEditing(null)}
       />
     );
@@ -332,7 +353,7 @@ export function LeadsView() {
                 key={lead.id}
                 lead={lead}
                 event={events.find(({ id }) => id === lead.eventId)}
-                ai={ai}
+                quota={quota}
                 onEdit={() => setEditing(lead)}
               />
             ))}
@@ -366,11 +387,11 @@ interface EditLeadProps {
   /** The lead as it was when the form was opened. */
   opened: Lead;
   leads: readonly Lead[];
-  ai: LeadAiContext;
+  quota: ScanQuota | null;
   onClose: () => void;
 }
 
-function EditLead({ opened, leads, ai, onClose }: EditLeadProps) {
+function EditLead({ opened, leads, quota, onClose }: EditLeadProps) {
   const events = useEvents();
   // It may change or go while the form is open, in another tab or through sync.
   const latest = leads.find(({ id }) => id === opened.id);
@@ -414,7 +435,7 @@ function EditLead({ opened, leads, ai, onClose }: EditLeadProps) {
       {thumbnail && (
         <img src={thumbnail} alt={`Photo of ${titleOf(opened)}`} className="photo max-h-56" />
       )}
-      <LeadScoreSection lead={current} ai={ai} variant="detail" />
+      <LeadScoreSection lead={current} quota={quota} variant="detail" />
       <LeadForm
         initial={opened}
         editing={opened}
@@ -431,11 +452,11 @@ interface LeadCardProps {
   lead: Lead;
   /** Where the lead was met. */
   event: LeadEvent | undefined;
-  ai: LeadAiContext;
+  quota: ScanQuota | null;
   onEdit: () => void;
 }
 
-function LeadCard({ lead, event, ai, onEdit }: LeadCardProps) {
+function LeadCard({ lead, event, quota, onEdit }: LeadCardProps) {
   const title = titleOf(lead);
   const missing = missingContact(lead);
   const links = contactLinks(lead, event?.name);
@@ -583,7 +604,7 @@ function LeadCard({ lead, event, ai, onEdit }: LeadCardProps) {
         </p>
       )}
 
-      <LeadScoreSection lead={lead} ai={ai} variant="card" />
+      <LeadScoreSection lead={lead} quota={quota} variant="card" />
 
       {statusError && (
         <p role="alert" className="text-sm font-semibold text-danger">

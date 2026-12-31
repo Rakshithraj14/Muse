@@ -25,8 +25,9 @@ export type CardReader = (image: CardImage, profile: CompanyProfile | null) => P
 /**
  * Asks the GPUNET scoring model to score an existing lead against the seller's profile.
  * Returns the model's raw JSON answer, which `score-lead.ts` validates with Zod.
+ * `deadline` (epoch ms) lets a repeated request share the time of the first one.
  */
-export type LeadScorer = (contact: ContactFields, profile: CompanyProfile) => Promise<unknown>;
+export type LeadScorer = (contact: ContactFields, profile: CompanyProfile, deadline?: number) => Promise<unknown>;
 
 export interface CompanyProfileContext {
   websiteUrl?: string;

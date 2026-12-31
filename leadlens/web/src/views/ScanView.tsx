@@ -22,6 +22,7 @@ import {
   hasContactField,
   type LeadFields,
 } from "../core/lead-fields";
+import { getLeadScore } from "../core/lead-score";
 import { createId } from "../core/local-list";
 import { dataUrlToBase64 } from "../core/photo-upload";
 import { fillBlanks, parseQrText, type QrContact } from "../core/qr-contact";
@@ -244,6 +245,14 @@ export function ScanView() {
     // If the chosen lead was deleted in another tab meanwhile, this becomes a new one.
     const updated = into && leadStore.combine(into.id, { ...fields, thumbnail });
     const lead = updated ?? leadStore.add({ ...fields, thumbnail });
+    // Already paid for with the AI review, so the leads page does not score it again.
+    if (aiResult?.score && !getLeadScore(lead)) {
+      try {
+        leadStore.setScore(lead.id, aiResult.score, null);
+      } catch (error) {
+        console.warn("The lead was saved without its score.", error);
+      }
+    }
     closeDraft();
     setCardText("");
     setPasting(false);

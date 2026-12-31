@@ -23,12 +23,24 @@ const answerSchema = z.object({
     .nullish(),
 });
 
-const scoreOnlySchema = z.object({
-  score: z.object({
-    points: z.number().min(0).max(100),
-    why: text(1000).min(1),
-    pitch: text(1000).min(1),
-  }),
+/** Cuts instead of refusing: a long answer is still a good one. Never leaves half an emoji behind. */
+const cutText = z
+  .string()
+  .trim()
+  .min(1)
+  .transform((value) => value.slice(0, 1000).replace(/[\uD800-\uDBFF]$/, "").trimEnd());
+
+/** Models also write 82 as "82", "82.5", "82%" or "82/100". */
+const looseNumber = (value: unknown) => {
+  const match = typeof value === "string" ? value.trim().match(/^(-?\d+(?:\.\d+)?)\s*(?:%|\/\s*100)?$/) : null;
+  return match ? Number(match[1]) : value;
+};
+
+/** A rating is not read, so any word for it ("High", "medium") is fine: it is set from the points. */
+const looseScoreSchema = z.object({
+  points: z.preprocess(looseNumber, z.number().min(0).max(100)),
+  why: cutText,
+  pitch: cutText,
 });
 
 export interface CardReading {
@@ -62,19 +74,21 @@ export function checkAnswer(answer: unknown, wantsScore: boolean): CardReading |
   return { contact, unclear, score: { rating: ratingOf(points), points, why: score.why, pitch: score.pitch } };
 }
 
-/** Validates a standalone `{ score: { points, why, pitch } }` answer. Null if unusable. */
+/** Reads `{ score: { points, why, pitch } }`, or the same without the wrapper. Null if unusable. */
 export function checkLeadScore(answer: unknown): LeadScore | null {
-  const result = scoreOnlySchema.safeParse(answer);
+  const wrapped = (answer as { score?: unknown } | null | undefined)?.score;
+  const result = looseScoreSchema.safeParse(wrapped && typeof wrapped === "object" ? wrapped : answer);
   if (!result.success) {
+    // Paths only, not values: those can hold somebody's details.
     console.warn(
       "AI score answer refused:",
-      result.error.issues.map(({ path, code }) => `${path.join(".")} ${code}`).join(", "),
+      result.error.issues.map(({ path, code }) => `${path.join(".") || "answer"} ${code}`).join(", "),
     );
     return null;
   }
-  const { score } = result.data;
-  const points = Math.round(score.points);
-  return { rating: ratingOf(points), points, why: score.why, pitch: score.pitch };
+  const { why, pitch } = result.data;
+  const points = Math.round(result.data.points);
+  return { rating: ratingOf(points), points, why, pitch };
 }
 
 const PLAUSIBLE = {

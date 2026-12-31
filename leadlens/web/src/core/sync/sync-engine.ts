@@ -39,6 +39,8 @@ const OPTIONAL_KEYS = new Set([
   "scorePitch",
   "scoreProfileHash",
 ]);
+/** Made by the AI. Losing one is no question for the user: the leads page fetches it again. */
+const isScoreKey = (key: string) => key.startsWith("score");
 const EVENT_KEYS = ["name", "date", "location"] as const satisfies ReadonlyArray<keyof LeadEvent>;
 
 const PAGE_SIZE = 200;
@@ -275,7 +277,8 @@ export class SyncEngine {
       // The API knew this record all along, only its answer was lost. So this is an ordinary
       // edit, and the later one counts, as the API would decide it.
       const isLater = !base && sent !== undefined && local.updatedAt > current.updatedAt;
-      const mine = changesOf({ ...theirs, ...edits }, theirs);
+      const changed = changesOf({ ...theirs, ...edits }, theirs);
+      const mine = pick(changed, Object.keys(changed).filter((key) => !isScoreKey(key)));
       if (isLater) this.#again = true;
       // Kept aside first, so that it cannot get lost if one of the next steps fails.
       else if (Object.keys(mine).length > 0) this.#addConflict({ table: name, id, kind: "changed", mine });
