@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { WEBSITE_CACHE_TTL_SECONDS, websiteCacheKey } from "../src/ai/cache";
 import {
   DOH_ENDPOINT,
   fetchCompanyWebsite,
@@ -11,6 +12,7 @@ import {
   parseIpv6,
   stripHtmlToText,
 } from "../src/ai/website-fetch";
+import { FakeKV } from "./fake-kv";
 
 function dohJson(answers: Array<{ type: number; data: string }>, status = 0): Response {
   return Response.json({ Status: status, Answer: answers });
@@ -460,5 +462,101 @@ describe("fetchCompanyWebsite with mocked fetch", () => {
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.reason).toContain("timed out");
     vi.useRealTimers();
+  });
+});
+
+describe("fetchCompanyWebsite KV caching", () => {
+  function stubSite() {
+    const spy = vi.fn(async (input: string | URL | Request) => {
+      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
+      if (`${url.origin}${url.pathname}` === DOH_ENDPOINT) {
+        return dohJson(url.searchParams.get("type") === "A" ? [{ type: 1, data: "93.184.216.34" }] : []);
+      }
+      if (url.hostname === "gpu.net") {
+        return new Response(null, { status: 301, headers: { Location: "https://www.gpu.net/" } });
+      }
+      return htmlResponse("<html><head><title>GPU.net</title></head><body><p>GPU cloud.</p></body></html>");
+    });
+    vi.stubGlobal("fetch", spy);
+    return spy;
+  }
+
+  it("caches fetched website text for 7 days, normalizes URL keys, and serves redirect final URL on hit", async () => {
+    const spy = stubSite();
+    const kv = new FakeKV();
+
+    const first = await fetchCompanyWebsite("https://gpu.net/", kv.binding);
+    expect(first).toEqual({
+      ok: true,
+      url: "https://www.gpu.net/",
+      text: "GPU.net\nGPU cloud.",
+    });
+    const key = await websiteCacheKey("https://gpu.net/");
+    expect(kv.entries.get(key)?.expirationTtl).toBe(WEBSITE_CACHE_TTL_SECONDS);
+    expect(WEBSITE_CACHE_TTL_SECONDS).toBe(7 * 24 * 60 * 60);
+
+    const callsAfterMiss = spy.mock.calls.length;
+    const second = await fetchCompanyWebsite("https://GPU.NET/#hero", kv.binding);
+    expect(second).toEqual(first);
+    expect(spy.mock.calls.length).toBe(callsAfterMiss);
+  });
+
+  it("never caches failed fetches or SSRF-blocked URLs", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
+        if (`${url.origin}${url.pathname}` === DOH_ENDPOINT) {
+          return dohJson(url.searchParams.get("type") === "A" ? [{ type: 1, data: "93.184.216.34" }] : []);
+        }
+        return new Response("down", { status: 503 });
+      }),
+    );
+    const kv = new FakeKV();
+
+    expect((await fetchCompanyWebsite("https://down.example/", kv.binding)).ok).toBe(false);
+    await expect(fetchCompanyWebsite("https://169.254.169.254/", kv.binding)).rejects.toMatchObject({
+      status: 400,
+      code: "blocked_website",
+    });
+    expect(kv.entries.size).toBe(0);
+    expect(kv.putCount).toBe(0);
+  });
+
+  it("works gracefully when CACHE binding is absent", async () => {
+    stubSite();
+    const result = await fetchCompanyWebsite("https://www.gpu.net/", undefined);
+    expect(result).toEqual({
+      ok: true,
+      url: "https://www.gpu.net/",
+      text: "GPU.net\nGPU cloud.",
+    });
+  });
+
+  it("degrades gracefully on KV read/write outages and ignores malformed cache entries", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const spy = stubSite();
+    const kv = new FakeKV();
+
+    kv.getOutage = new Error("KV read down");
+    kv.putOutage = new Error("KV write down");
+    const duringOutage = await fetchCompanyWebsite("https://www.gpu.net/", kv.binding);
+    expect(duringOutage).toEqual({ ok: true, url: "https://www.gpu.net/", text: "GPU.net\nGPU cloud." });
+
+    kv.getOutage = null;
+    kv.putOutage = null;
+    const key = await websiteCacheKey("https://www.gpu.net/");
+    for (const bad of [
+      "{not-json",
+      JSON.stringify({ url: "http://insecure.example/", text: "hi" }),
+      JSON.stringify({ url: "https://www.gpu.net/", text: "" }),
+      JSON.stringify({ url: "https://www.gpu.net/", text: "x".repeat(MAX_WEBSITE_TEXT_CHARS + 1) }),
+    ]) {
+      kv.entries.set(key, { value: bad });
+      const callsBefore = spy.mock.calls.length;
+      const recovered = await fetchCompanyWebsite("https://www.gpu.net/", kv.binding);
+      expect(recovered).toEqual({ ok: true, url: "https://www.gpu.net/", text: "GPU.net\nGPU cloud." });
+      expect(spy.mock.calls.length).toBeGreaterThan(callsBefore);
+    }
   });
 });

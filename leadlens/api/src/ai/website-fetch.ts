@@ -1,5 +1,6 @@
 import { isHttpsWebsiteUrl } from "@leadlens/shared/schemas";
 import { HttpError } from "../http";
+import { getCachedWebsite, putCachedWebsite } from "./cache";
 
 export const DOH_ENDPOINT = "https://cloudflare-dns.com/dns-query";
 export const MAX_WEBSITE_REDIRECTS = 3;
@@ -103,9 +104,18 @@ export function parseAndCheckWebsiteUrl(raw: string): URL {
  * Throws `HttpError(400, "blocked_website", ...)` for SSRF-blocked targets (including redirects).
  * Returns `{ ok: false, host, reason }` for unreachable or unusable sites so callers can fall back.
  */
-export async function fetchCompanyWebsite(rawUrl: string): Promise<WebsiteFetchResult> {
+export async function fetchCompanyWebsite(
+  rawUrl: string,
+  cache?: KVNamespace,
+): Promise<WebsiteFetchResult> {
   const deadline = Date.now() + WEBSITE_TIMEOUT_MS;
   let currentUrl = parseAndCheckWebsiteUrl(rawUrl);
+  const cacheKeyUrl = currentUrl.toString();
+
+  const cached = await getCachedWebsite(cache, cacheKeyUrl, MAX_WEBSITE_TEXT_CHARS);
+  if (cached) {
+    return { ok: true, url: cached.url, text: cached.text };
+  }
 
   for (let redirects = 0; ; redirects++) {
     const host = normalizeHostname(currentUrl.hostname);
@@ -181,7 +191,9 @@ export async function fetchCompanyWebsite(rawUrl: string): Promise<WebsiteFetchR
       return { ok: false, host, reason: "page had no readable text content" };
     }
 
-    return { ok: true, url: currentUrl.toString(), text };
+    const finalUrl = currentUrl.toString();
+    await putCachedWebsite(cache, cacheKeyUrl, { url: finalUrl, text });
+    return { ok: true, url: finalUrl, text };
   }
 }
 
