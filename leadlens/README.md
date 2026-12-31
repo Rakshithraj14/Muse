@@ -7,9 +7,9 @@ LeadLens turns business cards and event badges into leads.
 
 ## Status
 
-Early development. The web app sorts pasted card text into contact fields, saves
-leads on the device and exports them as CSV. Camera capture and on-device OCR are
-not built yet. The API answers `GET /health`; its `/auth` and `/leads` routes
+Early development. The web app photographs a card (or opens an image file), reads
+its text on the device and fills in the contact fields for you to check. Leads are
+saved on the device, can be edited, and export as CSV. The API answers `GET /health`; its `/auth` and `/leads` routes
 return `501 Not Implemented`.
 
 ## Layout
@@ -40,6 +40,25 @@ curl http://localhost:8787/health
 
 The web app does not call the API yet, so each runs on its own. Local development
 needs no Cloudflare account.
+
+The camera needs `localhost` or HTTPS. On a phone over plain HTTP on the LAN,
+use "Choose a photo" instead.
+
+## Text recognition
+
+Cards are read in the browser with [Tesseract.js](https://github.com/naptha/tesseract.js);
+photos are never uploaded. Its worker, engine and English data (about 4 MB) come
+from the jsDelivr CDN the first time a card is read, so the first scan needs an
+internet connection. The service worker does not cache these files, so later
+offline scans are not guaranteed. Hosting them with the app is still to do.
+
+Only English text is recognised. Blurred, tilted or heavily styled cards read poorly.
+
+## Photo storage
+
+Each lead keeps a small JPEG of the card, at most 24,000 characters as a data URL.
+Once stored leads reach about 2 million characters, new leads are saved without a
+photo so contact details still fit in `localStorage`. The CSV export leaves photos out.
 
 ## Check your changes
 
