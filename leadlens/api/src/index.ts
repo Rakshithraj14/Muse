@@ -6,6 +6,7 @@ import { eventRoutes } from "./routes/events";
 import { healthRoutes } from "./routes/health";
 import { leadRoutes } from "./routes/leads";
 import { planRoutes } from "./routes/plans";
+import { scanRoutes } from "./routes/scan";
 
 const routes: Route[] = [
   ...healthRoutes,
@@ -13,6 +14,7 @@ const routes: Route[] = [
   ...leadRoutes,
   ...eventRoutes,
   ...planRoutes,
+  ...scanRoutes,
 ];
 
 export default {

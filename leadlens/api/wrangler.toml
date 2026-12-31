@@ -28,5 +28,5 @@ binding = "PHOTOS"
 # Create it with `wrangler r2 bucket create leadlens-photos`, or put the real name here.
 bucket_name = "leadlens-photos"
 
-# Secrets never go in this file. SESSION_SECRET is set in `.dev.vars` locally (git-ignored)
-# and with `wrangler secret put SESSION_SECRET` when deployed.
+# Secrets never go in this file. They are set in `.dev.vars` locally (git-ignored) and with
+# `wrangler secret put <name>` when deployed. `.dev.vars.example` lists them.

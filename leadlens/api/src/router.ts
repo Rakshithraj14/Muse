@@ -8,6 +8,9 @@ export interface Env {
   GOOGLE_CLIENT_ID?: string;
   SESSION_SECRET?: string;
   ALLOWED_ORIGINS?: string;
+  /** AI scans are off unless both are set. */
+  GEMINI_API_KEY?: string;
+  GEMINI_MODEL?: string;
 }
 
 export interface RouteContext {

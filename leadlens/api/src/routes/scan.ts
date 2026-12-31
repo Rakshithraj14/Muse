@@ -1,0 +1,33 @@
+import { companyProfileSchema, scanSchema } from "@leadlens/shared/schemas";
+import { findProfile, saveProfile } from "../ai/company-profile";
+import { scanCard } from "../ai/scan";
+import { signedIn } from "../auth/session";
+import { json, readBody } from "../http";
+import type { Route } from "../router";
+
+/** Room for the largest image and the rest of the request. */
+const MAX_SCAN_BYTES = 5_700_000;
+
+export const scanRoutes: Route[] = [
+  {
+    method: "POST",
+    path: "/ai/scan",
+    handler: signedIn(async ({ request, env }, user) =>
+      json(await scanCard(env, user, await readBody(request, scanSchema, MAX_SCAN_BYTES))),
+    ),
+  },
+  {
+    method: "GET",
+    path: "/company-profile",
+    handler: signedIn(async ({ env }, user) => json({ profile: await findProfile(env.DB, user.id) })),
+  },
+  {
+    method: "PUT",
+    path: "/company-profile",
+    handler: signedIn(async ({ request, env }, user) => {
+      const profile = await readBody(request, companyProfileSchema);
+      await saveProfile(env.DB, user.id, profile);
+      return json({ profile });
+    }),
+  },
+];

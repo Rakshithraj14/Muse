@@ -104,3 +104,36 @@ export interface Session {
   expiresAt: IsoDateTime;
   user: User;
 }
+
+/** What the user sells and to whom. AI scans score leads against it. */
+export interface CompanyProfile {
+  company: string;
+  offering: string;
+  idealCustomer: string;
+}
+
+/** AI scans in the current calendar month (UTC). */
+export interface ScanQuota {
+  used: number;
+  limit: number;
+  resetsAt: IsoDateTime;
+}
+
+export interface LeadScore {
+  rating: "hot" | "warm" | "cold";
+  /** 0 to 100. */
+  points: number;
+  why: string;
+  pitch: string;
+}
+
+/** The answer of `POST /ai/scan`. */
+export interface AiScan {
+  id: string;
+  contact: ContactFields;
+  /** Fields that were read but make no sense, so they were left empty. */
+  unclear: Array<keyof ContactFields>;
+  /** Null without a company profile, or when the photo shows no contact details. */
+  score: LeadScore | null;
+  quota: ScanQuota;
+}

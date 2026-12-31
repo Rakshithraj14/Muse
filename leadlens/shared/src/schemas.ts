@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Lead, LeadEvent, LeadStatus } from "./index";
+import type { CompanyProfile, Lead, LeadEvent, LeadStatus } from "./index";
 
 /** For the API to use the same copy of Zod as these schemas. */
 export { z };
@@ -47,6 +47,29 @@ export const eventPatchSchema = eventFields.partial().extend(edited);
 /** The ID token that Google Sign-In gives the web app. */
 export const googleSignInSchema = z.strictObject({ credential: z.string().min(1).max(10_000) });
 
+export const companyProfileSchema = z.strictObject({
+  company: text(200).min(1),
+  offering: text(2000).min(1),
+  idealCustomer: text(2000),
+});
+
+/** First characters in base64 of each image format, from its first bytes. */
+const IMAGE_STARTS = { "image/jpeg": "/9j/", "image/png": "iVBORw0KGgo", "image/webp": "UklGR" };
+
+/** About 4 MB as an image. */
+const MAX_IMAGE_CHARACTERS = 5_600_000;
+
+export const scanSchema = z.strictObject({
+  /** New for every photo. Sending the same one again returns the same result. */
+  id: idSchema,
+  image: z
+    .strictObject({
+      mimeType: z.enum(["image/jpeg", "image/png", "image/webp"]),
+      data: z.string().max(MAX_IMAGE_CHARACTERS).regex(/^[A-Za-z0-9+/]+={0,2}$/, "Must be base64"),
+    })
+    .refine(({ mimeType, data }) => data.startsWith(IMAGE_STARTS[mimeType]), "Not an image of this type"),
+});
+
 export type LeadFieldsInput = z.output<typeof leadFields>;
 export type EventFieldsInput = z.output<typeof eventFields>;
 
@@ -55,3 +78,4 @@ type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
 true satisfies Same<LeadFieldsInput, Pick<Lead, keyof LeadFieldsInput>>;
 true satisfies Same<EventFieldsInput, Pick<LeadEvent, keyof EventFieldsInput>>;
 true satisfies Same<z.output<typeof statusSchema>, LeadStatus>;
+true satisfies Same<z.output<typeof companyProfileSchema>, CompanyProfile>;

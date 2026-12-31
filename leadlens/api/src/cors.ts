@@ -9,7 +9,7 @@ export function withCors(request: Request, env: Env, response: Response): Respon
   if (origin && allowedOrigins(env).includes(origin)) {
     headers.set("Access-Control-Allow-Origin", origin);
     if (request.method === "OPTIONS") {
-      headers.set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE");
+      headers.set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE");
       headers.set("Access-Control-Allow-Headers", "Authorization, Content-Type");
       headers.set("Access-Control-Max-Age", "86400");
     }

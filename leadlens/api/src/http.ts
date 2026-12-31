@@ -45,16 +45,24 @@ export function parse<Schema extends z.ZodType>(schema: Schema, value: unknown):
 export async function readBody<Schema extends z.ZodType>(
   request: Request,
   schema: Schema,
+  maxBytes?: number,
 ): Promise<z.output<Schema>> {
+  return parse(schema, parseJson(await readText(request, maxBytes)));
+}
+
+/** The body exactly as it was sent, as signatures need it. */
+export async function readText(request: Request, maxBytes = MAX_BODY_BYTES): Promise<string> {
   const tooLarge = () => new HttpError(413, "too_large", "The request is too large.");
-  if (Number(request.headers.get("Content-Length")) > MAX_BODY_BYTES) throw tooLarge();
+  if (Number(request.headers.get("Content-Length")) > maxBytes) throw tooLarge();
   const bytes = await request.arrayBuffer();
-  if (bytes.byteLength > MAX_BODY_BYTES) throw tooLarge();
-  let body: unknown;
+  if (bytes.byteLength > maxBytes) throw tooLarge();
+  return new TextDecoder().decode(bytes);
+}
+
+export function parseJson(text: string): unknown {
   try {
-    body = JSON.parse(new TextDecoder().decode(bytes));
+    return JSON.parse(text);
   } catch {
     throw new HttpError(400, "invalid_json", "The request body is not valid JSON.");
   }
-  return parse(schema, body);
 }

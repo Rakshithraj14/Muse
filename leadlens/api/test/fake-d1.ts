@@ -91,6 +91,10 @@ class FakeStatement {
     return (await this.db.run(this))[0] ?? null;
   }
 
+  async run(): Promise<{ results: unknown[] }> {
+    return this.all();
+  }
+
   async all(): Promise<{ results: unknown[] }> {
     return { results: await this.db.run(this) };
   }

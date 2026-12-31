@@ -7,3 +7,8 @@ GOOGLE_CLIENT_ID=
 SESSION_SECRET=
 
 ALLOWED_ORIGINS=http://localhost:5173
+
+# AI scans. Off, with a clear message in the app, unless both are set.
+# Key and model names: https://ai.google.dev/gemini-api/docs/models
+GEMINI_API_KEY=
+GEMINI_MODEL=
