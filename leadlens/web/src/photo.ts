@@ -1,4 +1,4 @@
-import { centredCardRect, DEFAULT_CROP_SCALE, toPixels, type Rect } from "./core/crop";
+import { adaptiveCropRatio, centredCardRect, DEFAULT_CROP_SCALE, toPixels, type Rect } from "./core/crop";
 import { encodeThumbnail, fitWithin, type Size } from "./core/image";
 import { enhancePixels, ocrSize } from "./core/preprocess";
 
@@ -10,10 +10,11 @@ export interface Photo {
   previewUrl: string;
 }
 
-/** Takes the part of the current frame inside the guide, whose shape is `ratio`. */
-export function photoFromVideo(video: HTMLVideoElement, ratio: number): Photo {
+/** Takes the part of the current frame inside the guide. Defaults to the frame's orientation. */
+export function photoFromVideo(video: HTMLVideoElement, ratio?: number): Photo {
   const frame = { width: video.videoWidth, height: video.videoHeight };
-  return createPhoto(video, frame, centredCardRect(frame, DEFAULT_CROP_SCALE, ratio));
+  const targetRatio = ratio ?? adaptiveCropRatio(frame);
+  return createPhoto(video, frame, centredCardRect(frame, DEFAULT_CROP_SCALE, targetRatio));
 }
 
 export function cropPhoto({ canvas }: Photo, region: Rect): Photo {

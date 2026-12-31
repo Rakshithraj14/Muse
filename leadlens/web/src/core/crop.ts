@@ -15,6 +15,28 @@ export const CARD_RATIO = 1.6;
 /** Event badges hang upright: 3 x 4 in is 0.75 and 4 x 6 in is 0.67. */
 export const BADGE_RATIO = 0.7;
 
+export type Orientation = "landscape" | "portrait";
+
+/** Chooses portrait (badge) or landscape (card) from an image's aspect ratio. */
+export function detectOrientation(image: Size): Orientation {
+  return image.height > image.width ? "portrait" : "landscape";
+}
+
+/** Returns the crop ratio that matches the given orientation. */
+export function ratioForOrientation(orientation: Orientation): number {
+  return orientation === "portrait" ? BADGE_RATIO : CARD_RATIO;
+}
+
+/** Picks the card or badge crop ratio automatically from the image dimensions. */
+export function adaptiveCropRatio(image: Size): number {
+  return ratioForOrientation(detectOrientation(image));
+}
+
+/** Flips between landscape and portrait orientations. */
+export function flipOrientation(orientation: Orientation): Orientation {
+  return orientation === "portrait" ? "landscape" : "portrait";
+}
+
 /** Share of the largest possible frame that is used until the user changes it. */
 export const DEFAULT_CROP_SCALE = 0.92;
 

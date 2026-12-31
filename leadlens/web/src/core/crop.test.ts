@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { BADGE_RATIO, CARD_RATIO, centredCardRect, moveRect, scaleRect, toPixels } from "./crop";
+import {
+  adaptiveCropRatio,
+  BADGE_RATIO,
+  CARD_RATIO,
+  centredCardRect,
+  detectOrientation,
+  flipOrientation,
+  moveRect,
+  ratioForOrientation,
+  scaleRect,
+  toPixels,
+} from "./crop";
 
 const landscape = { width: 1920, height: 1080 };
 const portrait = { width: 1080, height: 1920 };
@@ -29,6 +40,26 @@ describe("badge frame", () => {
     const half = scaleRect(rect, 0.5, landscape, BADGE_RATIO);
     expect(half.width / half.height).toBeCloseTo(BADGE_RATIO);
     expect(half.height).toBeCloseTo(540);
+  });
+});
+
+describe("orientation detection", () => {
+  it("detects landscape for wide or square images and portrait for tall images", () => {
+    expect(detectOrientation(landscape)).toBe("landscape");
+    expect(detectOrientation({ width: 1000, height: 1000 })).toBe("landscape");
+    expect(detectOrientation(portrait)).toBe("portrait");
+  });
+
+  it("picks card ratio for landscape and badge ratio for portrait", () => {
+    expect(adaptiveCropRatio(landscape)).toBe(CARD_RATIO);
+    expect(adaptiveCropRatio(portrait)).toBe(BADGE_RATIO);
+    expect(ratioForOrientation("landscape")).toBe(CARD_RATIO);
+    expect(ratioForOrientation("portrait")).toBe(BADGE_RATIO);
+  });
+
+  it("flips between landscape and portrait", () => {
+    expect(flipOrientation("landscape")).toBe("portrait");
+    expect(flipOrientation("portrait")).toBe("landscape");
   });
 });
 
