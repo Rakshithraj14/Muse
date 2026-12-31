@@ -1,0 +1,11 @@
+name = "leadlens-api"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+send_metrics = false
+
+[dev]
+port = 8787
+
+# D1 and R2 bindings are added with the DB schema and photo storage tasks.
+# Secrets never go in this file: use `.dev.vars` locally (git-ignored) and
+# `wrangler secret put` for deployed environments.
