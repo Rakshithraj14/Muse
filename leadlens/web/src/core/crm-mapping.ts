@@ -65,22 +65,27 @@ export function saveLocalCrmMappings(
 }
 
 /**
- * Takes over the account's mappings. One that was saved here while signed out goes to the account,
- * unless the account has its own. If that fails, it stays here and is sent the next time.
+ * Takes over the account's mappings. Those saved here while signed out stay, unless the account
+ * has its own, and are returned as `waiting`: they still have to be sent.
  */
-export async function joinCrmMappings(
+export function joinCrmMappings(
   storage: Storage,
   rows: readonly CrmFieldMapping[],
-  send: (provider: CrmProviderId, mapping: CrmFieldMappingMap) => Promise<unknown>,
-): Promise<AllCrmMappings> {
+): { mappings: AllCrmMappings; waiting: CrmProviderId[] } {
   const mappings = loadLocalCrmMappings(storage);
-  const waiting = unsentCrmMappings(storage);
-  const unsent: CrmProviderId[] = [];
+  const unsent = unsentCrmMappings(storage);
+  const waiting: CrmProviderId[] = [];
   for (const { provider, mapping, isCustom } of rows) {
     if (!(provider in mappings)) continue;
-    if (isCustom || !waiting.includes(provider)) mappings[provider] = mapping;
-    else await send(provider, mappings[provider]).catch(() => unsent.push(provider));
+    if (isCustom || !unsent.includes(provider)) mappings[provider] = mapping;
+    else waiting.push(provider);
   }
-  saveLocalCrmMappings(storage, mappings, unsent);
-  return mappings;
+  saveLocalCrmMappings(storage, mappings, waiting);
+  return { mappings, waiting };
+}
+
+/** The account has this mapping now. Everything else may have changed since it was sent. */
+export function markCrmMappingSent(storage: Storage, provider: CrmProviderId): void {
+  const unsent = unsentCrmMappings(storage).filter((id) => id !== provider);
+  saveLocalCrmMappings(storage, loadLocalCrmMappings(storage), unsent);
 }

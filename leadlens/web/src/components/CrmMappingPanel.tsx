@@ -14,6 +14,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   joinCrmMappings,
   loadLocalCrmMappings,
+  markCrmMappingSent,
   saveLocalCrmMappings,
   unsentCrmMappings,
   type AllCrmMappings,
@@ -57,19 +58,29 @@ export function CrmMappingPanel({ leads, events }: CrmMappingPanelProps) {
     const api = sync.getApi();
     api
       .getCrmMappings(token)
-      .then((rows) =>
-        joinCrmMappings(browserStorage, rows, (id, mapping) => api.saveCrmMapping(token, id, mapping)),
-      )
-      .then((saved) => {
+      .then(async (rows) => {
+        // Checked before every write: by now, someone else may use this browser.
         if (!active) return;
+        const { mappings: saved, waiting } = joinCrmMappings(browserStorage, rows);
         setMappings((current) => {
           const next = { ...saved };
           for (const id of edited.current) next[id] = current[id];
           return next;
         });
+        if (waiting.length === 0) return;
+        // No saving meanwhile, as the older mapping could reach the account last.
+        setSaving(true);
+        for (const id of waiting) {
+          await api.saveCrmMapping(token, id, saved[id]);
+          if (!active) return;
+          markCrmMappingSent(browserStorage, id);
+        }
       })
       .catch(() => {
-        // Keep local mappings when offline or endpoint unavailable.
+        // Offline, or the API is down. What is on the device stays and is sent the next time.
+      })
+      .finally(() => {
+        if (active) setSaving(false);
       });
     return () => {
       active = false;
