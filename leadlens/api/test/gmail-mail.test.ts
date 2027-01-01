@@ -4,7 +4,7 @@ import { GMAIL_READONLY_SCOPE, GMAIL_SEND_SCOPE } from "@leadlens/shared/mail";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
 import { decryptRefreshToken, encryptRefreshToken } from "../src/mail/crypto";
-import { setGmailTransport } from "../src/mail/gmail-oauth";
+import { buildRawMimeMessage, setGmailTransport } from "../src/mail/gmail-oauth";
 import { processMailQueue } from "../src/mail/queue";
 import { isWithinScheduleWindow, localDayKey, nextScheduledAt } from "../src/mail/scheduler";
 import { createApi, eventInput, idOf, leadInput } from "./helpers";
@@ -185,6 +185,69 @@ describe("OAuth code flow", () => {
     });
     expect(replay.status).toBe(400);
     expect(replay.body.error.code).toBe("invalid_oauth_state");
+
+    // Omitting state altogether is rejected (prevents OAuth CSRF).
+    const missingState = await asha.send("POST", "/mail/oauth/callback", {
+      code: "4/other-code",
+      redirectUri: REDIRECT_URI,
+    });
+    expect(missingState.status).toBe(400);
+
+    // Disallowed redirectUri origin is rejected on both start and callback.
+    const badStart = await asha.send(
+      "GET",
+      `/mail/oauth/url?redirectUri=${encodeURIComponent("https://evil.example.com/")}`,
+    );
+    expect(badStart.status).toBe(400);
+    expect(badStart.body.error.code).toBe("invalid_redirect_uri");
+    const badCallback = await asha.send("POST", "/mail/oauth/callback", {
+      code: "4/other-code",
+      redirectUri: "https://evil.example.com/",
+      state: "abcdefghij",
+    });
+    expect(badCallback.status).toBe(400);
+    expect(badCallback.body.error.code).toBe("invalid_redirect_uri");
+  });
+
+  it("strips angle brackets from List-Unsubscribe MIME headers", () => {
+    const raw = buildRawMimeMessage({
+      from: "asha@example.com",
+      to: "lead@example.com",
+      subject: "Hello",
+      body: "Body",
+      unsubscribeUrl: "https://api.example.com/unsub/abc>evil",
+      unsubscribeMailto: "asha@example.com>evil",
+    });
+    const decoded = atob(raw.replace(/-/g, "+").replace(/_/g, "/"));
+    expect(decoded).toContain("List-Unsubscribe: <https://api.example.com/unsub/abcevil>, <mailto:asha@example.comevil?subject=unsubscribe>");
+  });
+
+  it("handles enqueueing more than 100 lead IDs without hitting D1 bind limits", async () => {
+    await confirmAndEnable(asha);
+    await seedLead(asha, idOf(500), { email: "batch@example.com", scoreRating: "hot" });
+    const ids = Array.from({ length: 120 }, (_, i) => idOf(500 + i));
+    const res = await asha.send("POST", "/mail/queue", { leadIds: ids, sendNow: true });
+    expect(res.status).toBe(201);
+    expect(res.body.queued).toHaveLength(1);
+  });
+
+  it("skips scheduled sends when a user's plan lapsed back to free", async () => {
+    await connectViaOAuth(asha);
+    await confirmAndEnable(asha);
+    await seedLead(asha, idOf(501), { email: "lapsed@example.com", scoreRating: "hot" });
+    await asha.send("POST", "/mail/queue", { leadIds: [idOf(501)], sendNow: true });
+
+    sqlRun("UPDATE users SET plan = 'free' WHERE id = ?", asha.id);
+    let sendCalled = false;
+    setGmailTransport({
+      fetcher: async () => {
+        sendCalled = true;
+        return Response.json({ id: "should-not-send" });
+      },
+    });
+    const summary = await processMailQueue(api.env, { now: NOW });
+    expect(summary.sent).toBe(0);
+    expect(sendCalled).toBe(false);
   });
 
   it("rejects missing gmail.send scope and missing refresh_token clearly", async () => {

@@ -6,7 +6,7 @@ import {
   findScoringCriteria,
   saveScoringCriteria,
 } from "../ai/scoring-criteria";
-import { json, readBody } from "../http";
+import { json, parse, parseJson, readBody, readText } from "../http";
 import type { Route } from "../router";
 
 const allocateBodySchema = z
@@ -38,12 +38,9 @@ export const scoringRoutes: Route[] = [
     method: "POST",
     path: "/ai/allocate-criteria",
     handler: signedIn(async ({ request, env }, user) => {
-      const rawText = await request.text();
+      const rawText = await readText(request);
       const body = rawText.trim()
-        ? await readBody(
-            new Request(request.url, { method: "POST", headers: request.headers, body: rawText }),
-            allocateBodySchema,
-          )
+        ? parse(allocateBodySchema, parseJson(rawText))
         : undefined;
       return json({ config: await allocateScoringCriteria(env, user.id, body?.criteria) });
     }),

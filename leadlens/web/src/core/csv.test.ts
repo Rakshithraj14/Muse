@@ -50,6 +50,10 @@ describe("leadsToCsv", () => {
     expect(csv).toContain("'=1+1,");
     expect(csv).toContain("'@SUM(A1)");
     expect(csv).toContain("'+cmd|x");
+
+    const ws = leadsToCsv([{ ...lead, name: " =1+1", notes: "\n=2+2" }], events);
+    expect(ws).toContain("' =1+1,");
+    expect(ws).toContain("\"'\n=2+2\"");
   });
 
   it.each(["+1-415-555-0132", "+1 (415) 555-0132", "+919845012345", "-1+2", "+1 415-555"])(

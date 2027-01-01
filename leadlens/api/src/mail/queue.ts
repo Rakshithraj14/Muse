@@ -19,6 +19,7 @@ import {
 } from "@leadlens/shared/mail";
 import type { MessageRating } from "@leadlens/shared/messages";
 import { mailScheduleSettingsSchema, ratingMailTemplatesSchema } from "@leadlens/shared/schemas";
+import { planAt, teamRuns } from "../billing/entitlement";
 import { findProfile } from "../ai/company-profile";
 import { HttpError } from "../http";
 import type { Env } from "../router";
@@ -325,20 +326,18 @@ export async function startGmailOAuth(
 export async function completeGmailOAuth(
   env: Env,
   user: User,
-  input: { code: string; redirectUri: string; state?: string },
+  input: { code: string; redirectUri: string; state: string },
 ): Promise<GmailConnectionStatus> {
   const nowIso = new Date().toISOString();
-  if (input.state) {
-    const consumed = await env.DB.prepare(
-      `DELETE FROM mail_oauth_states
-       WHERE state = ?1 AND user_id = ?2 AND redirect_uri = ?3 AND expires_at > ?4
-       RETURNING state`,
-    )
-      .bind(input.state, user.id, input.redirectUri, nowIso)
-      .first<{ state: string }>();
-    if (!consumed) {
-      throw new HttpError(400, "invalid_oauth_state", "This Gmail connection session expired or was already used. Please try again.");
-    }
+  const consumed = await env.DB.prepare(
+    `DELETE FROM mail_oauth_states
+     WHERE state = ?1 AND user_id = ?2 AND redirect_uri = ?3 AND expires_at > ?4
+     RETURNING state`,
+  )
+    .bind(input.state, user.id, input.redirectUri, nowIso)
+    .first<{ state: string }>();
+  if (!consumed) {
+    throw new HttpError(400, "invalid_oauth_state", "This Gmail connection session expired or was already used. Please try again.");
   }
 
   let tokens;
@@ -628,14 +627,14 @@ export async function enqueueMail(
   }>;
 
   if (input.leadIds && input.leadIds.length > 0) {
-    const placeholders = input.leadIds.map((_, i) => `?${i + 2}`).join(", ");
+    const uniqueLeadIds = [...new Set(input.leadIds)];
     const res = await env.DB.prepare(
       `SELECT l.id, l.name, l.email, l.company, l.score_rating, l.score_points, l.score_pitch, e.name AS event_name
        FROM leads l
        LEFT JOIN events e ON e.user_id = l.user_id AND e.id = l.event_id AND e.deleted_at IS NULL
-       WHERE l.user_id = ?1 AND l.deleted_at IS NULL AND l.id IN (${placeholders})`,
+       WHERE l.user_id = ?1 AND l.deleted_at IS NULL AND l.id IN (SELECT value FROM json_each(?2))`,
     )
-      .bind(user.id, ...input.leadIds)
+      .bind(user.id, JSON.stringify(uniqueLeadIds))
       .all<(typeof leadRows)[number]>();
     leadRows = res.results;
   } else {
@@ -943,6 +942,18 @@ export async function processMailQueue(
       summary.skippedSchedule++;
       continue;
     }
+
+    const entitled = await env.DB.prepare(
+      `SELECT
+         ${planAt("?2", "?1")} AS plan,
+         EXISTS (SELECT 1 FROM workspace_members m WHERE m.user_id = ?1 AND ${teamRuns("m.workspace_id", "?2")}) AS in_team`,
+    )
+      .bind(sRow.user_id, nowIso)
+      .first<{ plan: string; in_team: number }>();
+    const hasAccess =
+      entitled &&
+      (entitled.plan !== "free" || (env.WORKSPACES_ENABLED === "true" && entitled.in_team === 1));
+    if (!hasAccess) continue;
 
     const conn = await env.DB.prepare("SELECT * FROM gmail_connections WHERE user_id = ?1")
       .bind(sRow.user_id)

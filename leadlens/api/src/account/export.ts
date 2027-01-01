@@ -148,7 +148,7 @@ export function exportAccountCsv(data: Row): string {
 
 function csvCell(value: string): string {
   // Card text is untrusted: neutralize spreadsheet formulas and leading control characters.
-  const isFormula = /^[=@\t\r+-]/.test(value) && !/^\+\d+(?: \d+)+$/.test(value);
+  const isFormula = /^(?:[=@\t\r\n+-]|\s+[=@+-])/.test(value) && !/^\+\d+(?: \d+)+$/.test(value);
   const safe = isFormula ? `'${value}` : value;
   return /[",\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
 }

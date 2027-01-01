@@ -132,7 +132,7 @@ export function readGmailOAuthReturn(search: string, savedState: string | null):
   const code = params.get("code");
   const state = params.get("state") ?? "";
   if (!state) return null;
-  if (savedState && state !== savedState) return null;
+  if (!savedState || state !== savedState) return null;
   if (error) return { code: "", state, error };
   if (!code) return null;
   return { code, state };

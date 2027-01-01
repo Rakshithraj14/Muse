@@ -190,9 +190,21 @@ describe("scoring criteria API (Roadmap #5)", () => {
     expect(res.body.config.criteria[0].guidance).toContain("Role & seniority");
   });
 
-  it("requires auth, paid plan, and company profile for AI allocation", async () => {
+  it("requires auth, paid plan, remaining quota, and company profile for AI allocation", async () => {
     expect((await api.send("POST", "/ai/allocate-criteria")).status).toBe(401);
     expect((await owner.send("POST", "/ai/allocate-criteria")).body.error.code).toBe("profile_required");
+    // Exhaust the monthly AI scan quota (200 on pro) and verify allocation is refused before calling AI.
+    const period = new Date().toISOString().slice(0, 7);
+    const now = new Date().toISOString();
+    const insert = api.db.sqlite.prepare(
+      "INSERT INTO scans (user_id, id, period, status, started_at, result) VALUES (?, ?, ?, 'done', ?, '{}')",
+    );
+    for (let i = 0; i < 200; i++) insert.run(owner.id, `exhaust-${i}`, period, now);
+    const exhausted = await owner.send("POST", "/ai/allocate-criteria");
+    expect(exhausted.status).toBe(402);
+    expect(exhausted.body.error.code).toBe("scan_limit_reached");
+    expect(gpunet).not.toHaveBeenCalled();
+
     api.db.sqlite.exec("UPDATE users SET plan = 'free'");
     expect((await owner.send("POST", "/ai/allocate-criteria")).body.error.code).toBe("plan_required");
   });

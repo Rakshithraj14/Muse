@@ -27,6 +27,6 @@ export function withCors(request: Request, env: Env, response: Response): Respon
   return new Response(response.body, { status: response.status, headers });
 }
 
-function allowedOrigins(env: Env): string[] {
+export function allowedOrigins(env: Env): string[] {
   return (env.ALLOWED_ORIGINS ?? "").split(",").map((origin) => origin.trim()).filter(Boolean);
 }

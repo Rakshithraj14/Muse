@@ -30,7 +30,7 @@ const TOKEN_ERRORS = [
 export async function verifyGoogleToken(credential: string, env: Env): Promise<GoogleProfile> {
   const payload = await verify(credential, clientId(env));
   const { sub, email } = payload;
-  if (!sub) throw invalidToken();
+  if (typeof sub !== "string" || !sub) throw invalidToken();
   if (typeof email !== "string" || !email || payload.email_verified !== true) {
     console.warn("Google sign-in refused: the account has no verified email.");
     throw new HttpError(403, "email_not_verified", "This Google account has no verified email.");

@@ -65,6 +65,7 @@ describe("scheduled mail web helpers", () => {
       state: "st1",
     });
     expect(readGmailOAuthReturn("?code=abc&state=wrong", "st1")).toBeNull();
+    expect(readGmailOAuthReturn("?code=abc&state=st1", null)).toBeNull();
     expect(readGmailOAuthReturn("?error=access_denied&state=st1", "st1")).toEqual({
       code: "",
       state: "st1",

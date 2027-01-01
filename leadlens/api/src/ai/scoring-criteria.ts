@@ -124,6 +124,14 @@ export async function allocateScoringCriteria(
   if (quota.limit === 0) {
     throw new HttpError(402, "plan_required", "AI criteria allocation is part of the paid plans.", { quota });
   }
+  if (quota.used >= quota.limit) {
+    throw new HttpError(
+      402,
+      "scan_limit_reached",
+      `All ${quota.limit} AI scans of this month are used.`,
+      { quota },
+    );
+  }
 
   const profile: CompanyProfile | null = await findProfile(env.DB, userId);
   if (!profile) {

@@ -343,8 +343,12 @@ export function buildRawMimeMessage(message: GmailSendRequest): string {
     "Content-Transfer-Encoding: 8bit",
   ];
   const unsubTargets: string[] = [];
-  if (message.unsubscribeUrl) unsubTargets.push(`<${sanitizeHeader(message.unsubscribeUrl)}>`);
-  if (message.unsubscribeMailto) unsubTargets.push(`<mailto:${sanitizeHeader(message.unsubscribeMailto)}?subject=unsubscribe>`);
+  if (message.unsubscribeUrl) {
+    unsubTargets.push(`<${sanitizeHeader(message.unsubscribeUrl).replace(/[<>]/g, "")}>`);
+  }
+  if (message.unsubscribeMailto) {
+    unsubTargets.push(`<mailto:${sanitizeHeader(message.unsubscribeMailto).replace(/[<>]/g, "")}?subject=unsubscribe>`);
+  }
   if (unsubTargets.length > 0) {
     headers.push(`List-Unsubscribe: ${unsubTargets.join(", ")}`);
     if (message.unsubscribeUrl) {

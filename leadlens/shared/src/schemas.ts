@@ -684,7 +684,7 @@ export const gmailConnectCodeSchema = z.strictObject({
         /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/[^\s?#]*)?$/i.test(value),
       "Invalid redirect URI",
     ),
-  state: z.string().trim().min(8).max(200).optional(),
+  state: z.string().trim().min(8, "Missing OAuth state").max(200),
 });
 
 export const mailPreviewSchema = z.strictObject({

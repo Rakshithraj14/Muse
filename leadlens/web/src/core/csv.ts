@@ -91,7 +91,7 @@ function csvCell(value: string): string {
   // Card text is untrusted: stop spreadsheets from running it as a formula. That includes phone
   // numbers: "+1-415-555-0132" would be calculated, and "+919845012345" would lose its plus.
   // Digit groups with only spaces between them, such as "+91 98450 12345", are read as text.
-  const isFormula = /^[=@\t\r+-]/.test(value) && !/^\+\d+(?: \d+)+$/.test(value);
+  const isFormula = /^(?:[=@\t\r\n+-]|\s+[=@+-])/.test(value) && !/^\+\d+(?: \d+)+$/.test(value);
   const safe = isFormula ? `'${value}` : value;
   return /[",\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
 }

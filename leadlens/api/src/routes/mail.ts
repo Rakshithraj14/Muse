@@ -10,6 +10,7 @@ import {
 } from "@leadlens/shared/schemas";
 import { signedIn } from "../auth/session";
 import { requireOutreach } from "../billing/entitlement";
+import { allowedOrigins } from "../cors";
 import { HttpError, json, parse, readBody } from "../http";
 import {
   addSuppression,
@@ -65,6 +66,22 @@ function unsubscribePage(title: string, message: string): Response {
   });
 }
 
+function requireAllowedRedirectUri(env: { ALLOWED_ORIGINS?: string }, redirectUri: string): string {
+  const origins = allowedOrigins(env as Parameters<typeof allowedOrigins>[0]);
+  if (origins.length > 0) {
+    let origin = "";
+    try {
+      origin = new URL(redirectUri).origin;
+    } catch {
+      throw new HttpError(400, "invalid_redirect_uri", "Invalid OAuth redirect URI.");
+    }
+    if (!origins.includes(origin)) {
+      throw new HttpError(400, "invalid_redirect_uri", "OAuth redirect URI is not an allowed origin.");
+    }
+  }
+  return redirectUri;
+}
+
 export const mailRoutes: Route[] = [
   {
     method: "GET",
@@ -76,9 +93,9 @@ export const mailRoutes: Route[] = [
     path: "/mail/oauth/url",
     handler: signedIn(async ({ request, env }, user) => {
       const redirectUri = new URL(request.url).searchParams.get("redirectUri") ?? "";
-      const parsed = parse(
-        gmailConnectCodeSchema.shape.redirectUri,
-        redirectUri,
+      const parsed = requireAllowedRedirectUri(
+        env,
+        parse(gmailConnectCodeSchema.shape.redirectUri, redirectUri),
       );
       return json(await startGmailOAuth(env, user, parsed));
     }),
@@ -88,6 +105,7 @@ export const mailRoutes: Route[] = [
     path: "/mail/oauth/callback",
     handler: signedIn(async ({ request, env }, user) => {
       const body = await readBody(request, gmailConnectCodeSchema);
+      requireAllowedRedirectUri(env, body.redirectUri);
       const connection = await completeGmailOAuth(env, user, body);
       return json({ connection });
     }),

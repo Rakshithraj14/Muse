@@ -1,5 +1,7 @@
 import type { OwnedTeam } from "@leadlens/shared";
 import { HttpError } from "../http";
+import { decryptRefreshToken } from "../mail/crypto";
+import { revokeGmailToken } from "../mail/gmail-oauth";
 import { removeAllPhotos } from "../media/photo-storage";
 import type { Env } from "../router";
 
@@ -31,6 +33,19 @@ export async function deleteAccount(env: Env, userId: string, teamsToDelete: str
   const teams = JSON.stringify(teamsToDelete);
   await requireNoTeams(db, userId, teams);
   await removeAllPhotos(env, userId);
+
+  // Best-effort revocation of any stored Gmail OAuth grant before the row cascades away.
+  const gmailRow = await db
+    .prepare("SELECT encrypted_refresh_token FROM gmail_connections WHERE user_id = ?1")
+    .bind(userId)
+    .first<{ encrypted_refresh_token: string }>();
+  if (gmailRow) {
+    try {
+      await revokeGmailToken(await decryptRefreshToken(env, gmailRow.encrypted_refresh_token));
+    } catch {
+      // Never block account deletion if Google or the encryption key is unavailable.
+    }
+  }
 
   // Each statement checks the teams again, as somebody may join one at this very moment.
   await db.batch([

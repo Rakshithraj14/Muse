@@ -32,6 +32,7 @@ describe("a body without a stated length", () => {
     ["POST", "/public/cards/asha-rao/leads", 100_000],
     ["POST", "/auth/google", 100_000],
     ["POST", "/webhooks/razorpay", 100_000],
+    ["POST", "/ai/allocate-criteria", 100_000],
     ["PUT", `/leads/${idOf(1)}/photo`, 4_200_000],
   ])("is given up on at the limit: %s %s", async (method, path, limit) => {
     api.env.RAZORPAY_WEBHOOK_SECRET = "webhook-secret";
@@ -138,7 +139,7 @@ describe("another user's records", () => {
       ["POST", "/subscription/cancel"], ["POST", "/subscription/resume"],
       ["GET", "/entitlements"], ["POST", "/ocr-scans"],
       ["POST", `/workspaces/${id}/transfer`], ["DELETE", `/workspaces/${id}/transfer`], ["POST", `/workspaces/${id}/transfer/accept`],
-      ["GET", "/ai/quota"], ["POST", "/ai/scan"], ["POST", "/ai/score-lead"], ["POST", "/ai/company-profile"],
+      ["GET", "/ai/quota"], ["POST", "/ai/scan"], ["POST", "/ai/score-lead"], ["POST", "/ai/company-profile"], ["POST", "/ai/allocate-criteria"],
       ["GET", "/company-profile"], ["PUT", "/company-profile"], ["GET", "/card"], ["PUT", "/card"], ["DELETE", "/card"],
       ["GET", "/sequences"], ["POST", `/leads/${id}/sequence`], ["POST", `/sequences/${id}/steps/0/send`],
       ["GET", "/workspaces"], ["POST", "/workspaces"], ["GET", "/workspace-invitations"],

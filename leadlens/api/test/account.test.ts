@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { applyPayment } from "../src/billing/store";
+import { encryptRefreshToken } from "../src/mail/crypto";
+import { setGmailTransport } from "../src/mail/gmail-oauth";
 import { createApi, eventInput, idOf, leadInput } from "./helpers";
 
 type Api = ReturnType<typeof createApi>;
@@ -209,6 +211,11 @@ describe("GET /account/export", () => {
   it("exports CSV with BOM, formula neutralization, no other users, and rejects unknown formats", async () => {
     await fillEverything();
     await asha.send("POST", "/leads", leadInput(idOf(10), { name: "=SUM(A1)", phone: "+91-98450-12345", notes: 'Line 1\n"Quote"' }));
+    // Rows written outside the API trim step still get formula-neutralized on export.
+    run(
+      "INSERT INTO leads (user_id, id, name, phone, email, company, website, notes, status, event_id, created_at, updated_at, version) VALUES (?, ?, ' =SUM(B1)', '', 'ws@example.com', '', '', ?, 'follow-up', NULL, ?, ?, 99)",
+      asha.id, idOf(11), "\n=1+1", AT, AT,
+    );
 
     const bad = await asha.send("GET", "/account/export?format=xml");
     expect(bad.status).toBe(400);
@@ -222,7 +229,9 @@ describe("GET /account/export", () => {
     expect(csv).toContain("account,1,email,asha@example.com");
     expect(csv).toContain("leads,");
     expect(csv).toContain("'=SUM(A1)");
+    expect(csv).toContain("' =SUM(B1)");
     expect(csv).toContain("'+91-98450-12345");
+    expect(csv).toContain("\"'\n=1+1\"");
     expect(csv).toContain('"Line 1\n""Quote"""');
     expect(csv).not.toContain(ravi.id);
     expect(csv).not.toContain("ravi@example.com");
@@ -281,6 +290,33 @@ describe("DELETE /account", () => {
   it("also works with the team feature turned off", async () => {
     api.env.WORKSPACES_ENABLED = undefined;
     expect((await remove(asha)).status).toBe(200);
+  });
+
+  it("revokes a stored Gmail refresh token on deletion, and still deletes if revocation fails", async () => {
+    api.env.GMAIL_TOKEN_KEY = "gmail-token-encryption-key-with-plenty-of-length-12345";
+    const encrypted = await encryptRefreshToken(api.env, "1//refresh-to-revoke");
+    run(
+      `INSERT INTO gmail_connections (user_id, gmail_email, scope, encrypted_refresh_token, status, connected_at, updated_at)
+       VALUES (?, 'asha@example.com', 'https://www.googleapis.com/auth/gmail.send', ?, 'connected', ?, ?)`,
+      asha.id, encrypted, AT, AT,
+    );
+    let revokedBody = "";
+    setGmailTransport({
+      fetcher: async (url, init) => {
+        if (String(url).includes("/revoke")) {
+          revokedBody = String(init?.body ?? "");
+          return Response.json({}, { status: 503 });
+        }
+        return Response.json({});
+      },
+    });
+    try {
+      expect((await remove(asha)).status).toBe(200);
+      expect(revokedBody).toContain("token=1%2F%2Frefresh-to-revoke");
+      expect(exists(asha)).toBe(false);
+    } finally {
+      setGmailTransport(null);
+    }
   });
 
   it("logs a payment that arrives afterwards, for a refund", async () => {
