@@ -3,14 +3,11 @@ import { HttpError } from "../http";
 import type { Env } from "../router";
 import { leads } from "../routes/leads";
 import { nextVersion, type SyncRow } from "../sync/store";
+import { photoBucket, photoKeyFor } from "./photo-storage";
 
 export const MAX_PHOTO_BYTES = 4_200_000;
 
 const ALLOWED_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
-
-export function photoKeyFor(userId: string, leadId: string): string {
-  return `leads/${userId}/${leadId}`;
-}
 
 /** Checks that the first bytes match the declared image type. */
 export function matchesImageType(bytes: Uint8Array, mimeType: string): boolean {
@@ -66,11 +63,12 @@ export async function readPhotoBytes(request: Request): Promise<Uint8Array> {
 }
 
 function requireBucket(env: Env): R2Bucket {
-  if (!env.PHOTOS || typeof env.PHOTOS.put !== "function") {
+  const bucket = photoBucket(env);
+  if (!bucket) {
     console.error("Photo storage is off: PHOTOS R2 binding is missing.");
     throw new HttpError(503, "storage_unavailable", "Photo storage is not available right now.");
   }
-  return env.PHOTOS;
+  return bucket;
 }
 
 function storageUnavailable(): HttpError {
@@ -106,23 +104,16 @@ export async function uploadLeadPhoto(
     throw storageUnavailable();
   }
 
-  let updated: SyncRow | null;
-  try {
-    updated = await env.DB.prepare(
-      `UPDATE leads
-       SET photo_key = ?3, version = ${nextVersion("leads")}
-       WHERE user_id = ?1 AND id = ?2 AND deleted_at IS NULL
-       RETURNING *`,
-    )
-      .bind(userId, leadId, key)
-      .first<SyncRow>();
-  } catch (error) {
-    // Keep R2 tidy if the database write failed; ignore cleanup error so original error surfaces.
-    await bucket.delete(key).catch((cleanupError: unknown) => {
-      console.error("Failed to remove orphan R2 photo after DB error.", cleanupError);
-    });
-    throw error;
-  }
+  // If this fails, the object stays: the lead may have had a photo under this key already, or the
+  // write may have gone through with only its answer lost. Trying again or deleting the lead tidies up.
+  const updated = await env.DB.prepare(
+    `UPDATE leads
+     SET photo_key = ?3, version = ${nextVersion("leads")}
+     WHERE user_id = ?1 AND id = ?2 AND deleted_at IS NULL
+     RETURNING *`,
+  )
+    .bind(userId, leadId, key)
+    .first<SyncRow>();
 
   if (!updated) {
     // Lead was deleted between check and update; clean up the uploaded object.

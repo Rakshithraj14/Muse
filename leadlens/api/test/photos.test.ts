@@ -10,6 +10,19 @@ function givePlan(api: ReturnType<typeof createApi>, userId: string, plan: "free
   api.db.sqlite.prepare("UPDATE users SET plan = ? WHERE id = ?").run(plan, userId);
 }
 
+type Api = ReturnType<typeof createApi>;
+
+/** A paying user with one lead (now at version 2) that has a JPEG photo. */
+async function withPhoto(id: number) {
+  const api = createApi();
+  const user = await api.signIn("alice");
+  givePlan(api, user.id, "pro");
+  const leadId = idOf(id);
+  await user.send("POST", "/leads", leadInput(leadId));
+  await user.sendRaw("PUT", `/leads/${leadId}/photo`, JPEG, { "Content-Type": "image/jpeg" });
+  return { api, user, leadId };
+}
+
 describe("lead photos (R2)", () => {
   it("uploads, fetches, replaces and deletes JPEG/PNG/WebP photos", async () => {
     const api = createApi();
@@ -171,32 +184,99 @@ describe("lead photos (R2)", () => {
     expect(res.status).toBe(404);
   });
 
-  it("cleans up R2 object if DB update throws during outage", async () => {
-    const api = createApi();
-    const user = await api.signIn("grace");
-    givePlan(api, user.id, "pro");
-    const leadId = idOf(8);
-    await user.send("POST", "/leads", leadInput(leadId));
+  it("keeps the stored photo when replacing it fails in the database", async () => {
+    const { api, user, leadId } = await withPhoto(8);
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
 
-    const originalPrepare = api.env.DB.prepare.bind(api.env.DB);
-    vi.spyOn(api.env.DB, "prepare").mockImplementation((sql: string) => {
-      if (sql.trimStart().startsWith("UPDATE leads")) {
-        return {
-          bind: () => ({
-            first: async () => {
-              throw new Error("D1_ERROR: network connection lost");
-            },
-          }),
-        } as unknown as D1PreparedStatement;
-      }
-      return originalPrepare(sql);
+    api.db.before("UPDATE leads", () => {
+      throw new Error("D1_ERROR: network connection lost");
     });
+    const failed = await user.sendRaw("PUT", `/leads/${leadId}/photo`, PNG, { "Content-Type": "image/png" });
+    expect(failed.status).toBe(503);
 
-    const res = await user.sendRaw("PUT", `/leads/${leadId}/photo`, JPEG, { "Content-Type": "image/jpeg" });
-    expect(res.status).toBe(503);
-    expect(api.r2.deleteCount).toBe(1);
+    expect((await user.send("GET", `/leads/${leadId}/photo`)).status).toBe(200);
+    expect((await user.sendRaw("PUT", `/leads/${leadId}/photo`, PNG, { "Content-Type": "image/png" })).status).toBe(200);
+    expect((await user.send("GET", `/leads/${leadId}/photo`)).body).toEqual(PNG);
+    consoleError.mockRestore();
+  });
+
+  it("leaves no photo behind when a first upload fails in the database and the lead is then deleted", async () => {
+    const api = createApi();
+    const user = await api.signIn("heidi");
+    givePlan(api, user.id, "pro");
+    const leadId = idOf(9);
+    await user.send("POST", "/leads", leadInput(leadId));
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    api.db.before("UPDATE leads", () => {
+      throw new Error("D1_ERROR: network connection lost");
+    });
+    expect((await user.sendRaw("PUT", `/leads/${leadId}/photo`, JPEG, { "Content-Type": "image/jpeg" })).status).toBe(503);
+
+    expect((await user.send("DELETE", `/leads/${leadId}?version=1`)).status).toBe(200);
     expect(api.r2.objects.size).toBe(0);
     consoleError.mockRestore();
+  });
+});
+
+describe("deleting a lead with a photo", () => {
+  it("deletes the photo, also when two devices delete at once", async () => {
+    const { api, user, leadId } = await withPhoto(10);
+    const answers = await Promise.all([1, 2].map(() => user.send("DELETE", `/leads/${leadId}?version=2`)));
+    expect(answers.map(({ status }) => status)).toEqual([200, 200]);
+    expect(api.r2.objects.size).toBe(0);
+  });
+
+  it("keeps the photo when the deletion is refused", async () => {
+    const { api, user, leadId } = await withPhoto(11);
+    expect((await user.send("DELETE", `/leads/${leadId}?version=1`)).status).toBe(409);
+    expect(api.r2.objects.size).toBe(1);
+  });
+
+  it.each([
+    ["storage", (api: Api) => (api.r2.outage = new Error("R2 unavailable")), (api: Api) => (api.r2.outage = null)],
+    [
+      "the database, just after the deletion",
+      (api: Api) =>
+        api.db.before("SELECT id, photo_key AS photoKey", () => {
+          throw new Error("D1_ERROR: network connection lost");
+        }),
+      () => {},
+    ],
+  ])("removes the photo with the next deletion after an outage of %s", async (_, breakIt, repair) => {
+    const { api, user, leadId } = await withPhoto(12);
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const next = idOf(13);
+    await user.send("POST", "/leads", leadInput(next));
+    breakIt(api);
+    expect((await user.send("DELETE", `/leads/${leadId}?version=2`)).status).toBe(200);
+    expect(api.r2.objects.size).toBe(1);
+    expect(consoleError).toHaveBeenCalled();
+
+    repair(api);
+    expect((await user.send("DELETE", `/leads/${next}?version=3`)).status).toBe(200);
+    expect(api.r2.objects.size).toBe(0);
+    const left = api.db.sqlite.prepare("SELECT COUNT(*) AS n FROM leads WHERE photo_key IS NOT NULL").get();
+    expect(left).toEqual({ n: 0 });
+    consoleError.mockRestore();
+  });
+
+  it("leaves the photos of other leads and other users alone", async () => {
+    const { api, user, leadId } = await withPhoto(14);
+    const kept = idOf(15);
+    await user.send("POST", "/leads", leadInput(kept));
+    await user.sendRaw("PUT", `/leads/${kept}/photo`, PNG, { "Content-Type": "image/png" });
+    const other = await api.signIn("bob");
+    givePlan(api, other.id, "pro");
+    await other.send("POST", "/leads", leadInput(leadId));
+    await other.sendRaw("PUT", `/leads/${leadId}/photo`, PNG, { "Content-Type": "image/png" });
+
+    await user.send("DELETE", `/leads/${leadId}?version=2`);
+    expect([...api.r2.objects.keys()].sort()).toEqual([`leads/${user.id}/${kept}`, `leads/${other.id}/${leadId}`].sort());
+  });
+
+  it("deletes leads while photo storage is not set up", async () => {
+    const { api, user, leadId } = await withPhoto(16);
+    delete (api.env as { PHOTOS?: unknown }).PHOTOS;
+    expect((await user.send("DELETE", `/leads/${leadId}?version=2`)).status).toBe(200);
   });
 });

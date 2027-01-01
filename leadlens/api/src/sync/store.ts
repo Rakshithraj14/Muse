@@ -1,5 +1,6 @@
 import type { SyncPage } from "@leadlens/shared";
 import { HttpError } from "../http";
+import type { Env } from "../router";
 
 /** Columns that every synced table has. */
 export interface SyncRow {
@@ -26,6 +27,8 @@ export interface SyncTable<Item> {
    * the record still has this version and is not deleted.
    */
   beforeDelete?: (db: D1Database, userId: string, id: string, version: number) => D1PreparedStatement;
+  /** Cleans up outside the database once a record is deleted. Must not throw: the deletion stands. */
+  afterDelete?: (env: Env, userId: string, item: Item) => Promise<void>;
 }
 
 /** When a user made a change, by the clock of their device. */

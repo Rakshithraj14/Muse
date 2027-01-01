@@ -1,6 +1,7 @@
 import type { LeadScore, LeadStatus, SyncedLead } from "@leadlens/shared";
 import { leadCreateSchema, leadPatchSchema } from "@leadlens/shared/schemas";
 import { HttpError } from "../http";
+import { removePhotosOfDeletedLeads } from "../media/photo-storage";
 import { syncRoutes } from "../sync/routes";
 import type { SyncRow, SyncTable } from "../sync/store";
 
@@ -80,6 +81,7 @@ export const leads: SyncTable<SyncedLead> = {
     }
   },
   beforeDelete: (db, userId, id, version) => returnMergedLeads(db, userId, id, { version }),
+  afterDelete: removePhotosOfDeletedLeads,
   toItem: (row: LeadRow) => ({
     id: row.id,
     name: row.name,

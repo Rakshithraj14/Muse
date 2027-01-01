@@ -66,7 +66,9 @@ export function syncRoutes<Item>(table: SyncTable<Item>, schemas: Schemas): Rout
         const id = idOf(context);
         const query = new URL(context.request.url).searchParams;
         const { version } = parse(deleteQuery, { version: query.get("version") ?? undefined });
-        return json(await store(context, user).remove(id, version));
+        const item = await store(context, user).remove(id, version);
+        await table.afterDelete?.(context.env, user.id, item);
+        return json(item);
       }),
     },
   ];
