@@ -13,6 +13,7 @@ import {
   defaultAllCrmMappings,
   joinCrmMappings,
   loadLocalCrmMappings,
+  markCrmMappingSent,
   saveLocalCrmMappings,
   unsentCrmMappings,
 } from "./crm-mapping";
@@ -213,6 +214,28 @@ describe("Roadmap #11: follow-up tones & WhatsApp template generation", () => {
     expect(body).toContain(`${voice}\n\nKind regards,\nAsha`);
   });
 
+  it("puts the notes before the last sign-off, not before a thank you in the text", () => {
+    const own = cloneDefaultMessageMatrix();
+    const body = (template: string) => {
+      own.hot.email.body = template;
+      return buildFollowUpDraft({ matrix: own, rating: "hot", channel: "email", tone: "friendly", vars: { voice_context: "NOTES" } }).body;
+    };
+    const line = "Picking up on what we discussed: NOTES";
+    expect(body("Hi,\n\nThank you!\n\nIt was good to talk.\n\nBest,\nAsha")).toBe(
+      `Hi,\n\nThank you!\n\nIt was good to talk.\n\n${line}\n\nBest,\nAsha`,
+    );
+    expect(body("Hi,\n\nIt was good.\n\nThank you!\n\nBest,\n\nAsha")).toContain(`${line}\n\nBest,`);
+    expect(body("Hi,\n\nThank you!\n\na\nb\nc\nd\ne")).toMatch(/NOTES$/);
+  });
+
+  it("never cuts an emoji in half, as links cannot hold that", () => {
+    const text = `a${"😀".repeat(1500)}`;
+    const notes = newVoiceNotes(text);
+    expect(notes.map((note) => note.text).join("")).toBe(text);
+    for (const note of notes) encodeURIComponent(note.text);
+    for (const max of [80, 81, 420, 421]) encodeURIComponent(voiceNotesForMessage(notes, max));
+  });
+
   it("keeps a template the user has written when the tone is short", () => {
     const own = cloneDefaultMessageMatrix();
     own.hot.whatsapp.body = "Namaste {{first_name}}, book here: https://cal.example/a. You said: {{voice_context}}";
@@ -262,7 +285,7 @@ describe("Roadmap #12: CRM field mapping store & formatting", () => {
     warn.mockRestore();
   });
 
-  it("sends a mapping saved while signed out to the account, unless the account has its own", async () => {
+  it("sends a mapping saved while signed out to the account, unless the account has its own", () => {
     const storage = memoryStorage();
     const mine = { ...defaultAllCrmMappings(), salesforce: { notes: "My__c" }, zoho: { notes: "Mine" } };
     saveLocalCrmMappings(storage, mine, ["salesforce", "zoho"]);
@@ -270,19 +293,20 @@ describe("Roadmap #12: CRM field mapping store & formatting", () => {
       provider: provider as CrmProviderId, mapping: provider === "zoho" ? { notes: "Theirs" } : mapping,
       isCustom: provider === "zoho", updatedAt: null,
     }));
-    // The account cannot be reached: nothing is lost, and the next visit tries again.
-    const down = vi.fn().mockRejectedValue(new Error("offline"));
-    expect((await joinCrmMappings(storage, rows, down)).salesforce).toEqual({ notes: "My__c" });
-    expect(unsentCrmMappings(storage)).toEqual(["salesforce"]);
+    const { mappings, waiting } = joinCrmMappings(storage, rows);
+    expect(mappings.salesforce).toEqual({ notes: "My__c" });
+    expect(mappings.zoho).toEqual({ notes: "Theirs" });
+    expect(waiting).toEqual(["salesforce"]);
+    // Sending failed, so the next visit tries again.
+    expect(joinCrmMappings(storage, rows).waiting).toEqual(["salesforce"]);
 
-    const send = vi.fn().mockResolvedValue(null);
-    const joined = await joinCrmMappings(storage, rows, send);
-    expect(send.mock.calls).toEqual([["salesforce", { notes: "My__c" }]]);
-    expect(joined.zoho).toEqual({ notes: "Theirs" });
+    // What was saved while it was on its way stays.
+    saveLocalCrmMappings(storage, { ...loadLocalCrmMappings(storage), hubspot: { notes: "Newer" } }, ["salesforce"]);
+    markCrmMappingSent(storage, "salesforce");
     expect(unsentCrmMappings(storage)).toEqual([]);
+    expect(loadLocalCrmMappings(storage)).toMatchObject({ salesforce: { notes: "My__c" }, hubspot: { notes: "Newer" } });
     // Reset on another device since: the default counts now.
-    expect((await joinCrmMappings(storage, rows, send)).salesforce.notes).toBe("Description");
-    expect(send).toHaveBeenCalledTimes(1);
+    expect(joinCrmMappings(storage, rows)).toMatchObject({ mappings: { salesforce: { notes: "Description" } }, waiting: [] });
   });
 
   it("detects duplicate targets, rejects unsafe keys, and skips blank target fields", () => {

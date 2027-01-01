@@ -181,9 +181,11 @@ function shorten(joined: string, maxChars: number): string {
   if (joined.length <= maxChars) return joined;
   const sliced = joined.slice(0, Math.max(0, maxChars - 3));
   const lastSpace = sliced.lastIndexOf(" ");
-  const boundary = lastSpace > maxChars * 0.6 ? sliced.slice(0, lastSpace) : sliced;
-  return `${boundary.replace(/[\s.,;|]+$/, "")}...`;
+  return withDots(lastSpace > maxChars * 0.6 ? sliced.slice(0, lastSpace) : sliced);
 }
+
+/** Without half an emoji at the end, which could not be put into a link. */
+const withDots = (cut: string) => `${cut.replace(/[\uD800-\uDBFF]$/, "").replace(/[\s.,;|]+$/, "")}...`;
 
 /**
  * Replaces `{{placeholder}}` tokens in a message template and tidies stray spaces or blank lines
@@ -223,7 +225,9 @@ export function renderMessageTemplate(
 }
 
 const SIGN_OFF =
-  /\n\n(?:(?:best|kind|warm|warmest|kindest) (?:regards|wishes)|regards|best|cheers|warmly|sincerely|yours \w+|many thanks|thank you|thanks(?: (?:and|&) regards)?)[,.!]?(?:\n|$)/i;
+  /\n\n(?:(?:best|kind|warm|warmest|kindest) (?:regards|wishes)|regards|best|cheers|warmly|sincerely|yours \w+|many thanks|thank you|thanks(?: (?:and|&) regards)?)[,.!]?(?=\n|$)/gi;
+/** More lines than this after it, and "Thank you!" was no sign-off but part of the text. */
+const MAX_SIGNATURE_LINES = 5;
 
 /**
  * Injects voice note context into a rendered draft if it isn't already present.
@@ -242,10 +246,10 @@ export function weaveVoiceContext(
 
   // Place before sign-off ("Best," / "Regards," / "Sincerely,") in email drafts when possible.
   if (channel === "email") {
-    const signOffMatch = SIGN_OFF.exec(draft.body);
-    if (signOffMatch && signOffMatch.index !== undefined) {
-      const before = draft.body.slice(0, signOffMatch.index).trimEnd();
-      const after = draft.body.slice(signOffMatch.index);
+    const signOff = [...draft.body.matchAll(SIGN_OFF)].at(-1);
+    const after = signOff ? draft.body.slice(signOff.index) : "";
+    if (signOff && after.trim().split("\n").length <= MAX_SIGNATURE_LINES + 1) {
+      const before = draft.body.slice(0, signOff.index).trimEnd();
       return {
         subject: draft.subject,
         body: `${before}\n\n${line}${after}`,
@@ -354,7 +358,7 @@ function formatShortSnippet(text: string, maxLen: number): string {
   if (clean.length <= maxLen) return /[.!?\u0964\u2026]$/.test(clean) ? clean : `${clean}.`;
   const cut = clean.slice(0, maxLen - 3);
   const space = cut.lastIndexOf(" ");
-  return `${(space > maxLen * 0.5 ? cut.slice(0, space) : cut).replace(/[\s.,;|]+$/, "")}...`;
+  return withDots(space > maxLen * 0.5 ? cut.slice(0, space) : cut);
 }
 
 /**

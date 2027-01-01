@@ -38,7 +38,8 @@ export function newVoiceNotes(text: string, label = ""): LeadVoiceNote[] {
   let rest = text.trim();
   while (rest.length > MAX_NOTE_LENGTH) {
     const space = rest.lastIndexOf(" ", MAX_NOTE_LENGTH);
-    const end = space > 0 ? space : MAX_NOTE_LENGTH;
+    const isInsideEmoji = /[\uD800-\uDBFF]/.test(rest[MAX_NOTE_LENGTH - 1]!);
+    const end = space > 0 ? space : MAX_NOTE_LENGTH - (isInsideEmoji ? 1 : 0);
     parts.push(rest.slice(0, end));
     rest = rest.slice(end).trim();
   }
