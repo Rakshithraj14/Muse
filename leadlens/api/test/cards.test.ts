@@ -193,6 +193,18 @@ describe("a visitor's details", () => {
     expect(JSON.stringify(api.db.sqlite.prepare("SELECT * FROM card_leads").all())).not.toContain("203.0.113");
   });
 
+  it("are limited per IPv6 network, as one visitor has all addresses of theirs", async () => {
+    const replies = await Promise.all(
+      Array.from({ length: 70 }, (_, i) => leave({ id: idOf(i) }, `2001:db8:1:2:${(i + 1).toString(16)}::1`)),
+    );
+    expect(replies.filter(({ status }) => status === 201)).toHaveLength(60);
+    expect((await leave({ id: idOf(100) }, "2001:db8:1:3::1")).status).toBe(201);
+    // IPv4 written as IPv6 is not one network.
+    for (let i = 1; i <= 61; i++) {
+      expect((await leave({ id: idOf(200 + i) }, `::ffff:198.51.100.${i}`)).status).toBe(201);
+    }
+  });
+
   it("are limited per card and day, whoever sends them", async () => {
     const insert = api.db.sqlite.prepare("INSERT INTO card_leads VALUES (?, ?, NULL, ?)");
     for (let i = 0; i < 500; i++) insert.run(owner.id, `old-${i}`, new Date().toISOString());

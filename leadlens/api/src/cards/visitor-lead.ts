@@ -1,5 +1,6 @@
 import type { z } from "@leadlens/shared/schemas";
 import type { cardLeadSchema } from "@leadlens/shared/schemas";
+import { parseIpv6 } from "../ai/website-fetch";
 import { HttpError } from "../http";
 import { leads } from "../routes/leads";
 import type { Env } from "../router";
@@ -26,7 +27,7 @@ interface Visit {
 export async function saveVisitorLead(env: Env, { ownerId, slug, address, input }: Visit): Promise<void> {
   // Not the visitor's id itself: it must not be able to hit a lead the owner already has.
   const id = (await keyedHash(env, `lead:${ownerId}:${input.id}`)).slice(0, 32);
-  await countVisit(env.DB, ownerId, id, address && (await keyedHash(env, `sender:${address}`)));
+  await countVisit(env.DB, ownerId, id, address && (await keyedHash(env, `sender:${networkOf(address)}`)));
 
   const now = new Date().toISOString();
   try {
@@ -48,6 +49,13 @@ export async function saveVisitorLead(env: Env, { ownerId, slug, address, input 
     if (error instanceof HttpError && [409, 410].includes(error.status)) return;
     throw error;
   }
+}
+
+/** A home or phone has a whole /64 of IPv6 addresses, and could send each form from a new one. */
+function networkOf(address: string): string {
+  const ipv6 = parseIpv6(address);
+  const isIpv4 = ipv6 === null || ipv6 >> 32n === 0xffffn;
+  return isIpv4 ? address : `${(ipv6 >> 64n).toString(16)}/64`;
 }
 
 /** Counting and adding are one statement, so parallel requests cannot go over the limits. */
