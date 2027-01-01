@@ -56,7 +56,10 @@ async function fillEverything(): Promise<string> {
   );
   run("INSERT INTO refunds VALUES ('rfnd_1', 'pay_1', 100, 'INR', ?)", AT);
   run("INSERT INTO company_profiles VALUES (?, 'Rao', 'Cloth', 'Shops', ?)", asha.id, AT);
-  run("INSERT INTO scans VALUES (?, 'scan1', '2026-12', 'done', ?, ?)", asha.id, AT, '{"contact":{"name":"Meera"}}');
+  run(
+    "INSERT INTO scans (user_id, id, period, status, started_at, result) VALUES (?, 'scan1', '2026-12', 'done', ?, ?)",
+    asha.id, AT, '{"contact":{"name":"Meera"}}',
+  );
   run("INSERT INTO ocr_scans VALUES (?, 'ocr1', '2026-12', ?)", asha.id, AT);
   run("INSERT INTO company_profile_lookups VALUES ('look1', ?, ?)", asha.id, AT);
   run(
@@ -131,7 +134,7 @@ describe("GET /account/export", () => {
 
   it("works for an empty account, and passes on a result that is not JSON", async () => {
     expect((await ravi.send("GET", "/account/export")).body).toMatchObject({ leads: [], payments: [], visitingCard: [] });
-    run("INSERT INTO scans VALUES (?, 's', '2026-12', 'done', ?, '{cut')", ravi.id, AT);
+    run("INSERT INTO scans (user_id, id, period, status, started_at, result) VALUES (?, 's', '2026-12', 'done', ?, '{cut')", ravi.id, AT);
     expect((await ravi.send("GET", "/account/export")).body.aiScans[0].result).toBe("{cut");
   });
 

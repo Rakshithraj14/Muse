@@ -20,7 +20,7 @@ export const scanRoutes: Route[] = [
   {
     method: "GET",
     path: "/ai/quota",
-    handler: signedIn(async ({ env }, user) => json({ quota: await getScanQuota(env.DB, user.id) })),
+    handler: signedIn(async ({ env }, user) => json({ quota: await getScanQuota(env, user.id) })),
   },
   {
     method: "POST",

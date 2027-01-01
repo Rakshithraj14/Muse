@@ -20,7 +20,7 @@ export async function scanCard(
     throw new HttpError(503, "ai_unavailable", `AI review is not available. ${FALLBACK}`);
   }
   const profile = await findProfile(env.DB, user.id);
-  const reservation = await reserveScan(env.DB, user.id, id);
+  const reservation = await reserveScan(env, user.id, id);
   if (reservation.kind === "limit") throw limitReached(reservation.quota);
   if (reservation.kind === "pending") {
     throw new HttpError(409, "scan_running", "This card is already being read.", {}, { "Retry-After": "3" });

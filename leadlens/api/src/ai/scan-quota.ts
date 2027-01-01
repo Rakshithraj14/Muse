@@ -1,5 +1,6 @@
 import type { LeadScore, ScanQuota } from "@leadlens/shared";
-import { planAt, startOfNextMonth } from "../billing/entitlement";
+import { planAt, startOfNextMonth, teamRuns } from "../billing/entitlement";
+import type { Env } from "../router";
 import type { CardReading } from "./answer";
 
 export interface StoredLeadScore {
@@ -17,8 +18,14 @@ export function isStoredLeadScore(value: StoredScanResult): value is StoredLeadS
 /** Longer than a scan can take. A pending scan older than this was cut off. */
 const PENDING_MS = 90_000;
 
+export interface AiPool {
+  poolUserId: string;
+  shared: boolean;
+  teamName?: string;
+}
+
 export type Reservation =
-  | { kind: "reserved"; quota: ScanQuota; startedAt: string }
+  | { kind: "reserved"; quota: ScanQuota; startedAt: string; poolUserId: string }
   | { kind: "done"; quota: ScanQuota; reading: StoredScanResult }
   | { kind: "pending" }
   | { kind: "limit"; quota: ScanQuota };
@@ -26,49 +33,131 @@ export type Reservation =
 interface StateRow {
   used: number;
   quota: number;
+  pool_valid: number;
   status: string | null;
   started_at: string | null;
   result: string | null;
 }
 
-/** ?1 user, ?2 scan, ?3 month, ?4 now, ?5 start of the oldest scan that can still be running. */
-const USED = `(SELECT COUNT(*) FROM scans WHERE user_id = ?1 AND period = ?3
+/** Counts every active/done scan charged to ?6 in period ?3. */
+const USED = `(SELECT COUNT(*) FROM scans WHERE COALESCE(pool_user_id, user_id) = ?6 AND period = ?3
   AND (status = 'done' OR (status = 'pending' AND started_at > ?5)))`;
-const LIMIT = `(SELECT scans_per_month FROM plans WHERE id = ${planAt("?4")})`;
+/** Monthly scan limit of pool owner ?6 at time ?4. */
+const LIMIT = `(SELECT scans_per_month FROM plans WHERE id = ${planAt("?4", "?6")})`;
+/** True when ?6 is the caller ?1, or ?1 belongs to a running team owned by ?6 (with workspaces enabled). */
+const POOL_VALID = `(?6 = ?1 OR (
+  ?7 = 1 AND EXISTS (
+    SELECT 1 FROM workspace_members m
+    JOIN workspaces w ON w.id = m.workspace_id
+    WHERE m.user_id = ?1 AND w.owner_id = ?6 AND ${teamRuns("w.id", "?4")}
+  )
+))`;
 
 /**
- * Takes one scan from the month's quota. Counting and adding are one statement, so parallel
- * requests cannot go over the limit. The same id never takes two.
+ * Picks which monthly AI quota pool pays for `userId`:
+ * - Their own pool if their plan includes AI scans (`scans_per_month > 0`).
+ * - Otherwise, when workspaces are enabled, the running team owner's pool with the most scans left.
+ * - Otherwise, their own free pool (limit 0).
  */
-export async function reserveScan(db: D1Database, userId: string, id: string): Promise<Reservation> {
+export async function resolveAiPool(env: Env, userId: string, now: Date = new Date()): Promise<AiPool> {
+  const startedAt = now.toISOString();
+  const ownLimit = await env.DB.prepare(
+    `SELECT (SELECT scans_per_month FROM plans WHERE id = ${planAt("?2", "?1")}) AS quota`,
+  )
+    .bind(userId, startedAt)
+    .first<{ quota: number }>();
+
+  if ((ownLimit?.quota ?? 0) > 0 || env.WORKSPACES_ENABLED !== "true") {
+    return { poolUserId: userId, shared: false };
+  }
+
+  const period = startedAt.slice(0, 7);
+  const oldest = new Date(now.getTime() - PENDING_MS).toISOString();
+  const team = await env.DB.prepare(
+    `SELECT w.owner_id AS ownerId, w.name AS teamName,
+       (SELECT scans_per_month FROM plans WHERE id = ${planAt("?2", "w.owner_id")}) AS quota,
+       (SELECT COUNT(*) FROM scans s
+        WHERE COALESCE(s.pool_user_id, s.user_id) = w.owner_id AND s.period = ?3
+          AND (s.status = 'done' OR (s.status = 'pending' AND s.started_at > ?4))) AS used
+     FROM workspace_members m
+     JOIN workspaces w ON w.id = m.workspace_id
+     WHERE m.user_id = ?1 AND w.owner_id != ?1 AND ${teamRuns("w.id", "?2")}
+     ORDER BY (quota - used) DESC, m.joined_at ASC, w.id ASC
+     LIMIT 1`,
+  )
+    .bind(userId, startedAt, period, oldest)
+    .first<{ ownerId: string; teamName: string; quota: number; used: number }>();
+
+  if (team && team.quota > 0) {
+    return { poolUserId: team.ownerId, shared: true, teamName: team.teamName };
+  }
+  return { poolUserId: userId, shared: false };
+}
+
+function toQuota(used: number, limit: number, now: Date, pool: AiPool): ScanQuota {
+  return {
+    used,
+    limit,
+    resetsAt: startOfNextMonth(now),
+    ...(pool.shared ? { shared: true, ...(pool.teamName ? { teamName: pool.teamName } : {}) } : {}),
+  };
+}
+
+/**
+ * Takes one scan from the active quota pool (the user's own, or their running team owner's).
+ * Counting, membership verification, and adding happen in one statement so parallel requests
+ * cannot go over the limit and a revoked member or lapsed owner plan blocks immediately.
+ * The same scan id for the same user never takes two.
+ */
+export async function reserveScan(env: Env, userId: string, id: string): Promise<Reservation> {
   const now = new Date();
+  const pool = await resolveAiPool(env, userId, now);
   const startedAt = now.toISOString();
   const oldest = new Date(now.getTime() - PENDING_MS).toISOString();
-  const values = [userId, id, startedAt.slice(0, 7), startedAt, oldest];
-  const [added, state] = await db.batch<StateRow>([
-    db
-      .prepare(
-        `INSERT INTO scans (user_id, id, period, status, started_at)
-         SELECT ?1, ?2, ?3, 'pending', ?4 WHERE ${USED} < ${LIMIT}
-         ON CONFLICT (user_id, id) DO UPDATE
-           SET period = excluded.period, status = 'pending', started_at = excluded.started_at
-           WHERE scans.status = 'failed' OR (scans.status = 'pending' AND scans.started_at <= ?5)
-         RETURNING id`,
-      )
-      .bind(...values),
-    db
-      .prepare(
-        `SELECT ${USED} AS used, ${LIMIT} AS quota, scan.status, scan.started_at, scan.result
-         FROM (SELECT 1) LEFT JOIN scans scan ON scan.user_id = ?1 AND scan.id = ?2`,
-      )
-      .bind(...values),
+  const wsEnabled = env.WORKSPACES_ENABLED === "true" ? 1 : 0;
+  const values = [userId, id, startedAt.slice(0, 7), startedAt, oldest, pool.poolUserId, wsEnabled];
+
+  const [added, state] = await env.DB.batch<StateRow>([
+    dbPrepareInsert(env.DB, values),
+    env.DB.prepare(
+      `SELECT ${USED} AS used, ${LIMIT} AS quota, ${POOL_VALID} AS pool_valid,
+              scan.status, scan.started_at, scan.result
+       FROM (SELECT 1) LEFT JOIN scans scan ON scan.user_id = ?1 AND scan.id = ?2`,
+    ).bind(...values),
   ]);
   const row = state!.results[0]!;
-  const quota = { used: row.used, limit: row.quota, resetsAt: startOfNextMonth(now) };
-  if (added!.results.length > 0) return { kind: "reserved", quota, startedAt };
-  if (row.status === "done") return { kind: "done", quota, reading: JSON.parse(row.result!) as StoredScanResult };
+  if (added!.results.length > 0) {
+    return { kind: "reserved", quota: toQuota(row.used, row.quota, now, pool), startedAt, poolUserId: pool.poolUserId };
+  }
+  if (row.status === "done") {
+    return {
+      kind: "done",
+      quota: toQuota(row.used, row.quota, now, pool),
+      reading: JSON.parse(row.result!) as StoredScanResult,
+    };
+  }
   if (row.status === "pending" && row.started_at! > oldest) return { kind: "pending" };
-  return { kind: "limit", quota };
+  if (row.pool_valid === 0) {
+    return { kind: "limit", quota: { used: 0, limit: 0, resetsAt: startOfNextMonth(now) } };
+  }
+  return { kind: "limit", quota: toQuota(row.used, row.quota, now, pool) };
+}
+
+function dbPrepareInsert(db: D1Database, values: Array<string | number>): D1PreparedStatement {
+  return db
+    .prepare(
+      `INSERT INTO scans (user_id, id, period, status, started_at, pool_user_id)
+       SELECT ?1, ?2, ?3, 'pending', ?4, ?6
+       WHERE ${USED} < ${LIMIT} AND ${POOL_VALID}
+       ON CONFLICT (user_id, id) DO UPDATE
+         SET period = excluded.period,
+             status = 'pending',
+             started_at = excluded.started_at,
+             pool_user_id = excluded.pool_user_id
+         WHERE scans.status = 'failed' OR (scans.status = 'pending' AND scans.started_at <= ?5)
+       RETURNING id`,
+    )
+    .bind(...values);
 }
 
 /**
@@ -91,18 +180,18 @@ export async function settleScan(
     .run();
 }
 
-/** Current calendar month's AI scan usage without reserving a scan. */
-export async function getScanQuota(db: D1Database, userId: string): Promise<ScanQuota> {
+/** Current calendar month's AI scan usage for the user's active pool without reserving a scan. */
+export async function getScanQuota(env: Env, userId: string): Promise<ScanQuota> {
   const now = new Date();
+  const pool = await resolveAiPool(env, userId, now);
   const startedAt = now.toISOString();
   const oldest = new Date(now.getTime() - PENDING_MS).toISOString();
-  const row = await db
-    .prepare(
-      `SELECT (SELECT COUNT(*) FROM scans WHERE user_id = ?1 AND period = ?2
-         AND (status = 'done' OR (status = 'pending' AND started_at > ?4))) AS used,
-       (SELECT scans_per_month FROM plans WHERE id = ${planAt("?3")}) AS quota`,
-    )
-    .bind(userId, startedAt.slice(0, 7), startedAt, oldest)
+  const row = await env.DB.prepare(
+    `SELECT (SELECT COUNT(*) FROM scans WHERE COALESCE(pool_user_id, user_id) = ?1 AND period = ?2
+       AND (status = 'done' OR (status = 'pending' AND started_at > ?4))) AS used,
+     (SELECT scans_per_month FROM plans WHERE id = ${planAt("?3", "?1")}) AS quota`,
+  )
+    .bind(pool.poolUserId, startedAt.slice(0, 7), startedAt, oldest)
     .first<{ used: number; quota: number }>();
-  return { used: row?.used ?? 0, limit: row?.quota ?? 0, resetsAt: startOfNextMonth(now) };
+  return toQuota(row?.used ?? 0, row?.quota ?? 0, now, pool);
 }

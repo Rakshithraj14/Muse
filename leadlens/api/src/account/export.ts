@@ -52,11 +52,11 @@ export async function exportAccount(db: D1Database, userId: string): Promise<Row
   };
 }
 
-/** Names as the app writes them, without the owner, who is the same in every row. */
+/** Names as the app writes them, without the owner or pool owner ids. */
 function readable(row: Row): Row {
   return Object.fromEntries(
     Object.entries(row)
-      .filter(([column]) => column !== "user_id")
+      .filter(([column]) => column !== "user_id" && column !== "pool_user_id")
       .map(([column, value]) => [
         column.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase()),
         JSON_COLUMNS.has(column) && typeof value === "string" ? parsed(value) : value,

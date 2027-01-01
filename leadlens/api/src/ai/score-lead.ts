@@ -31,7 +31,7 @@ export async function scoreLead(
   user: User,
   input: { id?: string } & ContactFields,
 ): Promise<AiScoreLead> {
-  const quota = await getScanQuota(env.DB, user.id);
+  const quota = await getScanQuota(env, user.id);
   if (quota.limit === 0) throw limitReached(quota);
 
   const profile = await findProfile(env.DB, user.id);
@@ -50,7 +50,7 @@ export async function scoreLead(
   }
 
   const id = input.id ?? newScanId();
-  const reservation = await reserveScan(env.DB, user.id, id);
+  const reservation = await reserveScan(env, user.id, id);
   if (reservation.kind === "limit") throw limitReached(reservation.quota);
   if (reservation.kind === "pending") {
     throw new HttpError(409, "scan_running", "This lead is already being scored.", {}, { "Retry-After": "3" });

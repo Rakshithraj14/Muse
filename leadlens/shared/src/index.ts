@@ -64,9 +64,9 @@ export interface PlanInfo {
 
 /** What the user may do right now. */
 export interface Entitlements {
-  /** The user's own plan. AI goes by this one alone. */
+  /** The user's own plan. */
   plan: Plan;
-  /** In a team whose owner has the Team plan. Lifts the limits of Free, except for AI. */
+  /** In a team whose owner has the Team plan. Lifts Free limits and shares the owner's AI quota pool. */
   hasTeamAccess: boolean;
   /** Photos read on the device this calendar month (UTC). A limit of null means no limit. */
   ocr: { used: number; limit: number | null; resetsAt: IsoDateTime };
@@ -167,6 +167,10 @@ export interface ScanQuota {
   used: number;
   limit: number;
   resetsAt: IsoDateTime;
+  /** True when the quota comes from a running team owner's shared pool. */
+  shared?: boolean;
+  /** Name of the team supplying the shared pool, when `shared` is true. */
+  teamName?: string;
 }
 
 export interface LeadScore {

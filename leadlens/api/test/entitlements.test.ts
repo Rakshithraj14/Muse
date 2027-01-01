@@ -140,11 +140,18 @@ describe("a member of a running team", () => {
     await user.send("POST", `/workspaces/${ws}/join`);
   });
 
-  it("scans without a limit and writes mail, but has no AI of their own", async () => {
+  it("scans without a limit, writes mail, and shares the owner's AI quota pool", async () => {
     expect(await read()).toMatchObject({ plan: "free", hasTeamAccess: true, ocr: { limit: null } });
     await use(11);
     expect((await user.send("POST", `/leads/${idOf(1)}/sequence`)).status).toBe(201);
-    expect((await user.send("POST", "/ai/score-lead", { name: "Meera" })).body.error.code).toBe("plan_required");
+    // Shares the owner's Team AI quota pool instead of returning plan_required.
+    expect((await user.send("GET", "/ai/quota")).body.quota).toMatchObject({
+      used: 0,
+      limit: 1000,
+      shared: true,
+      teamName: "Expo",
+    });
+    expect((await user.send("POST", "/ai/score-lead", { name: "Meera" })).body.error.code).toBe("profile_required");
   });
 
   it("is back on the free plan as soon as the owner's Team plan ends", async () => {

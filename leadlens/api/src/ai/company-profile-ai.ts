@@ -49,7 +49,7 @@ export async function fetchCompanyProfile(
   company: string,
   website?: string,
 ): Promise<{ draft: CompanyProfileDraft; quota: ScanQuota }> {
-  const quota = await getScanQuota(env.DB, user.id);
+  const quota = await getScanQuota(env, user.id);
   if (quota.limit === 0) {
     throw new HttpError(
       402,
