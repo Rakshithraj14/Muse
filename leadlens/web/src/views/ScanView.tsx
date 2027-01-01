@@ -15,6 +15,7 @@ import {
   getCachedAccount,
   setAccountCache,
 } from "../core/account-cache";
+import { CardReview } from "../core/card-review";
 import { likelyEventId } from "../core/events";
 import {
   changedFields,
@@ -24,7 +25,6 @@ import {
   type LeadFields,
 } from "../core/lead-fields";
 import { getLeadScore } from "../core/lead-score";
-import { createId } from "../core/local-list";
 import { dataUrlToBase64 } from "../core/photo-upload";
 import { fillBlanks, parseQrText, type QrContact } from "../core/qr-contact";
 import type { CardReading } from "../core/read-card";
@@ -87,7 +87,7 @@ export function ScanView() {
   const [aiPatch, setAiPatch] = useState<{ version: number; contact: ContactFields; pitch?: string } | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
   const [aiError, setAiError] = useState("");
-  const aiScanIdRef = useRef<string | null>(null);
+  const [aiReview] = useState(() => new CardReview());
   const aiPatchVersionRef = useRef(0);
 
   useEffect(() => {
@@ -125,26 +125,39 @@ export function ScanView() {
       setAiError("Could not prepare this image for AI review.");
       return;
     }
-    const scanId = (aiScanIdRef.current ??= createId());
     setAiBusy(true);
     setAiError("");
-    try {
-      const result = await sync.getApi().aiScan(currentToken, scanId, encoded);
-      if (sync.getToken() !== currentToken) return;
-      setAccountCache(currentKey, "quota", result.quota);
-      setAiResult(result);
-      setQuota(result.quota);
-      aiPatchVersionRef.current += 1;
-      setAiPatch({
-        version: aiPatchVersionRef.current,
-        contact: result.contact,
-        pitch: result.score?.pitch,
-      });
-    } catch (error) {
-      setAiError(error instanceof ApiError ? error.message : "AI review could not be reached. Your OCR fields are still safe.");
-    } finally {
-      setAiBusy(false);
+    const outcome = await aiReview.run((id) => sync!.getApi().aiScan(currentToken, id, encoded));
+    if ("result" in outcome && sync.getToken() === currentToken) {
+      setAccountCache(currentKey, "quota", outcome.result.quota);
+      setQuota(outcome.result.quota);
     }
+    // The user went on to another card, whose form must not get this one's details.
+    if (!outcome.isCurrent) return;
+    setAiBusy(false);
+    if ("error" in outcome) {
+      const { error } = outcome;
+      setAiError(error instanceof ApiError ? error.message : "AI review could not be reached. Your OCR fields are still safe.");
+      return;
+    }
+    if (sync.getToken() !== currentToken) return;
+    const { result } = outcome;
+    setAiResult(result);
+    aiPatchVersionRef.current += 1;
+    setAiPatch({
+      version: aiPatchVersionRef.current,
+      contact: result.contact,
+      pitch: result.score?.pitch,
+    });
+  }
+
+  /** Also forgets a review that is still running, as its card is leaving the screen. */
+  function leaveAiReview() {
+    aiReview.leave();
+    setAiResult(null);
+    setAiPatch(null);
+    setAiError("");
+    setAiBusy(false);
   }
 
   function openCamera() {
@@ -161,10 +174,7 @@ export function ScanView() {
     setStatus("");
     setPickerError("");
     setCameraOpen(false);
-    setAiResult(null);
-    setAiPatch(null);
-    setAiError("");
-    aiScanIdRef.current = null;
+    leaveAiReview();
     setPhoto(next);
     setAdjustable(next.card ? null : next);
   }
@@ -183,10 +193,7 @@ export function ScanView() {
       setInterrupted({ draft: { ...draft, ...edits }, photo, adjustable });
       setDraft(null);
     }
-    setAiResult(null);
-    setAiPatch(null);
-    setAiError("");
-    aiScanIdRef.current = null;
+    leaveAiReview();
     setPhoto(next);
   }
 
@@ -223,10 +230,7 @@ export function ScanView() {
     setDraft(null);
     setTyped({});
     setFromScan(false);
-    setAiResult(null);
-    setAiPatch(null);
-    setAiError("");
-    aiScanIdRef.current = null;
+    leaveAiReview();
     // Going back to the photo would read it again.
     leavePhoto();
   }
