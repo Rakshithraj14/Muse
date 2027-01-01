@@ -1,6 +1,5 @@
 import type { AnalyticsSummary } from "@leadlens/shared";
 import { useEffect, useState } from "react";
-import { CrmMappingPanel } from "../components/CrmMappingPanel";
 import { Icon } from "../components/Icon";
 import { SectionTabs } from "../components/SectionTabs";
 import {
@@ -13,6 +12,7 @@ import {
 import { computeLocalAnalytics } from "../core/analytics";
 import { leadsForEvent } from "../core/csv";
 import { STATUS_LABELS, STATUSES } from "../core/lead-status";
+import { formatDueDate } from "../core/reminders";
 import { ApiError } from "../core/sync/api-client";
 import { downloadCsv, downloadEventCsv, useEvents, useLeads } from "../leads";
 import { useReminders } from "../reminders";
@@ -77,9 +77,12 @@ export function AnalyticsView() {
     return () => {
       active = false;
     };
-  }, [user?.id, token, cacheKey, leads.length, reminders.length]);
+  }, [user?.id, token, cacheKey, account?.lastSyncedAt]);
 
-  const stats = statsSource === "cloud" && serverStats ? serverStats : localStats;
+  // An API from before these widgets does not count ratings yet.
+  const cloudStats = statsSource === "cloud" && serverStats?.byRating ? serverStats : null;
+  // Reminders never leave this device, and only it knows which day it is for the user.
+  const stats = cloudStats ? { ...cloudStats, remindersDue: localStats.remindersDue } : localStats;
   const maxDay = Math.max(1, ...stats.scansPerDay.map((d) => d.count));
   const ratingTotal =
     stats.byRating.hot + stats.byRating.warm + stats.byRating.cold + stats.byRating.unrated;
@@ -101,9 +104,9 @@ export function AnalyticsView() {
           <span className="chip border-hairline bg-panel text-muted">
             <span
               aria-hidden="true"
-              className={`size-2 rounded-full ${statsSource === "cloud" ? "bg-accent" : "bg-success"}`}
+              className={`size-2 rounded-full ${cloudStats ? "bg-accent" : "bg-success"}`}
             />
-            {statsSource === "cloud" ? "Synced account" : "On this device"}
+            {cloudStats ? "Synced account" : "On this device"}
           </span>
         </div>
       </div>
@@ -328,7 +331,7 @@ export function AnalyticsView() {
                       </div>
                       {(item.date || item.location) && (
                         <p className="text-[0.75rem] font-medium text-muted">
-                          {[item.date, item.location].filter(Boolean).join(" · ")}
+                          {[item.date && formatDueDate(item.date), item.location].filter(Boolean).join(" · ")}
                         </p>
                       )}
                     </a>
@@ -483,9 +486,6 @@ export function AnalyticsView() {
           </div>
         </section>
       )}
-
-      {/* CRM adapters (Salesforce, Pipedrive, HubSpot, Zoho, Sheets) + field mapping */}
-      <CrmMappingPanel leads={leads} events={events} />
     </div>
   );
 }
