@@ -1,9 +1,21 @@
 import type { Lead } from "@leadlens/shared";
 import { dialNumber, whatsappNumber } from "./phone";
 
+const HONORIFIC = /^(?:dr|mr|mrs|ms|miss|prof|er|adv|shri|smt)\b\.?\s+/i;
+
+/** "MN" for "Dr. Meera Lakshmi Nair". Empty for a name without letters. */
+export function personInitials(name: string): string {
+  const letters = name
+    .trim()
+    .replace(HONORIFIC, "")
+    .split(/[\s.]+/)
+    .flatMap((word) => /[\p{L}\p{N}]/u.exec(word) ?? []);
+  return [...new Set([0, letters.length - 1])].map((index) => letters[index] ?? "").join("").toUpperCase();
+}
+
 /** The name to greet someone by: "Meera" for "Dr. Meera Nair", "A. Kumar" for "A. Kumar". */
 export function greetingName(name: string): string {
-  const plain = name.trim().replace(/^(?:dr|mr|mrs|ms|miss|prof|er|adv|shri|smt)\b\.?\s+/i, "");
+  const plain = name.trim().replace(HONORIFIC, "");
   const first = plain.split(/\s+/)[0] ?? "";
   return first.replace(/\./g, "").length > 1 ? first : plain;
 }

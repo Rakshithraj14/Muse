@@ -1,4 +1,5 @@
 import type { Card, HideableField, PublicCard } from "@leadlens/shared";
+import { toPublicCard } from "@leadlens/shared/public-card";
 import { HttpError } from "../http";
 
 const TEXT_FIELDS = ["name", "title", "company", "phone", "email", "website", "location", "bio"] as const;
@@ -61,9 +62,7 @@ export async function findPublicCard(
     .bind(slug.toLowerCase())
     .first<CardRow>();
   if (!row) return null;
-  const { hiddenFields, visibility, ...shown } = toCard(row);
-  for (const field of hiddenFields) shown[field] = "";
-  return { ownerId: row.user_id, card: { ...shown, isListed: visibility === "public" } };
+  return { ownerId: row.user_id, card: toPublicCard(toCard(row)) };
 }
 
 function toCard(row: CardRow): Card {

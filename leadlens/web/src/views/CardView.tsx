@@ -1,14 +1,12 @@
 import type { PublicCard } from "@leadlens/shared";
 import { useEffect, useState, type ReactNode } from "react";
+import { CardProfile } from "../components/CardProfile";
 import { CardLeadForm } from "../components/CardLeadForm";
-import { EmailAction } from "../components/EmailAction";
-import { Icon, type IconName } from "../components/Icon";
+import { Icon } from "../components/Icon";
 import { Logo } from "../components/Logo";
 import { ShareBar } from "../components/ShareBar";
-import { VisitingCard } from "../components/VisitingCard";
-import { WebsiteLink } from "../components/WebsiteLink";
 import { cardUrl } from "../core/card-link";
-import { contactLinks, greetingName, introMessage, introSubject, websiteUrl } from "../core/lead-actions";
+import { greetingName } from "../core/lead-actions";
 import { cardShareMessage } from "../core/social";
 import { ApiClient, ApiError } from "../core/sync/api-client";
 import { readApiUrl } from "../core/sync/config";
@@ -132,8 +130,7 @@ function CardDetails({ card }: { card: PublicCard }) {
       }
     >
       <div className="fade min-w-0 space-y-5 lg:sticky lg:top-12">
-        <VisitingCard card={card} url={url} />
-        <div className="space-y-3">
+        <CardProfile card={card} url={url}>
           <button type="button" className="btn btn-primary min-h-14 w-full text-[1.0625rem]" onClick={saveContact}>
             <Icon name={isSaved ? "check" : "userPlus"} className="size-5" strokeWidth={2.2} />
             {isSaved ? "Contact file saved" : "Save contact"}
@@ -143,91 +140,20 @@ function CardDetails({ card }: { card: PublicCard }) {
               Open the downloaded file to add {owner} to your contacts.
             </p>
           )}
-          <div className="panel space-y-2.5 p-4">
-            <p className="text-[0.75rem] font-bold tracking-[0.04em] text-muted uppercase">
-              Share this card
-            </p>
-            <ShareBar
-              title={cardTitle}
-              message={cardShareMessage({ name: card.name, company: card.company })}
-              url={url}
-              compact
-              ariaLabel="Share visiting card"
-            />
-          </div>
-        </div>
-        {card.bio && <p className="px-1 text-[1.0625rem] leading-relaxed whitespace-pre-line wrap-anywhere">{card.bio}</p>}
-        <ContactList card={card} />
+        </CardProfile>
+        <section aria-label="Share this card" className="space-y-2.5">
+          <h2 className="px-1 text-[0.9375rem]">Share this card</h2>
+          <ShareBar
+            title={cardTitle}
+            message={cardShareMessage({ name: card.name, company: card.company })}
+            url={url}
+            compact
+            ariaLabel="Share visiting card"
+          />
+        </section>
       </div>
       {card.leadForm && api && <CardLeadForm api={api} slug={card.slug} owner={owner} />}
     </div>
-  );
-}
-
-function ContactList({ card }: { card: PublicCard }) {
-  const links = contactLinks(card);
-  const map = card.location && `https://www.google.com/maps/search/?${new URLSearchParams({ api: "1", query: card.location })}`;
-  const rows: Array<{ icon: IconName; label: string; text: string; href: string | null }> = [
-    { icon: "phone", label: "Call", text: card.phone, href: links.call },
-    { icon: "mail", label: "Email", text: card.email, href: links.email },
-    { icon: "globe", label: "Website", text: card.website.replace(/^https?:\/\/|\/$/gi, ""), href: websiteUrl(card.website) },
-    { icon: "mapPin", label: "Map", text: card.location, href: map },
-  ];
-  const shown = rows.filter(({ text }) => text);
-  if (shown.length === 0) return null;
-
-  return (
-    <ul className="divide-y divide-hairline overflow-hidden rounded-[26px] border border-hairline bg-panel">
-      {shown.map(({ icon, label, text, href }) => (
-        <li key={label} className="flex items-center">
-          {icon === "mail" ? (
-            <EmailAction
-              draft={{
-                to: card.email,
-                subject: introSubject(),
-                body: introMessage(card.name),
-              }}
-              className="flex min-h-15 min-w-0 flex-1 cursor-pointer items-center gap-3.5 py-3 pr-3 pl-5 text-left -outline-offset-3 transition-colors hover:bg-panel-subtle"
-            >
-              <Icon name={icon} className="size-5 text-accent-text" strokeWidth={2} />
-              <span className="sr-only">{label}: </span>
-              <span className="min-w-0 font-semibold text-text wrap-anywhere">{text}</span>
-            </EmailAction>
-          ) : icon === "globe" && href ? (
-            <WebsiteLink
-              website={card.website}
-              company={card.company}
-              className="flex min-h-15 min-w-0 flex-1 items-center gap-3.5 py-3 pr-3 pl-5 -outline-offset-3 transition-colors hover:bg-panel-subtle"
-            >
-              <Icon name={icon} className="size-5 text-accent-text" strokeWidth={2} />
-              <span className="sr-only">{label}: </span>
-              <span className="min-w-0 font-semibold text-text wrap-anywhere">{text}</span>
-            </WebsiteLink>
-          ) : (
-            <a
-              href={href ?? undefined}
-              {...(/^https/.test(href ?? "") && { target: "_blank", rel: "noreferrer" })}
-              className="flex min-h-15 min-w-0 flex-1 items-center gap-3.5 py-3 pr-3 pl-5 -outline-offset-3 transition-colors hover:bg-panel-subtle"
-            >
-              <Icon name={icon} className="size-5 text-accent-text" strokeWidth={2} />
-              <span className="sr-only">{label}: </span>
-              <span className="min-w-0 font-semibold text-text wrap-anywhere">{text}</span>
-            </a>
-          )}
-          {icon === "phone" && links.whatsapp && (
-            <a
-              href={`https://wa.me/${new URL(links.whatsapp).pathname.slice(1)}`}
-              target="_blank"
-              rel="noreferrer"
-              className="btn mr-3 min-h-11 px-3.5 text-[0.875rem]"
-            >
-              <Icon name="message" className="size-4.5 max-sm:hidden" strokeWidth={2} />
-              WhatsApp
-            </a>
-          )}
-        </li>
-      ))}
-    </ul>
   );
 }
 
@@ -235,7 +161,7 @@ function Loading() {
   return (
     <div role="status" className="mx-auto max-w-[34rem] space-y-5">
       <span className="sr-only">Loading the card</span>
-      <div className="h-[max(13.5rem,52vw)] animate-pulse rounded-[26px] bg-pill sm:h-70" />
+      <div className="aspect-[1.3] animate-pulse rounded-[26px] bg-pill sm:aspect-[1.72]" />
       <div className="h-14 animate-pulse rounded-full bg-pill" />
     </div>
   );

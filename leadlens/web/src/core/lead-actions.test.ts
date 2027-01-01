@@ -1,6 +1,6 @@
 import type { Lead } from "@leadlens/shared";
 import { describe, expect, it } from "vitest";
-import { contactLinks, introMessage, introSubject, websiteUrl } from "./lead-actions";
+import { contactLinks, introMessage, introSubject, personInitials, websiteUrl } from "./lead-actions";
 
 const lead = { name: "Dr. Meera Nair", phone: "98450 12345", email: "meera@northline.example" } as Lead;
 
@@ -87,4 +87,16 @@ describe("contactLinks", () => {
     expect(contactLinks({ ...lead, phone: "", email: "" })).toEqual({ whatsapp: null, call: null, email: null });
     expect(contactLinks({ ...lead, phone: "(415) 555-0100" }).whatsapp).toBeNull();
   });
+});
+
+describe("personInitials", () => {
+  it.each([
+    ["Dr. Meera Lakshmi Nair", "MN"],
+    ["A. Kumar", "AK"],
+    ["madonna", "M"],
+    ["(Asha) Rao", "AR"],
+    ["मीरा नायर", "मन"],
+    ["***", ""],
+    ["", ""],
+  ])("turns %j into %j", (name, initials) => expect(personInitials(name)).toBe(initials));
 });

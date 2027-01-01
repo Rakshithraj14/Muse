@@ -1,0 +1,73 @@
+import type { PublicCard } from "@leadlens/shared";
+import type { ReactNode } from "react";
+import { contactLinks, introMessage, introSubject } from "../core/lead-actions";
+import { EmailAction } from "./EmailAction";
+import { Icon } from "./Icon";
+import { SocialIcon } from "./SocialIcon";
+import { VisitingCard } from "./VisitingCard";
+import { WebsiteLink } from "./WebsiteLink";
+
+interface CardProfileProps {
+  card: PublicCard;
+  /** Where its QR code leads, or null while the card is not online. */
+  url: string | null;
+  /** The name is the title of the public page, but not of the owner's settings. */
+  nameAs?: "h1" | "p";
+  /** Goes right below the card. */
+  children?: ReactNode;
+}
+
+/** The card with everything on it. The public page and the owner's preview both show exactly this. */
+export function CardProfile({ card, url, nameAs, children }: CardProfileProps) {
+  return (
+    <div className="min-w-0 space-y-4">
+      <VisitingCard card={card} url={url} nameAs={nameAs} />
+      {children}
+      <ContactTiles card={card} />
+      {card.bio && (
+        <p className="px-1 pt-1 text-[1.0625rem] leading-relaxed whitespace-pre-line wrap-anywhere">{card.bio}</p>
+      )}
+    </div>
+  );
+}
+
+function ContactTiles({ card }: { card: PublicCard }) {
+  const { call, whatsapp } = contactLinks(card);
+  const map =
+    card.location && `https://www.google.com/maps/search/?${new URLSearchParams({ api: "1", query: card.location })}`;
+  const external = { target: "_blank", rel: "noopener noreferrer" };
+  return (
+    <div role="group" aria-label={`Contact ${card.name}`} className="flex flex-wrap gap-1.5 *:min-w-[3.6rem] *:max-[380px]:text-[0.6875rem] empty:hidden sm:gap-2">
+      {call && (
+        <a href={call} className="action-tile">
+          <Icon name="phone" className="size-5" strokeWidth={2} />
+          Call
+        </a>
+      )}
+      {whatsapp && (
+        // Without the usual message, which is written for someone the user has met.
+        <a href={`https://wa.me${new URL(whatsapp).pathname}`} {...external} className="action-tile">
+          <SocialIcon platform="whatsapp" className="size-5" />
+          WhatsApp
+        </a>
+      )}
+      <EmailAction
+        draft={{ to: card.email, subject: introSubject(), body: introMessage(card.name) }}
+        className="action-tile"
+      >
+        <Icon name="mail" className="size-5" strokeWidth={2} />
+        Email
+      </EmailAction>
+      <WebsiteLink website={card.website} company={card.company} className="action-tile">
+        <Icon name="globe" className="size-5" strokeWidth={2} />
+        Website
+      </WebsiteLink>
+      {map && (
+        <a href={map} {...external} className="action-tile">
+          <Icon name="mapPin" className="size-5" strokeWidth={2} />
+          Map
+        </a>
+      )}
+    </div>
+  );
+}

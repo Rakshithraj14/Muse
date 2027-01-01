@@ -1,4 +1,5 @@
-import type { Card, HideableField, Plan } from "@leadlens/shared";
+import type { Card, HideableField, Plan, PublicCard } from "@leadlens/shared";
+import { toPublicCard } from "@leadlens/shared/public-card";
 import { cardSchema } from "@leadlens/shared/schemas";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
@@ -14,7 +15,9 @@ import { isCardPlanBlocked } from "../core/live-plan";
 import { cardShareMessage } from "../core/social";
 import { ApiError } from "../core/sync/api-client";
 import { sync, useSyncStatus } from "../sync";
+import { CardProfile } from "./CardProfile";
 import { Icon } from "./Icon";
+import { PillSelect } from "./PillSelect";
 import { ShareBar } from "./ShareBar";
 
 const EMPTY_CARD: Card = {
@@ -41,6 +44,28 @@ const HIDEABLE_OPTIONS: ReadonlyArray<{ key: HideableField; label: string }> = [
   { key: "location", label: "Location" },
   { key: "bio", label: "Bio" },
 ];
+
+const VISIBILITY_OPTIONS = [
+  { value: "public", label: "Public (indexed)" },
+  { value: "unlisted", label: "Unlisted (link only)" },
+  { value: "private", label: "Private (hidden)" },
+] as const;
+
+/** What visitors would get, with stand-ins for what every card has to have. */
+function previewOf(card: Card): PublicCard {
+  return toPublicCard({ ...card, name: card.name.trim() || "Your name", slug: card.slug.trim() || "your-name" });
+}
+
+function previewNote({ visibility, hiddenFields }: Card, isSaved: boolean): string {
+  if (!isSaved) return "Save it to get your link and QR code.";
+  const audience = {
+    public: "Anyone can find it",
+    unlisted: "Only people with the link see it",
+    private: "Nobody can open it",
+  }[visibility];
+  const hidden = new Set(hiddenFields).size;
+  return hidden > 0 ? `${audience}. ${hidden} ${hidden === 1 ? "detail is" : "details are"} hidden.` : `${audience}.`;
+}
 
 /** Owner editor for the public e-visiting card (/c/<slug>). */
 export function CardEditorPanel() {
@@ -273,68 +298,33 @@ export function CardEditorPanel() {
         if (event.key === "Escape" && confirmDelete) setConfirmDelete(false);
       }}
     >
-      {/* Live preview header */}
-      <div className="visiting-card-face space-y-4 p-5 sm:p-6">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0 wrap-anywhere">
-            <p className="text-[0.6875rem] font-bold tracking-[0.06em] text-[#c8f135] uppercase">
-              {savedSlug ? card.visibility : "Draft preview"}
-              {card.hiddenFields.length > 0 ? ` · ${card.hiddenFields.length} hidden` : ""}
-            </p>
-            <h2 className="mt-1 text-[1.625rem] leading-tight text-[#f5f7f0]">
-              {card.name || "Your name"}
-            </h2>
-            {((!card.hiddenFields.includes("title") && card.title) ||
-              (!card.hiddenFields.includes("company") && card.company)) && (
-              <p className="mt-1 text-[0.9375rem] text-[#c9cec1]">
-                {!card.hiddenFields.includes("title") ? card.title : ""}
-                {!card.hiddenFields.includes("title") &&
-                card.title &&
-                !card.hiddenFields.includes("company") &&
-                card.company
-                  ? " at "
-                  : ""}
-                {!card.hiddenFields.includes("company") && card.company && (
-                  <span className="font-bold text-[#f5f7f0]">{card.company}</span>
-                )}
-              </p>
-            )}
-            {!card.hiddenFields.includes("location") && card.location && (
-              <p className="mt-1 text-[0.8125rem] text-[#9ea693]">{card.location}</p>
-            )}
+      <section aria-label="Preview of your card" className="mx-auto max-w-[34rem] space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-1">
+          <div>
+            <h2>{savedSlug ? "Your card" : "Draft of your card"}</h2>
+            <p className="text-[0.875rem] text-muted">{previewNote(card, savedSlug !== null)}</p>
           </div>
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-2xl border border-[#3b4231] bg-[#1b1e17] text-[#c8f135]">
-            <Icon name="qrCode" className="size-5" strokeWidth={2} />
-          </span>
+          {shareUrl && (
+            <a href={shareUrl} target="_blank" rel="noreferrer" className="btn min-h-11 px-4 text-sm">
+              <Icon name="externalLink" className="size-4" strokeWidth={2} />
+              Open page
+            </a>
+          )}
         </div>
-
+        <CardProfile card={previewOf(card)} url={shareUrl || null} nameAs="p" />
         {shareUrl && (
-          <div className="space-y-3 border-t border-[#2a2f24] pt-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="truncate font-mono text-[0.8125rem] font-semibold text-[#c9cec1]">
-                /c/{savedSlug}
-              </span>
-              <a
-                href={shareUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="card-button min-h-11 px-3.5 text-xs"
-              >
-                <Icon name="externalLink" className="size-3.5" strokeWidth={2} />
-                Open card
-              </a>
-            </div>
+          <div className="space-y-2.5">
+            <p className="label px-1">Share this card</p>
             <ShareBar
               title={[card.name, card.company].filter(Boolean).join(", ") || "Visiting card"}
               message={cardShareMessage({ isOwner: true })}
               url={shareUrl}
               compact
-              onDarkCard
               ariaLabel="Share your visiting card"
             />
           </div>
         )}
-      </div>
+      </section>
 
       {isFree && (
         <div className="panel flex flex-wrap items-center justify-between gap-3 border-warning/35 bg-warning/8">
@@ -436,28 +426,17 @@ export function CardEditorPanel() {
             onChange={(location) => updateField("location", location)}
           />
           <div>
-            <label className="label">
+            <span aria-hidden="true" className="label mb-1.5">
               Visibility
-              <span className="relative mt-1.5 block">
-                <select
-                  className="field field-select"
-                  value={card.visibility}
-                  onChange={(event) => {
-                    dirtyRef.current = true;
-                    setCard((c) => ({ ...c, visibility: event.target.value as Card["visibility"] }));
-                  }}
-                >
-                  <option value="public">Public (indexed)</option>
-                  <option value="unlisted">Unlisted (link only)</option>
-                  <option value="private">Private (hidden)</option>
-                </select>
-                <Icon
-                  name="chevronDown"
-                  className="pointer-events-none absolute top-1/2 right-4 size-4 -translate-y-1/2 text-muted"
-                  strokeWidth={2.2}
-                />
-              </span>
-            </label>
+            </span>
+            <PillSelect
+              label="Visibility"
+              fill
+              className="field"
+              options={VISIBILITY_OPTIONS}
+              value={card.visibility}
+              onChange={(visibility) => updateField("visibility", visibility)}
+            />
           </div>
         </div>
 
