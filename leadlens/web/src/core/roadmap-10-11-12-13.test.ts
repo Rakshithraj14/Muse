@@ -1,4 +1,4 @@
-import type { Lead, LeadEvent, Reminder } from "@leadlens/shared";
+import type { CrmProviderId, Lead, LeadEvent, Reminder } from "@leadlens/shared";
 import { applyCrmFieldMapping, findDuplicateMappingTargets, isSafeTargetFieldName } from "@leadlens/shared/crm";
 import {
   buildFollowUpDraft,
@@ -6,14 +6,23 @@ import {
   formatVoiceNotesContext,
   voiceNotesForMessage,
 } from "@leadlens/shared/messages";
+import { joinVoiceNotes, mergeVoiceNotes } from "@leadlens/shared/schemas";
 import { describe, expect, it, vi } from "vitest";
 import { computeLocalAnalytics } from "./analytics";
-import { loadLocalCrmMappings, saveLocalCrmMappings } from "./crm-mapping";
+import {
+  defaultAllCrmMappings,
+  joinCrmMappings,
+  loadLocalCrmMappings,
+  saveLocalCrmMappings,
+  unsentCrmMappings,
+} from "./crm-mapping";
+import { detectColumnMapping } from "./bulk-import";
 import { leadsToCsv } from "./csv";
 import { combineLead } from "./duplicates";
-import { EMPTY_FIELDS } from "./lead-fields";
+import { EMPTY_FIELDS, newVoiceNotes } from "./lead-fields";
 import { LeadStore } from "./lead-store";
 import { memoryStorage } from "./memory-storage";
+import { renderLeadMatrixMessage } from "./message-store";
 
 function makeLead(overrides: Partial<Lead>): Lead {
   return {
@@ -84,7 +93,32 @@ describe("Roadmap #10: multiple voice notes per lead", () => {
     expect(truncated.endsWith("...")).toBe(true);
 
     const csv = leadsToCsv([makeLead({ voiceNotes: notes })], []);
-    expect(csv).toContain("Voice notes: [Pricing] Asked for volume tier | [Next step] Send sandbox");
+    expect(csv).toContain(",[Pricing] Asked for volume tier | [Next step] Send sandbox\r\n");
+    expect(csv).toContain(",Met at booth 14,");
+    const long = [1, 2, 3, 4].map((n) => ({ id: `${n}`, text: `${"x".repeat(1900)}${n}`, createdAt: `2027-01-01T0${n}:00:00.000Z` }));
+    expect(leadsToCsv([makeLead({ voiceNotes: long })], [])).toContain("x4\r\n");
+    // An import would otherwise add them to the notes each time.
+    const headers = csv.split("\r\n")[0]!.split(",");
+    expect(headers.at(-1)).toBe("Voice notes");
+    expect(detectColumnMapping(headers, []).at(-1)).toBe("ignore");
+  });
+
+  it("splits a long dictation into several notes instead of cutting it off", () => {
+    const text = Array.from({ length: 700 }, (_, i) => `w${i}`).join(" ");
+    const parts = newVoiceNotes(text, "Demo");
+    expect(parts.length).toBeGreaterThan(1);
+    expect(parts.every((part) => part.text.length <= 2000 && part.label === "Demo")).toBe(true);
+    expect(joinVoiceNotes(parts, null)!.map((part) => part.text).join(" ")).toBe(text);
+    expect(newVoiceNotes("  ")).toEqual([]);
+    expect(newVoiceNotes("\u0928".repeat(4500)).map((part) => part.text.length)).toEqual([2000, 2000, 500]);
+  });
+
+  it("keeps a note that arrived while the form was open", () => {
+    const [a, b, c] = ["a", "b", "c"].map((id, i) => ({ id, text: id, createdAt: `2027-01-01T0${i}:00:00.000Z` }));
+    const ids = (notes: Array<{ id: string }> | null) => notes?.map(({ id }) => id) ?? null;
+    expect(ids(mergeVoiceNotes([a!], [a!, c!], [a!, b!]))).toEqual(["a", "b", "c"]);
+    expect(ids(mergeVoiceNotes([a!], null, [a!, b!]))).toEqual(["b"]);
+    expect(mergeVoiceNotes([a!], null, [a!])).toBeNull();
   });
 
   it("leaves existing lead intact when storage rejects write during addVoiceNote", () => {
@@ -168,6 +202,35 @@ describe("Roadmap #11: follow-up tones & WhatsApp template generation", () => {
     }
   });
 
+  it("changes the tone of the template only, never what the user said", () => {
+    const own = cloneDefaultMessageMatrix();
+    own.hot.email.body = "Hi {{first_name}},\n\nIt was great meeting you at {{event}}. See https://x.io/a!b\n\nKind regards,\nAsha";
+    const voice = "There is no rush on the quote. They said: great meeting you!";
+    const { body } = buildFollowUpDraft({
+      matrix: own, rating: "hot", channel: "email", tone: "formal", vars: { ...baseVars, voice_context: voice },
+    });
+    expect(body).toContain("Dear Meera,\n\nIt was a pleasure meeting you at TexExpo. See https://x.io/a!b");
+    expect(body).toContain(`${voice}\n\nKind regards,\nAsha`);
+  });
+
+  it("keeps a template the user has written when the tone is short", () => {
+    const own = cloneDefaultMessageMatrix();
+    own.hot.whatsapp.body = "Namaste {{first_name}}, book here: https://cal.example/a. You said: {{voice_context}}";
+    const draft = (voice_context: string) =>
+      buildFollowUpDraft({ matrix: own, rating: "hot", channel: "whatsapp", tone: "short", vars: { ...baseVars, voice_context } }).body;
+    expect(draft("Costs $& or $1.")).toBe("Namaste Meera, book here: https://cal.example/a. You said: Costs $& or $1.");
+    expect(draft("word ".repeat(60)).length).toBeLessThan(200);
+    expect(draft("One two. ".repeat(20))).not.toContain("....");
+  });
+
+  it("fills the placeholder in the one-tap messages too", () => {
+    const own = cloneDefaultMessageMatrix();
+    own.hot.whatsapp.body = "You mentioned: {{voice_context}}";
+    const lead = makeLead({ scoreRating: "hot", voiceNotes: [{ id: "a", label: "Demo", text: "A demo", createdAt: "2027-01-01T09:00:00.000Z" }] });
+    expect(renderLeadMatrixMessage(own, lead, "whatsapp")!.body).toBe("You mentioned: A demo.");
+    expect(renderLeadMatrixMessage(matrix, lead, "whatsapp")!.body).not.toContain("A demo");
+  });
+
   it("omits voice context cleanly when disabled or missing", () => {
     const withoutVoice = buildFollowUpDraft({
       matrix,
@@ -197,6 +260,29 @@ describe("Roadmap #12: CRM field mapping store & formatting", () => {
     expect(saveLocalCrmMappings(storage, loaded)).toBe(false);
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();
+  });
+
+  it("sends a mapping saved while signed out to the account, unless the account has its own", async () => {
+    const storage = memoryStorage();
+    const mine = { ...defaultAllCrmMappings(), salesforce: { notes: "My__c" }, zoho: { notes: "Mine" } };
+    saveLocalCrmMappings(storage, mine, ["salesforce", "zoho"]);
+    const rows = Object.entries(defaultAllCrmMappings()).map(([provider, mapping]) => ({
+      provider: provider as CrmProviderId, mapping: provider === "zoho" ? { notes: "Theirs" } : mapping,
+      isCustom: provider === "zoho", updatedAt: null,
+    }));
+    // The account cannot be reached: nothing is lost, and the next visit tries again.
+    const down = vi.fn().mockRejectedValue(new Error("offline"));
+    expect((await joinCrmMappings(storage, rows, down)).salesforce).toEqual({ notes: "My__c" });
+    expect(unsentCrmMappings(storage)).toEqual(["salesforce"]);
+
+    const send = vi.fn().mockResolvedValue(null);
+    const joined = await joinCrmMappings(storage, rows, send);
+    expect(send.mock.calls).toEqual([["salesforce", { notes: "My__c" }]]);
+    expect(joined.zoho).toEqual({ notes: "Theirs" });
+    expect(unsentCrmMappings(storage)).toEqual([]);
+    // Reset on another device since: the default counts now.
+    expect((await joinCrmMappings(storage, rows, send)).salesforce.notes).toBe("Description");
+    expect(send).toHaveBeenCalledTimes(1);
   });
 
   it("detects duplicate targets, rejects unsafe keys, and skips blank target fields", () => {
@@ -253,6 +339,7 @@ describe("Roadmap #13: local dashboard widgets computation", () => {
     const stats = computeLocalAnalytics(leads, events, reminders, new Date("2027-01-01T12:00:00.000Z"));
     expect(stats.totalLeads).toBe(5);
     expect(stats.opportunities).toBe(2);
+    expect(stats.openFollowUps).toBe(1);
     expect(stats.byRating).toEqual({ hot: 1, warm: 1, cold: 1, unrated: 1 });
     expect(stats.remindersDue).toEqual({ overdue: 2, today: 1, upcoming: 0, completed: 1 });
     expect(stats.byEvent[0]).toMatchObject({

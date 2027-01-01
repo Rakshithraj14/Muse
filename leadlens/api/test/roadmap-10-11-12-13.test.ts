@@ -410,6 +410,7 @@ describe("Roadmap #13: dashboard analytics widgets", () => {
     const summary = await computeAnalytics(api.env.DB, user.id, new Date("2027-01-01T12:00:00.000Z"));
     expect(summary.totalLeads).toBe(4);
     expect(summary.opportunities).toBe(2); // hot + warm active only
+    expect(summary.openFollowUps).toBe(1); // not the archived one
     expect(summary.byRating).toEqual({ hot: 1, warm: 1, cold: 1, unrated: 0 });
     expect(summary.remindersDue).toEqual({
       overdue: 2, // 1 reminder + 1 lead followUpDate
