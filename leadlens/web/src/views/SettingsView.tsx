@@ -168,10 +168,10 @@ function GeneralTab() {
                 : "Leads are stored only in this browser. Clearing site data removes them, so export a CSV copy when you need a backup. Photos and posters are not included in CSV exports."}
           </p>
 
-          <div className="space-y-2">
+          <div className="flex flex-col gap-2.5 sm:flex-row">
             <button
               type="button"
-              className="btn btn-primary w-full"
+              className="btn btn-primary flex-1"
               disabled={leads.length === 0}
               onClick={exportCsv}
             >
@@ -182,12 +182,16 @@ function GeneralTab() {
               />
               {exported ? "CSV downloaded" : "Export CSV"}
             </button>
-            {exported && (
-              <p role="status" className="sr-only">
-                CSV export downloaded.
-              </p>
-            )}
+            <a href="#/import" className="btn flex-1">
+              <Icon name="upload" className="size-4.5" strokeWidth={2} />
+              Import CSV / Excel
+            </a>
           </div>
+          {exported && (
+            <p role="status" className="sr-only">
+              CSV export downloaded.
+            </p>
+          )}
         </div>
       </section>
 

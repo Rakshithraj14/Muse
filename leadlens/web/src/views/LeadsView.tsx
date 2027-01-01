@@ -191,7 +191,13 @@ export function LeadsView() {
 
   return (
     <div className="space-y-5">
-      <SectionTabs current="Leads" />
+      <div className="space-y-3 sm:flex sm:items-end sm:justify-between sm:gap-3 sm:space-y-0">
+        <SectionTabs current="Leads" />
+        <a href="#/import" className="btn min-h-11 px-4 text-sm sm:shrink-0">
+          <Icon name="upload" className="size-4" strokeWidth={2.2} />
+          Import CSV / Excel
+        </a>
+      </div>
 
       <InstallBanner />
 
@@ -377,10 +383,16 @@ function NoLeads() {
         <p className="mt-2 max-w-[21rem] text-[0.9375rem] text-stat-hero-muted">
           Scan a business card or badge and the details will show up here, ready to call or email.
         </p>
-        <a href="#/scan" className="btn btn-primary mt-7 min-h-13 px-7">
-          <Icon name="aperture" className="size-5" strokeWidth={2.2} />
-          Scan your first lead
-        </a>
+        <div className="mt-7 flex flex-wrap justify-center gap-3">
+          <a href="#/scan" className="btn btn-primary min-h-13 px-7">
+            <Icon name="aperture" className="size-5" strokeWidth={2.2} />
+            Scan your first lead
+          </a>
+          <a href="#/import" className="btn min-h-13 px-6">
+            <Icon name="upload" className="size-5" strokeWidth={2} />
+            Import CSV / Excel
+          </a>
+        </div>
       </div>
     </div>
   );

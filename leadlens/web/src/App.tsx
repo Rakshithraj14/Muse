@@ -9,6 +9,7 @@ import { useSyncStatus } from "./sync";
 import { useTeam } from "./team";
 import { AnalyticsView } from "./views/AnalyticsView";
 import { EventsView } from "./views/EventsView";
+import { ImportView } from "./views/ImportView";
 import { JoinView } from "./views/JoinView";
 import { LandingView } from "./views/LandingView";
 import { LeadsView } from "./views/LeadsView";
@@ -29,6 +30,7 @@ const PlansSettings = () => <SettingsView initialTab="plans" />;
 const VIEWS = {
   "#/": LandingView,
   "#/leads": LeadsView,
+  "#/import": ImportView,
   "#/events": EventsView,
   "#/analytics": AnalyticsView,
   "#/team": TeamView,
@@ -48,9 +50,9 @@ export function App() {
   const page = requested === "#/" && hasLeads ? "#/scan" : requested;
   const leadsHref = useTeam()?.active ? "#/team" : "#/leads";
   const hrefOf = (hash: Page) => (hash === "#/leads" ? leadsHref : hash);
-  // Events, Stats and the team live under the Leads section; Card, Plans and legal pages live under Settings.
+  // Events, Stats, Import and the team live under the Leads section; Card, Plans and legal pages live under Settings.
   const section =
-    page === "#/events" || page === "#/analytics" || page === "#/team"
+    page === "#/events" || page === "#/analytics" || page === "#/team" || page === "#/import"
       ? "#/leads"
       : page === "#/card" || page === "#/plans" || page === "#/privacy" || page === "#/terms"
         ? "#/settings"
@@ -99,7 +101,7 @@ export function App() {
       <main
         key={page}
         className={`fade mx-auto pt-3 pr-[max(1rem,env(safe-area-inset-right))] pb-[calc(6.25rem+env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] sm:px-6 sm:pt-8 sm:pb-16 ${
-          page === "#/" ? "max-w-[75rem]" : page === "#/team" ? "max-w-[64rem]" : "max-w-[44rem]"
+          page === "#/" ? "max-w-[75rem]" : page === "#/team" ? "max-w-[64rem]" : page === "#/import" ? "max-w-[54rem]" : "max-w-[44rem]"
         }`}
       >
         <UnreadableNotice />

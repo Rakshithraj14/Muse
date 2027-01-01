@@ -3,6 +3,7 @@ import { useSyncExternalStore } from "react";
 export const PAGES = [
   "#/",
   "#/leads",
+  "#/import",
   "#/events",
   "#/analytics",
   "#/team",
