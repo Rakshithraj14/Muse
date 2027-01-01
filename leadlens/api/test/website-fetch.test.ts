@@ -196,6 +196,34 @@ describe("stripHtmlToText", () => {
     expect(text.length).toBe(MAX_WEBSITE_TEXT_CHARS);
   });
 
+  it.each(["<", "<!--", "<meta ", "<title ", "<title>", "<head>", "<br ", "</p ", "<script>", "<meta name="])(
+    "takes a hostile page of 500KB that repeats %j in its stride",
+    (piece) => {
+      const started = performance.now();
+      stripHtmlToText(piece.repeat(MAX_WEBSITE_BYTES / piece.length));
+      expect(performance.now() - started).toBeLessThan(1500);
+    },
+    400_000,
+  );
+
+  it("searches only once for an end that is far away", () => {
+    const started = performance.now();
+    expect(stripHtmlToText(`${"<head>".repeat(80_000)}</head>text`)).toBe("text");
+    expect(performance.now() - started).toBeLessThan(1500);
+  });
+
+  it("copes with broken and unusual markup", () => {
+    expect(stripHtmlToText("<HEAD><TITLE>Rao &amp; Co</TITLE></HEAD><header>Top</header><P>One<BR/>Two</P>")).toBe(
+      "Rao & Co\nTop\nOne\nTwo",
+    );
+    expect(stripHtmlToText("<head><p>No end of head</p>text")).toBe("No end of head\ntext");
+    expect(stripHtmlToText("<title>No end <p>text</p>")).toBe("No end text");
+    expect(stripHtmlToText("seen <!-- <p>never")).toBe("seen");
+    expect(stripHtmlToText("seen <p class=")).toBe("seen");
+    expect(stripHtmlToText("a<script>if (a < b) x()</script >b")).toBe("a b");
+    expect(stripHtmlToText("İİİİ<script>no</script>yes")).toBe("İİİİ yes");
+  });
+
   it("returns empty string for a JS-only shell", () => {
     expect(stripHtmlToText('<html><head></head><body><div id="root"></div><script src="/app.js"></script></body></html>')).toBe("");
   });

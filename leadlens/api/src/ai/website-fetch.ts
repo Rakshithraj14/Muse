@@ -459,48 +459,87 @@ export function isPublicIpv6(addr: bigint): boolean {
   return true;
 }
 
-/** Extracts title, meta description, and visible body text from HTML, capped at `maxChars`. */
+/** Elements whose content is not text of the page. */
+const SKIPPED_ELEMENTS = new Set(["script", "style", "noscript", "svg", "template", "iframe"]);
+const ENDS_A_LINE = new Set(
+  "p div li h1 h2 h3 h4 h5 h6 tr section article header footer main nav blockquote td th".split(" "),
+);
+/** Longer tags are not worth searching for a description. */
+const MAX_TAG_CHARS = 5_000;
+
+/**
+ * Extracts title, meta description, and visible body text from HTML, capped at `maxChars`.
+ *
+ * Goes through the page once. The page is a stranger's, and patterns such as /<[^>]*>/ search to
+ * its end again for every "<", which takes minutes for a page made for that.
+ */
 export function stripHtmlToText(html: string, maxChars = MAX_WEBSITE_TEXT_CHARS): string {
-  const withoutComments = html
-    .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/<!--[\s\S]*$/, " ");
+  // Unlike toLowerCase, keeps every character in its place.
+  const lower = html.replace(/[A-Z]+/g, (letters) => letters.toLowerCase());
+  const found = new Map<string, number>();
+  /** Like indexOf for a `from` that only goes up, but never searches the same part twice. */
+  const find = (text: string, from: number): number => {
+    const known = found.get(text);
+    if (known !== undefined && (known < 0 || known >= from)) return known;
+    const index = lower.indexOf(text, from);
+    found.set(text, index);
+    return index;
+  };
+  const tagName = /\/?[a-z][a-z0-9-]*/y;
 
-  const titleMatch = withoutComments.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
-  const title = titleMatch ? cleanFragment(titleMatch[1]!) : "";
-  const description = extractMetaDescription(withoutComments);
+  let title = "";
+  let description = "";
+  let body = "";
+  let isInHead = false;
+  let position = 0;
+  while (position < html.length) {
+    const open = find("<", position);
+    if (!isInHead) body += html.slice(position, open < 0 ? undefined : open);
+    if (open < 0) break;
 
-  const withoutNonContent = withoutComments
-    .replace(/<(script|style|noscript|svg|template|iframe)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ")
-    .replace(/<(script|style|noscript|svg|template|iframe)\b[^>]*>[\s\S]*$/gi, " ")
-    .replace(/<head\b[^>]*>[\s\S]*?<\/head\s*>/gi, " ")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(p|div|li|h[1-6]|tr|section|article|header|footer|main|nav|blockquote|td|th)\s*>/gi, "\n")
-    .replace(/<[^>]*>/g, " ")
-    .replace(/<[^>]*$/g, " ");
+    if (lower.startsWith("<!--", open)) {
+      const end = find("-->", open + 4);
+      if (end < 0) break;
+      body += " ";
+      position = end + 3;
+      continue;
+    }
+    const close = find(">", open);
+    if (close < 0) break;
+    position = close + 1;
+    tagName.lastIndex = open + 1;
+    const name = tagName.exec(lower)?.[0] ?? "";
 
-  const body = cleanFragment(withoutNonContent);
+    if (SKIPPED_ELEMENTS.has(name)) {
+      const end = find(`</${name}`, position);
+      const endClose = end < 0 ? -1 : find(">", end);
+      if (endClose < 0) break;
+      position = endClose + 1;
+    } else if (name === "title" && !title) {
+      const end = find("</title", position);
+      if (end >= 0) title = cleanFragment(html.slice(position, end));
+    } else if (name === "meta" && !description) {
+      description = metaDescription(html.slice(open, Math.min(position, open + MAX_TAG_CHARS)));
+    } else if (name === "head") {
+      isInHead = find("</head", position) >= 0;
+    } else if (name === "/head") {
+      isInHead = false;
+    }
+    body += name === "br" || (name.startsWith("/") && ENDS_A_LINE.has(name.slice(1))) ? "\n" : " ";
+  }
 
   const parts: string[] = [];
   if (title) parts.push(title);
   if (description && description !== title) parts.push(description);
-  if (body) parts.push(body);
-
+  const text = cleanFragment(body);
+  if (text) parts.push(text);
   return parts.join("\n").trim().slice(0, maxChars).trim();
 }
 
-function extractMetaDescription(html: string): string {
-  const metas = html.match(/<meta\b[^>]*>/gi);
-  if (!metas) return "";
-  for (const tag of metas) {
-    const key = readAttribute(tag, "name") ?? readAttribute(tag, "property");
-    if (!key) continue;
-    const normalizedKey = key.toLowerCase();
-    if (normalizedKey === "description" || normalizedKey === "og:description") {
-      const content = readAttribute(tag, "content");
-      if (content) return cleanFragment(content);
-    }
-  }
-  return "";
+function metaDescription(tag: string): string {
+  const key = (readAttribute(tag, "name") ?? readAttribute(tag, "property"))?.toLowerCase();
+  if (key !== "description" && key !== "og:description") return "";
+  return cleanFragment(readAttribute(tag, "content") ?? "");
 }
 
 function readAttribute(tag: string, name: string): string | null {
