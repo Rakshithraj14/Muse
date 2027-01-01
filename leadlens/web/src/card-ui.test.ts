@@ -46,6 +46,39 @@ describe("the card", () => {
     expect(html).toContain("ready once the card is saved");
     expect(html).not.toContain("QR code of");
   });
+
+  it("renders the split card terminal line, TEL/MAIL/IN chips, circuit traces, and QR caption", () => {
+    const branded: Card = {
+      ...card,
+      name: "Rakshith Raj",
+      title: "SE",
+      company: "GPU.NET",
+      phone: "7795356018",
+      email: "rakshith@gpu.net",
+      website: "gpu.net",
+      linkedin: "https://www.linkedin.com/in/rakshith-raj-m-48344b2aa/",
+      brandColor: "#ff6a00",
+    };
+    const html = render({ card: toPublicCard(branded), url });
+    expect(html).toContain("$ gpu.net --connect rakshith");
+    expect(html).toContain("TEL");
+    expect(html).toContain("MAIL");
+    expect(html).toContain("IN");
+    expect(html).toContain("rakshith-raj-m-48344b2aa");
+    expect(html).toContain("visit our website_");
+    expect(html).toContain("Save QR");
+    expect(html).toContain("#ff6a00");
+  });
+
+  it("hides LinkedIn cleanly when marked hidden", () => {
+    const mine: Card = {
+      ...card,
+      linkedin: "secret-linkedin-id",
+      hiddenFields: ["linkedin"],
+    };
+    const html = render({ card: toPublicCard(mine), url });
+    expect(html).not.toContain("secret-linkedin-id");
+  });
 });
 
 describe("the note above the owner's preview", () => {

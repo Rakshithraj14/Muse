@@ -363,6 +363,10 @@
     transform: rotateY(180deg);
   }
 
+  .ecard-cursor {
+    animation: ecard-blink 1.1s steps(2, start) infinite;
+  }
+
   .card-button {
     @apply inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-full border border-[#3b4231] bg-[#1b1e17] px-4 text-[0.875rem] font-bold whitespace-nowrap text-[#f5f7f0] transition-[background-color,transform] duration-150 hover:bg-[#262b20] active:scale-[0.97];
   }
@@ -485,6 +489,12 @@
 
   .found-highlight {
     animation: found-pop 340ms var(--ease-out-expo) both;
+  }
+}
+
+@keyframes ecard-blink {
+  to {
+    opacity: 0;
   }
 }
 

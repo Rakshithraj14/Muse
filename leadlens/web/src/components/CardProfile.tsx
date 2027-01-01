@@ -1,6 +1,8 @@
 import type { PublicCard } from "@leadlens/shared";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { contactLinks, introMessage, introSubject } from "../core/lead-actions";
+import { qrShape } from "../core/qr-shape";
+import { saveQrImage } from "../qr-image";
 import { EmailAction } from "./EmailAction";
 import { Icon } from "./Icon";
 import { SocialIcon } from "./SocialIcon";
@@ -19,11 +21,28 @@ interface CardProfileProps {
 
 /** The card with everything on it. The public page and the owner's preview both show exactly this. */
 export function CardProfile({ card, url, nameAs, children }: CardProfileProps) {
+  const [qrFailed, setQrFailed] = useState(false);
+
+  async function downloadQr() {
+    if (!url) return;
+    try {
+      setQrFailed(false);
+      await saveQrImage(qrShape(url), card.slug);
+    } catch {
+      setQrFailed(true);
+    }
+  }
+
   return (
     <div className="min-w-0 space-y-4">
       <VisitingCard card={card} url={url} nameAs={nameAs} />
       {children}
-      <ContactTiles card={card} />
+      <ContactTiles card={card} onSaveQr={url ? downloadQr : undefined} />
+      {qrFailed && (
+        <p role="alert" className="px-1 text-[0.8125rem] font-semibold text-warning">
+          Could not save QR image. Take a screenshot instead.
+        </p>
+      )}
       {card.bio && (
         <p className="px-1 pt-1 text-[1.0625rem] leading-relaxed whitespace-pre-line wrap-anywhere">{card.bio}</p>
       )}
@@ -31,13 +50,17 @@ export function CardProfile({ card, url, nameAs, children }: CardProfileProps) {
   );
 }
 
-function ContactTiles({ card }: { card: PublicCard }) {
+function ContactTiles({ card, onSaveQr }: { card: PublicCard; onSaveQr?: () => void }) {
   const { call, whatsapp } = contactLinks(card);
   const map =
     card.location && `https://www.google.com/maps/search/?${new URLSearchParams({ api: "1", query: card.location })}`;
   const external = { target: "_blank", rel: "noopener noreferrer" };
   return (
-    <div role="group" aria-label={`Contact ${card.name}`} className="flex flex-wrap gap-1.5 *:min-w-[3.6rem] *:max-[380px]:text-[0.6875rem] empty:hidden sm:gap-2">
+    <div
+      role="group"
+      aria-label={`Contact ${card.name}`}
+      className="grid grid-cols-3 gap-1.5 empty:hidden sm:flex sm:flex-wrap sm:gap-2 *:sm:min-w-[3.6rem]"
+    >
       {call && (
         <a href={call} className="action-tile">
           <Icon name="phone" className="size-5" strokeWidth={2} />
@@ -67,6 +90,12 @@ function ContactTiles({ card }: { card: PublicCard }) {
           <Icon name="mapPin" className="size-5" strokeWidth={2} />
           Map
         </a>
+      )}
+      {onSaveQr && (
+        <button type="button" className="action-tile" onClick={onSaveQr}>
+          <Icon name="download" className="size-5" strokeWidth={2} />
+          Save QR
+        </button>
       )}
     </div>
   );

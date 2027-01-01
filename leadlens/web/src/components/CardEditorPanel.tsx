@@ -12,10 +12,12 @@ import {
 } from "../core/account-cache";
 import { cardUrl } from "../core/card-link";
 import { previewNote } from "../core/card-note";
+import { isValidHexColor, safeLogoSrc } from "../core/card-theme";
 import { isCardPlanBlocked } from "../core/live-plan";
 import { cardShareMessage } from "../core/social";
 import { ApiError } from "../core/sync/api-client";
 import { sync, useSyncStatus } from "../sync";
+import { BrandColorPicker } from "./BrandColorPicker";
 import { CardProfile } from "./CardProfile";
 import { Icon } from "./Icon";
 import { PillSelect } from "./PillSelect";
@@ -42,6 +44,7 @@ const HIDEABLE_OPTIONS: ReadonlyArray<{ key: HideableField; label: string }> = [
   { key: "phone", label: "Phone" },
   { key: "email", label: "Email" },
   { key: "website", label: "Website" },
+  { key: "linkedin", label: "LinkedIn" },
   { key: "location", label: "Location" },
   { key: "bio", label: "Bio" },
 ];
@@ -53,8 +56,15 @@ const VISIBILITY_OPTIONS = [
 ] as const;
 
 /** What visitors would get, with stand-ins for what every card has to have. */
-function previewOf(card: Card): PublicCard {
-  return toPublicCard({ ...card, name: card.name.trim() || "Your name", slug: card.slug.trim() || "your-name" });
+function previewOf(card: Card, companyBrandColor?: string): PublicCard {
+  const effectiveBrand = card.brandColor || companyBrandColor;
+  const draft: Card = {
+    ...card,
+    name: card.name.trim() || "Your name",
+    slug: card.slug.trim() || "your-name",
+    ...(effectiveBrand ? { brandColor: effectiveBrand } : {}),
+  };
+  return toPublicCard(draft);
 }
 
 /** Owner editor for the public e-visiting card (/c/<slug>). */
@@ -83,6 +93,8 @@ export function CardEditorPanel() {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [logoError, setLogoError] = useState("");
+  const companyBrandColor = getCachedAccount(cacheKey, "companyProfile")?.brandColor;
   const dirtyRef = useRef(false);
   const prevKeyRef = useRef<string | null>(cacheKey);
 
@@ -302,7 +314,11 @@ export function CardEditorPanel() {
           )}
         </div>
         {/* No QR code for an address that is still being changed: the old one stops working. */}
-        <CardProfile card={previewOf(card)} url={card.slug === savedSlug ? shareUrl : null} nameAs="p" />
+        <CardProfile
+          card={previewOf(card, companyBrandColor)}
+          url={card.slug === savedSlug ? shareUrl : null}
+          nameAs="p"
+        />
         {shareUrl && (
           <div className="space-y-2.5">
             <p className="label px-1">Share this card</p>
@@ -416,6 +432,13 @@ export function CardEditorPanel() {
             placeholder="Bengaluru"
             onChange={(location) => updateField("location", location)}
           />
+          <TextInput
+            label="LinkedIn (optional)"
+            value={card.linkedin ?? ""}
+            error={fieldErrors.linkedin}
+            placeholder="linkedin.com/in/your-handle"
+            onChange={(linkedin) => updateField("linkedin", linkedin || undefined)}
+          />
           <div>
             <span aria-hidden="true" className="label mb-1.5">
               Visibility
@@ -428,6 +451,86 @@ export function CardEditorPanel() {
               value={card.visibility}
               onChange={(visibility) => updateField("visibility", visibility)}
             />
+          </div>
+        </div>
+
+        <div className="space-y-4 rounded-[20px] border border-hairline bg-panel-subtle p-4">
+          <BrandColorPicker
+            label="Card brand colour"
+            value={card.brandColor ?? ""}
+            fallbackColor={isValidHexColor(companyBrandColor) ? companyBrandColor : undefined}
+            error={fieldErrors.brandColor}
+            hint={
+              companyBrandColor
+                ? `Leave blank to inherit your company brand colour (${companyBrandColor.toUpperCase()}).`
+                : "Adapts the split card panel, contact chips, traces, and QR accent."
+            }
+            onChange={(hex) => updateField("brandColor", hex || undefined)}
+          />
+
+          <div className="space-y-2 border-t border-hairline pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label htmlFor="card-logo-url" className="label">
+                Company logo (optional)
+              </label>
+              <label className="btn min-h-9 cursor-pointer px-3 text-xs">
+                <Icon name="upload" className="size-3.5" strokeWidth={2.2} />
+                Upload PNG/JPG
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="sr-only"
+                  onChange={async (event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = "";
+                    if (!file) return;
+                    setLogoError("");
+                    if (file.size > 500_000) {
+                      setLogoError("Choose an image smaller than 500 KB.");
+                      return;
+                    }
+                    try {
+                      const resized = await resizeLogoDataUrl(file);
+                      if (!safeLogoSrc(resized)) {
+                        setLogoError("Unsupported image format.");
+                        return;
+                      }
+                      updateField("logoUrl", resized);
+                    } catch {
+                      setLogoError("Could not read this image. Try a PNG or JPG.");
+                    }
+                  }}
+                />
+              </label>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                id="card-logo-url"
+                className={`field min-h-11 flex-1 ${fieldErrors.logoUrl || logoError ? "border-danger" : ""}`}
+                value={card.logoUrl ?? ""}
+                aria-invalid={Boolean(fieldErrors.logoUrl || logoError)}
+                placeholder="https://company.com/logo.png"
+                onChange={(event) => {
+                  setLogoError("");
+                  updateField("logoUrl", event.target.value || undefined);
+                }}
+              />
+              {card.logoUrl && (
+                <button
+                  type="button"
+                  className="btn btn-quiet min-h-11 px-3 text-xs"
+                  onClick={() => {
+                    setLogoError("");
+                    updateField("logoUrl", undefined);
+                  }}
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+            {(fieldErrors.logoUrl || logoError) && (
+              <p className="text-[0.8125rem] font-semibold text-danger">{logoError || fieldErrors.logoUrl}</p>
+            )}
           </div>
         </div>
 
@@ -561,4 +664,24 @@ function TextInput({
       {error && <p className="mt-1.5 text-[0.8125rem] font-semibold text-danger">{error}</p>}
     </div>
   );
+}
+
+/** Scales an uploaded logo to a crisp 160px PNG/WebP data URL under the API's size cap. */
+async function resizeLogoDataUrl(file: File): Promise<string> {
+  const bitmap = await createImageBitmap(file);
+  try {
+    const maxEdge = 160;
+    const scale = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height));
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Canvas unavailable");
+    ctx.drawImage(bitmap, 0, 0, width, height);
+    return canvas.toDataURL("image/png");
+  } finally {
+    bitmap.close();
+  }
 }

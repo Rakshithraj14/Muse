@@ -17,6 +17,7 @@ import {
 } from "../core/company-profile-draft";
 import { ApiError } from "../core/sync/api-client";
 import { sync, useSyncStatus } from "../sync";
+import { BrandColorPicker } from "./BrandColorPicker";
 import { Icon } from "./Icon";
 
 const EMPTY_PROFILE: CompanyProfile = { company: "", offering: "", idealCustomer: "" };
@@ -549,6 +550,21 @@ export function CompanyProfilePanel() {
               }}
             />
           </label>
+        </div>
+
+        <div className="rounded-[20px] border border-hairline bg-panel-subtle p-4">
+          <BrandColorPicker
+            label="Company brand colour"
+            value={profile.brandColor ?? ""}
+            error={fieldErrors.brandColor}
+            hint="Used automatically on your e-visiting card unless overridden in the Card tab."
+            onChange={(hex) => {
+              dirtyRef.current = true;
+              setProfile((p) => ({ ...p, brandColor: hex || undefined }));
+              setFieldErrors((e) => ({ ...e, brandColor: undefined }));
+              setSaveMessage("");
+            }}
+          />
         </div>
 
         {saveMessage && (
