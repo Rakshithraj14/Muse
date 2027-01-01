@@ -58,10 +58,13 @@ export async function deleteAccount(env: Env, userId: string, teamsToDelete: str
     db
       .prepare(
         `DELETE FROM refunds
-         WHERE payment_id IN (SELECT payment_id FROM payment_orders WHERE user_id = ?1) AND ${MAY_GO}`,
+         WHERE payment_id IN (
+           SELECT payment_id FROM payment_orders WHERE user_id = ?1
+           UNION SELECT e.payment_id FROM extra_payments e JOIN payment_orders o ON o.id = e.order_id
+             WHERE o.user_id = ?1) AND ${MAY_GO}`,
       )
       .bind(userId, teams),
-    // Everything else belongs to the user or their teams, and goes with them.
+    // Everything else belongs to the user or their teams, and goes with them. Extra payments go with their order.
     db.prepare(`DELETE FROM users WHERE id = ?1 AND ${MAY_GO}`).bind(userId, teams),
   ]);
 

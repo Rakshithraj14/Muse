@@ -272,12 +272,189 @@ describe("refunds", () => {
     expect(await current()).toMatchObject({ plan: "pro", periodEnd: FIRST_END });
   });
 
-  it("keeps the plan when only a second payment for the same order is refunded", async () => {
-    const { body } = await checkout("pro");
-    await deliver(paymentEvent(body.orderId, PRICES.pro));
-    await deliver(paymentEvent(body.orderId, PRICES.pro, { id: "pay_twice" }));
-    await refundAll("pay_twice");
-    expect(await current()).toMatchObject({ plan: "pro", periodEnd: FIRST_END });
+  describe("of an order that was paid twice", () => {
+    let order: string;
+    const extras = () =>
+      api.db.sqlite.prepare("SELECT payment_id FROM extra_payments ORDER BY payment_id").all().map((row) => row.payment_id);
+    const reliesOn = () =>
+      api.db.sqlite.prepare("SELECT payment_id FROM payment_orders WHERE id = ?").get(order)!.payment_id;
+    const pay = (id: string, changes: Record<string, unknown> = {}) =>
+      deliver(paymentEvent(order, PRICES.pro, { id, ...changes }));
+    const part = (paymentId: string, amount: number) => deliver(refundEvent(paymentId, amount));
+    const KEPT = { plan: "pro", status: "active", periodEnd: FIRST_END };
+    const ENDED = { plan: "free", status: "expired" };
+
+    beforeEach(async () => {
+      order = (await checkout("pro")).body.orderId;
+      expect((await pay("pay_one")).status).toBe(200);
+    });
+
+    it("saves the extra payment once and logs it, but changes nothing", async () => {
+      const before = await current();
+      const replies = await Promise.all([1, 2, 3, 4].map(() => pay("pay_two")));
+      replies.push(await pay("pay_two"));
+      expect(replies.map(({ status }) => status)).toEqual([200, 200, 200, 200, 200]);
+      expect(api.db.sqlite.prepare("SELECT * FROM extra_payments").all()).toEqual([
+        { payment_id: "pay_two", order_id: order, amount_paise: PRICES.pro, currency: "INR", created_at: NOW.toISOString() },
+      ]);
+      expect(console.error).toHaveBeenCalledWith(expect.stringMatching(/pay_two .* extra payment .* review/));
+      expect(await current()).toEqual(before);
+      expect(reliesOn()).toBe("pay_one");
+    });
+
+    it("applies one and saves the other when both arrive at the same moment", async () => {
+      order = (await checkout("team")).body.orderId;
+      await Promise.all(["pay_a", "pay_b"].map((id) => pay(id, { amount: PRICES.team })));
+      expect([reliesOn(), ...extras()].sort()).toEqual(["pay_a", "pay_b"]);
+      expect(await current()).toMatchObject({ plan: "team", periodEnd: FIRST_END });
+    });
+
+    it("saves the extra payment when Razorpay sends it again after an outage", async () => {
+      api.db.before("UPDATE subscriptions SET version", () => { throw new Error("D1_ERROR: Network connection lost."); });
+      expect((await pay("pay_two")).status).toBe(503);
+      expect(extras()).toEqual([]);
+      expect((await pay("pay_two")).status).toBe(200);
+      expect(extras()).toEqual(["pay_two"]);
+    });
+
+    it("keeps the plan when only the extra payment is refunded", async () => {
+      await pay("pay_two");
+      await refundAll("pay_two");
+      expect(await current()).toMatchObject(KEPT);
+      expect(reliesOn()).toBe("pay_one");
+    });
+
+    it("keeps the plan when the first is refunded, until the extra payment is refunded too", async () => {
+      await pay("pay_two");
+      const event = refundEvent("pay_one", PRICES.pro);
+      await Promise.all([event, event, event].map((body) => deliver(body)));
+      expect(await current()).toMatchObject(KEPT);
+      expect(reliesOn()).toBe("pay_two");
+      // Reported again, the first payment is still known and buys nothing.
+      await pay("pay_one");
+      await deliver(event);
+      expect(extras()).toEqual(["pay_one", "pay_two"]);
+      expect(await current()).toMatchObject(KEPT);
+      await part("pay_two", 20_000);
+      expect(await current()).toMatchObject(KEPT);
+      await part("pay_two", 29_900);
+      expect(await current()).toMatchObject(ENDED);
+    });
+
+    it.each([
+      ["the first one first", ["pay_one", "pay_two"]],
+      ["the extra one first", ["pay_two", "pay_one"]],
+    ])("takes one month back when both are refunded, %s", async (_name, ids) => {
+      await pay("pay_two");
+      await travelTo("2027-01-05T09:00:00.000Z");
+      await paid("pro");
+      for (const id of ids) await refundAll(id);
+      expect(await current()).toMatchObject(KEPT);
+      for (const id of ids) {
+        await refundAll(id);
+        await pay(id);
+      }
+      expect(await current()).toMatchObject(KEPT);
+    });
+
+    it("takes one month back when both are refunded at the same moment", async () => {
+      await pay("pay_two");
+      await travelTo("2027-01-05T09:00:00.000Z");
+      await paid("pro");
+      const replies = await Promise.all(["pay_one", "pay_two", "pay_one", "pay_two"].map((id) => refundAll(id)));
+      expect(replies.map(({ status }) => status)).toEqual([200, 200, 200, 200]);
+      expect(await current()).toMatchObject(KEPT);
+    });
+
+    it("keeps the plan after partial refunds of both, and ends it when the rest does not cover the price", async () => {
+      await pay("pay_two");
+      await part("pay_one", 20_000);
+      await part("pay_two", 29_900);
+      expect(await current()).toMatchObject(KEPT);
+      await part("pay_one", 29_900);
+      expect(await current()).toMatchObject(ENDED);
+    });
+
+    it("adds up what is kept of several extra payments", async () => {
+      await pay("pay_two");
+      await pay("pay_three");
+      await part("pay_two", 25_000);
+      await part("pay_three", 20_000);
+      await refundAll("pay_one");
+      expect(await current()).toMatchObject(KEPT);
+      expect(reliesOn()).toBe("pay_three");
+      await part("pay_three", 29_900);
+      expect(await current()).toMatchObject(ENDED);
+    });
+
+    it("counts only refunds in the currency of the order", async () => {
+      await pay("pay_two");
+      await deliver(refundEvent("pay_two", PRICES.pro, { currency: "USD" }));
+      await refundAll("pay_one");
+      expect(await current()).toMatchObject(KEPT);
+    });
+
+    it.each([
+      ["a lower amount", { amount: 100 }],
+      ["a higher amount", { amount: 99_800 }],
+      ["another currency", { currency: "USD" }],
+    ])("saves an extra payment of %s for review, but does not count it", async (_name, changes) => {
+      await pay("pay_two", changes);
+      expect(extras()).toEqual(["pay_two"]);
+      await refundAll("pay_one");
+      expect(await current()).toMatchObject(ENDED);
+    });
+
+    it("does not save an extra payment before it is captured", async () => {
+      await pay("pay_two", { status: "authorized" });
+      expect(extras()).toEqual([]);
+      expect(console.error).toHaveBeenCalledWith(expect.stringContaining("it is authorized"));
+      await refundAll("pay_one");
+      expect(await current()).toMatchObject(ENDED);
+    });
+
+    it("counts a refund that is reported before its extra payment", async () => {
+      await refundAll("pay_two");
+      await pay("pay_two");
+      expect(await current()).toMatchObject(KEPT);
+      await refundAll("pay_one");
+      expect(await current()).toMatchObject(ENDED);
+    });
+
+    it("does not bring the month back for an extra payment that arrives too late, but says so", async () => {
+      await refundAll("pay_one");
+      await pay("pay_two");
+      expect(await current()).toMatchObject(ENDED);
+      expect(extras()).toEqual(["pay_two"]);
+      expect(console.error).toHaveBeenCalledWith(expect.stringContaining("already taken back"));
+    });
+
+    it("decides again when the extra payment is saved just before the month is taken back", async () => {
+      let late: ReturnType<typeof pay> | undefined;
+      const batch = api.db.batch.bind(api.db);
+      vi.spyOn(api.db, "batch").mockImplementation(async (statements) => {
+        if (!late && statements[0]!.sql.includes("SET refunded_at")) {
+          late = pay("pay_two");
+          await late;
+        }
+        return batch(statements);
+      });
+      expect((await refundAll("pay_one")).status).toBe(200);
+      expect((await late!).status).toBe(200);
+      expect(await current()).toMatchObject(KEPT);
+      expect(reliesOn()).toBe("pay_two");
+    });
+
+    it("finishes on the next report when the database goes away before the order relies on the other payment", async () => {
+      await pay("pay_two");
+      const event = refundEvent("pay_one", PRICES.pro);
+      api.db.before("INSERT INTO extra_payments", () => { throw new Error("D1_ERROR: Network connection lost."); });
+      expect((await deliver(event)).status).toBe(503);
+      expect(reliesOn()).toBe("pay_one");
+      expect((await deliver(event)).status).toBe(200);
+      expect(await current()).toMatchObject(KEPT);
+      expect(reliesOn()).toBe("pay_two");
+    });
   });
 
   it("grants nothing for a payment that is reported after its refund", async () => {

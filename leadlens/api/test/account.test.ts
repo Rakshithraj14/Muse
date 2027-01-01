@@ -54,7 +54,9 @@ async function fillEverything(): Promise<string> {
      VALUES ('order_1', ?, 'team', 99900, 'INR', 'paid', 'pay_1', ?, ?)`,
     asha.id, AT, AT,
   );
+  run("INSERT INTO extra_payments VALUES ('pay_1_extra', 'order_1', 99900, 'INR', ?)", AT);
   run("INSERT INTO refunds VALUES ('rfnd_1', 'pay_1', 100, 'INR', ?)", AT);
+  run("INSERT INTO refunds VALUES ('rfnd_2', 'pay_1_extra', 99900, 'INR', ?)", AT);
   run("INSERT INTO company_profiles (user_id, company, offering, ideal_customer, brand_color, updated_at) VALUES (?, 'Rao', 'Cloth', 'Shops', '#ff6a00', ?)", asha.id, AT);
   run("INSERT INTO scoring_criteria (user_id, criteria_json, mode, updated_at) VALUES (?, '[]', 'custom', ?)", asha.id, AT);
   run("INSERT INTO message_templates (user_id, matrix_json, updated_at) VALUES (?, '{}', ?)", asha.id, AT);
@@ -146,13 +148,17 @@ describe("GET /account/export", () => {
     expect(parts.leads.map(({ name, deletedAt }: Row) => [name, deletedAt !== null])).toContainEqual(["Deleted Person", true]);
     expect(parts.aiScans[0].result).toEqual({ contact: { name: "Meera" } });
     expect(parts.visitingCard[0].hiddenFields).toEqual(["phone"]);
+    expect(parts.extraPayments).toEqual([
+      { paymentId: "pay_1_extra", orderId: "order_1", amountPaise: 99900, currency: "INR", createdAt: AT },
+    ]);
+    expect(parts.refunds.map(({ id }: Row) => id).sort()).toEqual(["rfnd_1", "rfnd_2"]);
     expect(parts.teams.map(({ name, role }: Row) => [name, role]).sort()).toEqual([["Expo", "owner"], ["Ravis", "member"]]);
 
     // A new table with user data has to be added to the export, or named here with a reason.
     const exported = [
       "users", "leads", "events", "reminders", "push_subscriptions", "company_profiles", "scoring_criteria", "message_templates", "crm_field_mappings", "cards", "card_leads", "followup_sequences", "followup_steps",
       "gmail_connections", "mail_schedule_settings", "mail_queue", "mail_suppression_list",
-      "scans", "ocr_scans", "company_profile_lookups", "subscriptions", "payment_orders", "refunds",
+      "scans", "ocr_scans", "company_profile_lookups", "subscriptions", "payment_orders", "extra_payments", "refunds",
       "workspaces", "workspace_members", "workspace_invites",
     ];
     const leftOut = ["plans", "mail_oauth_states", "workspace_links", "workspace_transfers", "workspace_lead_merges"];
@@ -163,10 +169,18 @@ describe("GET /account/export", () => {
 
   it("holds nothing of anybody else", async () => {
     await fillEverything();
+    run(
+      `INSERT INTO payment_orders (id, user_id, plan, amount_paise, currency, status, payment_id, created_at, paid_at)
+       VALUES ('order_ravi', ?, 'pro', 49900, 'INR', 'paid', 'pay_ravi', ?, ?)`,
+      ravi.id, AT, AT,
+    );
+    run("INSERT INTO extra_payments VALUES ('pay_ravi_extra', 'order_ravi', 49900, 'INR', ?)", AT);
+    run("INSERT INTO refunds VALUES ('rfnd_ravi', 'pay_ravi_extra', 49900, 'INR', ?)", AT);
     const text = JSON.stringify((await asha.send("GET", "/account/export")).body);
     expect(text).not.toContain(ravi.id);
     expect(text).not.toContain("ravi@example.com");
     expect(text).not.toContain("hash-of-address");
+    expect(text).not.toMatch(/order_ravi|pay_ravi|rfnd_ravi/);
   });
 
   it("works for an empty account, and passes on a result that is not JSON", async () => {
@@ -332,9 +346,18 @@ describe("deleting an account that owns teams", () => {
     const team = await makeTeam();
     await asha.send("DELETE", `/workspaces/${team}/members/${ravi.id}`);
     await asha.send("POST", "/leads", leadInput(LEAD));
+    run(
+      `INSERT INTO payment_orders (id, user_id, plan, amount_paise, currency, status, payment_id, created_at, paid_at)
+       VALUES ('order_1', ?, 'team', 99900, 'INR', 'paid', 'pay_1', ?, ?)`,
+      asha.id, AT, AT,
+    );
+    run("INSERT INTO extra_payments VALUES ('pay_1_extra', 'order_1', 99900, 'INR', ?)", AT);
+    run("INSERT INTO refunds VALUES ('rfnd_1', 'pay_1_extra', 99900, 'INR', ?)", AT);
     api.db.before("UPDATE", () => addMember(team, ravi));
     expect(await remove(asha)).toMatchObject({ status: 409, body: { teams: [{ id: team }] } });
     expect(exists(asha)).toBe(true);
+    expect(rows("SELECT 1 FROM extra_payments")).toHaveLength(1);
+    expect(rows("SELECT 1 FROM refunds")).toHaveLength(1);
     expect((await asha.send("GET", "/leads")).body.items).toHaveLength(1);
   });
 

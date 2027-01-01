@@ -105,8 +105,15 @@ export async function applyPayment(db: D1Database, payment: Payment): Promise<vo
     // Sending these again would not help, so they are only logged, for somebody to look into.
     if (!order) return console.error(`${about} is not applied: the order is unknown.`);
     if (order.status === "paid") {
-      if (order.payment_id === payment.id) return settleRefunds(db, payment.id);
-      return console.error(`${about} is a second payment: ${order.payment_id} came first.`);
+      if (order.payment_id !== payment.id) {
+        if (payment.status !== "captured") return console.error(`${about} is not saved: it is ${payment.status}.`);
+        await saveExtraPayment(db, order, payment);
+        console.error(
+          `${about} is an extra payment of ${payment.amount} ${payment.currency}: the order relies on ` +
+            `${order.payment_id}${order.refunded_at ? ", and its month was already taken back" : ""}. Please review.`,
+        );
+      }
+      return settleRefunds(db, order.id);
     }
     if (payment.status !== "captured") return console.error(`${about} is not applied: it is ${payment.status}.`);
     if (payment.amount !== order.amount_paise || payment.currency !== order.currency) {
@@ -130,9 +137,30 @@ export async function applyPayment(db: D1Database, payment: Payment): Promise<vo
         .bind(order.id, payment.id, now, next.plan === order.plan ? next.periodEnd : next.nextPeriodEnd),
     ]);
     // The refund may have been reported before the payment.
-    if (paid!.results.length > 0) return settleRefunds(db, payment.id);
+    if (paid!.results.length > 0) return settleRefunds(db, order.id);
   }
   throw busy();
+}
+
+/**
+ * Saves a payment for an order that is paid already, once, however often it is reported. The plan stays as
+ * it is, but the version moves: a refund that is being settled without this payment has to decide again.
+ */
+async function saveExtraPayment(db: D1Database, order: OrderRow, payment: Payment): Promise<void> {
+  await db.batch([
+    db
+      .prepare(
+        `UPDATE subscriptions SET version = version + 1
+         WHERE user_id = ?1 AND NOT EXISTS (SELECT 1 FROM extra_payments WHERE payment_id = ?2)`,
+      )
+      .bind(order.user_id, payment.id),
+    db
+      .prepare(
+        `INSERT INTO extra_payments (payment_id, order_id, amount_paise, currency, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (payment_id) DO NOTHING`,
+      )
+      .bind(payment.id, order.id, payment.amount, payment.currency, new Date().toISOString()),
+  ]);
 }
 
 /** Saves a refund once, however often it is reported, and takes the month back if it was the last part. */
@@ -147,24 +175,30 @@ export async function applyRefund(db: D1Database, { id, payment_id, amount, curr
     .bind(id, payment_id, amount, currency, new Date().toISOString())
     .run();
   const order = await db
-    .prepare("SELECT 1 FROM payment_orders WHERE payment_id = ?1 AND status = 'paid'")
+    .prepare(
+      `SELECT id FROM payment_orders WHERE status = 'paid'
+         AND (payment_id = ?1 OR id IN (SELECT order_id FROM extra_payments WHERE payment_id = ?1))`,
+    )
     .bind(payment_id)
-    .first();
+    .first<{ id: string }>();
   if (!order) return console.error(`${about} changes no plan: no paid order has this payment.`);
   // Also when the refund was saved before: the last attempt may have failed right after that.
-  await settleRefunds(db, payment_id);
+  await settleRefunds(db, order.id);
 }
 
-/** Takes back what an order bought, once its refunds reach the whole amount. */
-async function settleRefunds(db: D1Database, paymentId: string): Promise<void> {
+/**
+ * Once the payment an order relies on is refunded in full, the order relies on another one that was kept.
+ * If what was kept is less than the price, this takes back what the order bought.
+ */
+async function settleRefunds(db: D1Database, orderId: string): Promise<void> {
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     const order = await db
       .prepare(
         `SELECT *, (SELECT COALESCE(SUM(amount_paise), 0) FROM refunds
-           WHERE payment_id = ?1 AND currency = payment_orders.currency) AS refunded_paise
-         FROM payment_orders WHERE payment_id = ?1 AND status = 'paid'`,
+           WHERE payment_id = payment_orders.payment_id AND currency = payment_orders.currency) AS refunded_paise
+         FROM payment_orders WHERE id = ?1 AND status = 'paid'`,
       )
-      .bind(paymentId)
+      .bind(orderId)
       .first<OrderRow & { refunded_paise: number }>();
     if (!order || order.refunded_at) return;
     if (order.refunded_paise < order.amount_paise) {
@@ -175,12 +209,18 @@ async function settleRefunds(db: D1Database, paymentId: string): Promise<void> {
       }
       return;
     }
-    if (!order.month_end) {
-      return console.error(`Order ${order.id} is refunded in full but has no month end, so its plan is unchanged. Please review.`);
-    }
 
     const now = new Date().toISOString();
     const { state, version } = await findSubscription(db, order.user_id);
+    const kept = await findKeptPayments(db, order);
+    if (kept.reduce((sum, { kept_paise }) => sum + kept_paise, 0) >= order.amount_paise) {
+      const successor = kept[0]!.payment_id;
+      if (!(await relyOn(db, order, successor))) continue;
+      return console.warn(`Order ${order.id} keeps its month: ${order.payment_id} is refunded, but ${successor} is not.`);
+    }
+    if (!order.month_end) {
+      return console.error(`Order ${order.id} is refunded in full but has no month end, so its plan is unchanged. Please review.`);
+    }
     if (!state) continue;
     const { next, moved } = refund(state, order.id, await findMonths(db, order.user_id), now);
     // Both or neither: each statement needs the version that was read.
@@ -200,6 +240,51 @@ async function settleRefunds(db: D1Database, paymentId: string): Promise<void> {
     }
   }
   throw busy();
+}
+
+/**
+ * The other payments at the price of the order, and what is left of each after its refunds, the most first.
+ * Read these after the version: an extra payment that is saved in between makes the write that follows fail.
+ */
+async function findKeptPayments(
+  db: D1Database,
+  order: OrderRow,
+): Promise<Array<{ payment_id: string; kept_paise: number }>> {
+  const { results } = await db
+    .prepare(
+      `SELECT payment_id, MAX(0, amount_paise - (SELECT COALESCE(SUM(amount_paise), 0) FROM refunds
+         WHERE payment_id = extra_payments.payment_id AND currency = extra_payments.currency)) AS kept_paise
+       FROM extra_payments
+       WHERE order_id = ?1 AND payment_id != ?2 AND amount_paise = ?3 AND currency = ?4
+       ORDER BY kept_paise DESC, created_at, payment_id`,
+    )
+    .bind(order.id, order.payment_id, order.amount_paise, order.currency)
+    .all<{ payment_id: string; kept_paise: number }>();
+  return results;
+}
+
+/**
+ * Lets another payment stand for the order. The refunded one is saved with the extra payments, so it is still
+ * known when it is reported again. False if the order was settled in the meantime.
+ */
+async function relyOn(db: D1Database, order: OrderRow, paymentId: string): Promise<boolean> {
+  const [, changed] = await db.batch([
+    db
+      .prepare(
+        `INSERT INTO extra_payments (payment_id, order_id, amount_paise, currency, created_at)
+         SELECT payment_id, id, amount_paise, currency, COALESCE(paid_at, created_at) FROM payment_orders
+         WHERE id = ?1 AND payment_id = ?2 AND refunded_at IS NULL
+         ON CONFLICT (payment_id) DO NOTHING`,
+      )
+      .bind(order.id, order.payment_id),
+    db
+      .prepare(
+        `UPDATE payment_orders SET payment_id = ?3 WHERE id = ?1 AND payment_id = ?2 AND refunded_at IS NULL
+         RETURNING id`,
+      )
+      .bind(order.id, order.payment_id, paymentId),
+  ]);
+  return changed!.results.length > 0;
 }
 
 function lastEnd({ periodEnd, nextPeriodEnd }: SubscriptionState): string {

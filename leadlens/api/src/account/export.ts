@@ -28,7 +28,11 @@ const PARTS = {
   companyProfileLookups: "SELECT * FROM company_profile_lookups WHERE user_id = ?1 ORDER BY created_at",
   subscription: "SELECT * FROM subscriptions WHERE user_id = ?1",
   payments: "SELECT * FROM payment_orders WHERE user_id = ?1 ORDER BY created_at",
-  refunds: `SELECT * FROM refunds WHERE payment_id IN (SELECT payment_id FROM payment_orders WHERE user_id = ?1)
+  extraPayments: `SELECT * FROM extra_payments WHERE order_id IN (SELECT id FROM payment_orders WHERE user_id = ?1)
+    ORDER BY created_at, payment_id`,
+  refunds: `SELECT * FROM refunds WHERE payment_id IN (
+      SELECT payment_id FROM payment_orders WHERE user_id = ?1
+      UNION SELECT e.payment_id FROM extra_payments e JOIN payment_orders o ON o.id = e.order_id WHERE o.user_id = ?1)
     ORDER BY created_at`,
   teams: `SELECT w.id, w.name, m.role, m.joined_at FROM workspace_members m
     JOIN workspaces w ON w.id = m.workspace_id WHERE m.user_id = ?1 ORDER BY m.joined_at`,
