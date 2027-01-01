@@ -14,6 +14,7 @@ import { JoinView } from "./views/JoinView";
 import { LandingView } from "./views/LandingView";
 import { LeadsView } from "./views/LeadsView";
 import { PrivacyView, TermsView } from "./views/LegalView";
+import { RemindersView } from "./views/RemindersView";
 import { ScanView } from "./views/ScanView";
 import { SettingsView } from "./views/SettingsView";
 import { TeamView } from "./views/TeamView";
@@ -30,6 +31,7 @@ const PlansSettings = () => <SettingsView initialTab="plans" />;
 const VIEWS = {
   "#/": LandingView,
   "#/leads": LeadsView,
+  "#/reminders": RemindersView,
   "#/import": ImportView,
   "#/events": EventsView,
   "#/analytics": AnalyticsView,
@@ -52,7 +54,11 @@ export function App() {
   const hrefOf = (hash: Page) => (hash === "#/leads" ? leadsHref : hash);
   // Events, Stats, Import and the team live under the Leads section; Card, Plans and legal pages live under Settings.
   const section =
-    page === "#/events" || page === "#/analytics" || page === "#/team" || page === "#/import"
+    page === "#/reminders" ||
+    page === "#/events" ||
+    page === "#/analytics" ||
+    page === "#/team" ||
+    page === "#/import"
       ? "#/leads"
       : page === "#/card" || page === "#/plans" || page === "#/privacy" || page === "#/terms"
         ? "#/settings"

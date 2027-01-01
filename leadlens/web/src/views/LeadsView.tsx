@@ -26,6 +26,7 @@ import { filterLeads, missingContact, type LeadFilter } from "../core/lead-filte
 import { STATUS_LABELS, STATUS_OPTIONS, STATUSES } from "../core/lead-status";
 import { renderLeadMatrixMessage } from "../core/message-store";
 import { whatsappNumber } from "../core/phone";
+import { formatDueLabel, leadFollowUpBucket } from "../core/reminders";
 import { leadShareText } from "../core/social";
 import { ApiError } from "../core/sync/api-client";
 import { downloadVcard, leadStore, titleOf, useEvents, useLeads } from "../leads";
@@ -665,6 +666,21 @@ function LeadCard({ lead, event, quota, onEdit }: LeadCardProps) {
           options={STATUS_OPTIONS}
           onChange={changeStatus}
         />
+        {lead.followUpDate && (() => {
+          const bucket = leadFollowUpBucket(lead);
+          const tone =
+            bucket === "overdue"
+              ? "border-danger/40 bg-danger/12 text-danger"
+              : bucket === "today"
+                ? "border-accent-text/40 bg-accent-soft text-accent-text"
+                : "border-hairline bg-panel-subtle text-text";
+          return (
+            <a href="#/reminders" className={`chip tabular-nums hover:opacity-85 ${tone}`}>
+              <Icon name="clock" className="size-3.5" strokeWidth={2.2} />
+              {formatDueLabel(lead.followUpDate, null)}
+            </a>
+          );
+        })()}
         {missing.map((label) => (
           <span key={label} className="chip border-hairline text-muted">
             {label}
@@ -677,6 +693,14 @@ function LeadCard({ lead, event, quota, onEdit }: LeadCardProps) {
           Added {dateFormat.format(new Date(lead.createdAt))}
         </span>
         <div className="-mr-1.5 flex items-center gap-0.5">
+          <a
+            href={`#/reminders?lead=${encodeURIComponent(lead.id)}`}
+            className="icon-btn"
+            aria-label={`Add reminder for ${title}`}
+            title="Add reminder"
+          >
+            <Icon name="bell" className="size-4.5" strokeWidth={2} />
+          </a>
           <button
             type="button"
             className="icon-btn aria-expanded:bg-pill aria-expanded:text-text"

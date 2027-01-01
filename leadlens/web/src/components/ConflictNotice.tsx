@@ -14,6 +14,7 @@ const LABELS: Record<string, string> = {
   notes: "Notes",
   status: "Status",
   eventId: "Event",
+  followUpDate: "Follow-up date",
   scoreRating: "AI rating",
   scorePoints: "AI score",
   scoreWhy: "AI reason",

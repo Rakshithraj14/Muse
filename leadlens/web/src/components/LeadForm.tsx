@@ -4,6 +4,7 @@ import { findDuplicates, type Duplicate } from "../core/duplicates";
 import { sortEvents } from "../core/events";
 import { hasContactField, type LeadFields } from "../core/lead-fields";
 import { STATUS_OPTIONS } from "../core/lead-status";
+import { addDays, todayDay } from "../core/reminders";
 import { leadStore, useEvents } from "../leads";
 import { DuplicateNotice } from "./DuplicateNotice";
 import { EventDialog } from "./EventDialog";
@@ -202,6 +203,51 @@ export function LeadForm({
             else change({ eventId: value || null });
           }}
         />
+      </div>
+
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label htmlFor="lead-follow-up-date" className="label">
+            Follow-up date
+          </label>
+          {draft.followUpDate && (
+            <button
+              type="button"
+              className="btn btn-quiet min-h-9 px-3 text-xs"
+              onClick={() => change({ followUpDate: null })}
+            >
+              Clear date
+            </button>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            id="lead-follow-up-date"
+            type="date"
+            className="field min-h-11 max-w-52 tabular-nums"
+            value={draft.followUpDate ?? ""}
+            onChange={(event) => change({ followUpDate: event.target.value || null })}
+          />
+          {[
+            { label: "Tomorrow", days: 1 },
+            { label: "+3 days", days: 3 },
+            { label: "+1 week", days: 7 },
+          ].map(({ label, days }) => {
+            const target = addDays(todayDay(), days);
+            const active = draft.followUpDate === target;
+            return (
+              <button
+                key={label}
+                type="button"
+                aria-pressed={active}
+                className="btn min-h-10 px-3 text-xs aria-pressed:border-accent aria-pressed:bg-accent-soft aria-pressed:text-accent-text"
+                onClick={() => change({ followUpDate: target })}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {posterDropped && (
