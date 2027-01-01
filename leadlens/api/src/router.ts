@@ -8,6 +8,11 @@ export interface Env {
   /** Optional KV cache for company profile drafts and fetched website text. */
   CACHE?: KVNamespace;
   GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  /** Secret key (>= 32 chars) used to AES-256-GCM encrypt Gmail refresh tokens at rest. */
+  GMAIL_TOKEN_KEY?: string;
+  /** Public base URL of this API Worker, used in one-click unsubscribe links. */
+  API_PUBLIC_URL?: string;
   SESSION_SECRET?: string;
   ALLOWED_ORIGINS?: string;
   /** AI scans via GPUNET OpenAI-compatible API. Off unless GPUNET_API_KEY (or legacy Gemini) is set. */

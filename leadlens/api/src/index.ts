@@ -10,6 +10,7 @@ import { eventRoutes } from "./routes/events";
 import { healthRoutes } from "./routes/health";
 import { integrationRoutes } from "./routes/integrations";
 import { leadRoutes } from "./routes/leads";
+import { mailRoutes } from "./routes/mail";
 import { messageRoutes } from "./routes/messages";
 import { photoRoutes } from "./routes/photos";
 import { planRoutes } from "./routes/plans";
@@ -19,6 +20,7 @@ import { scanRoutes } from "./routes/scan";
 import { scoringRoutes } from "./routes/scoring";
 import { sequenceRoutes } from "./routes/sequences";
 import { workspaceRoutes } from "./routes/workspaces";
+import { processMailQueue } from "./mail/queue";
 
 const routes: Route[] = [
   ...healthRoutes,
@@ -35,6 +37,7 @@ const routes: Route[] = [
   ...scoringRoutes,
   ...messageRoutes,
   ...cardRoutes,
+  ...mailRoutes,
   ...sequenceRoutes,
   ...workspaceRoutes,
   ...integrationRoutes,
@@ -44,6 +47,22 @@ const routes: Route[] = [
 export default {
   async fetch(request, env): Promise<Response> {
     return withCors(request, env, await respond(request, env));
+  },
+  async scheduled(_controller, env, ctx): Promise<void> {
+    ctx.waitUntil(
+      processMailQueue(env).then((summary) => {
+        if (
+          summary.sent ||
+          summary.retried ||
+          summary.failed ||
+          summary.tokenRevoked ||
+          summary.quotaHit ||
+          summary.stoppedOnReply
+        ) {
+          console.log("Scheduled mail run:", JSON.stringify(summary));
+        }
+      }),
+    );
   },
 } satisfies ExportedHandler<Env>;
 

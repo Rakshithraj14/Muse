@@ -15,6 +15,13 @@ const PARTS = {
   visitingCardLeads: "SELECT lead_id, created_at FROM card_leads WHERE user_id = ?1 ORDER BY created_at",
   followUpSequences: "SELECT * FROM followup_sequences WHERE user_id = ?1 ORDER BY created_at",
   followUpMessages: "SELECT * FROM followup_steps WHERE user_id = ?1 ORDER BY sequence_id, day",
+  gmailConnection:
+    "SELECT gmail_email, scope, status, last_error, last_error_code, connected_at, updated_at, last_reply_check_at FROM gmail_connections WHERE user_id = ?1",
+  mailScheduleSettings: "SELECT * FROM mail_schedule_settings WHERE user_id = ?1",
+  mailQueue:
+    "SELECT id, lead_id, lead_name, to_email, rating, subject, body, status, attempts, max_attempts, scheduled_for, next_attempt_at, sent_at, sent_day, last_error, last_error_code, gmail_message_id, gmail_thread_id, replied_at, created_at, updated_at FROM mail_queue WHERE user_id = ?1 ORDER BY created_at, id",
+  mailSuppressionList:
+    "SELECT email, reason, source, created_at FROM mail_suppression_list WHERE user_id = ?1 ORDER BY created_at, email",
   aiScans: "SELECT * FROM scans WHERE user_id = ?1 ORDER BY started_at",
   cardScans: "SELECT * FROM ocr_scans WHERE user_id = ?1 ORDER BY created_at",
   companyProfileLookups: "SELECT * FROM company_profile_lookups WHERE user_id = ?1 ORDER BY created_at",
@@ -32,7 +39,17 @@ const PARTS = {
 } as const;
 
 /** Columns that hold JSON. */
-const JSON_COLUMNS = new Set(["hidden_fields", "result", "criteria_json", "matrix_json", "score_breakdown"]);
+const JSON_COLUMNS = new Set([
+  "hidden_fields",
+  "result",
+  "criteria_json",
+  "matrix_json",
+  "score_breakdown",
+  "days_of_week_json",
+  "ratings_json",
+  "links_json",
+  "templates_json",
+]);
 
 type Row = Record<string, unknown>;
 
