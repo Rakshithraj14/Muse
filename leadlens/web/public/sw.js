@@ -69,3 +69,60 @@ async function cacheFirst(request) {
   if (response.ok) await cache.put(request, response.clone());
   return response;
 }
+
+// Web Push groundwork: displays incoming notifications safely once server VAPID sending is enabled.
+self.addEventListener("push", (event) => {
+  let payload = { title: "LeadLens reminder", body: "You have a follow-up due.", url: "/#/reminders" };
+  if (event.data) {
+    try {
+      const parsed = event.data.json();
+      if (parsed && typeof parsed === "object") {
+        payload = {
+          title: typeof parsed.title === "string" && parsed.title.trim() ? parsed.title.trim() : payload.title,
+          body: typeof parsed.body === "string" ? parsed.body : payload.body,
+          url: safeNotificationUrl(parsed.url),
+        };
+      }
+    } catch {
+      const text = event.data.text?.();
+      if (typeof text === "string" && text.trim()) {
+        payload.body = text.trim();
+      }
+    }
+  }
+  event.waitUntil(
+    self.registration.showNotification(payload.title, {
+      body: payload.body,
+      icon: "/icon-192.png",
+      badge: "/icon-192.png",
+      data: { url: payload.url },
+    }),
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const target = safeNotificationUrl(event.notification?.data?.url);
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
+      for (const client of clients) {
+        if (new URL(client.url).origin === self.location.origin && "focus" in client) {
+          client.navigate?.(target);
+          return client.focus();
+        }
+      }
+      return self.clients.openWindow?.(target);
+    }),
+  );
+});
+
+function safeNotificationUrl(raw) {
+  if (typeof raw !== "string" || !raw.trim()) return "/#/reminders";
+  try {
+    const resolved = new URL(raw, self.location.origin);
+    if (resolved.origin !== self.location.origin) return "/#/reminders";
+    return resolved.pathname + resolved.search + resolved.hash;
+  } catch {
+    return "/#/reminders";
+  }
+}

@@ -23,6 +23,7 @@ export class LeadStore extends LocalList<Lead> {
         ...lead,
         status: toStatus(lead.status),
         eventId: lead.eventId ?? null,
+        followUpDate: lead.followUpDate ?? null,
         scoreRating: lead.scoreRating ?? null,
         scorePoints: lead.scorePoints ?? null,
         scoreWhy: lead.scoreWhy ?? null,

@@ -6,6 +6,7 @@ export type LeadFields = ContactFields & {
   notes: string;
   status: LeadStatus;
   eventId: string | null;
+  followUpDate?: string | null;
 };
 
 export const CONTACT_KEYS = ["name", "phone", "email", "company", "website"] as const;
@@ -19,10 +20,14 @@ export const EMPTY_FIELDS: LeadFields = {
   notes: "",
   status: DEFAULT_STATUS,
   eventId: null,
+  followUpDate: null,
 };
 
 /** Copies only the editable fields, without surrounding spaces. */
 export function cleanFields(input: LeadFields): LeadFields {
+  const followUpDate = typeof input.followUpDate === "string" && input.followUpDate.trim()
+    ? input.followUpDate.trim()
+    : null;
   return {
     name: input.name.trim(),
     phone: input.phone.trim(),
@@ -32,6 +37,7 @@ export function cleanFields(input: LeadFields): LeadFields {
     notes: input.notes.trim(),
     status: input.status,
     eventId: input.eventId,
+    followUpDate,
   };
 }
 

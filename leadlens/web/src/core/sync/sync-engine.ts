@@ -18,6 +18,7 @@ const LEAD_KEYS = [
   "notes",
   "status",
   "eventId",
+  "followUpDate",
   "scoreRating",
   "scorePoints",
   "scoreWhy",
@@ -27,6 +28,7 @@ const LEAD_KEYS = [
 ] as const satisfies ReadonlyArray<keyof Lead>;
 const NULLABLE_KEYS = new Set([
   "eventId",
+  "followUpDate",
   "scoreRating",
   "scorePoints",
   "scoreWhy",
@@ -35,6 +37,7 @@ const NULLABLE_KEYS = new Set([
   "scoreProfileHash",
 ]);
 const OPTIONAL_KEYS = new Set([
+  "followUpDate",
   "scoreRating",
   "scorePoints",
   "scoreWhy",

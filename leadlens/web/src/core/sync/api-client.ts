@@ -17,6 +17,10 @@ import type {
   PaidPlan,
   PlanInfo,
   PublicCard,
+  PushStatus,
+  PushSubscriptionInfo,
+  PushSubscriptionInput,
+  Reminder,
   ScanQuota,
   ScoringCriteriaConfig,
   ScoringCriterion,
@@ -24,6 +28,7 @@ import type {
   SubscriptionInfo,
   SyncedEvent,
   SyncedLead,
+  SyncedReminder,
   SyncPage,
   WorkspaceDetail,
   WorkspaceInvitation,
@@ -401,6 +406,57 @@ export class ApiClient {
 
   async deleteLeadPhoto(token: string, leadId: string): Promise<void> {
     await this.#send("DELETE", `/leads/${encodeURIComponent(leadId)}/photo`, { token });
+  }
+
+  async listReminders(token: string, after: string | null = null, limit = 200): Promise<SyncPage<SyncedReminder>> {
+    const query = new URLSearchParams({ limit: String(limit), ...(after && { after }) });
+    const data = (await this.#send("GET", `/reminders?${query}`, { token })) as SyncPage<SyncedReminder>;
+    return data;
+  }
+
+  async createReminder(token: string, reminder: Reminder): Promise<SyncedReminder> {
+    return (await this.#send("POST", "/reminders", {
+      token,
+      body: {
+        id: reminder.id,
+        leadId: reminder.leadId,
+        title: reminder.title,
+        note: reminder.note,
+        dueDate: reminder.dueDate,
+        dueTime: reminder.dueTime,
+        completedAt: reminder.completedAt,
+        createdAt: reminder.createdAt,
+        updatedAt: reminder.updatedAt,
+      },
+    })) as SyncedReminder;
+  }
+
+  async getPushStatus(token: string): Promise<PushStatus> {
+    return (await this.#send("GET", "/push/status", { token })) as PushStatus;
+  }
+
+  async listPushSubscriptions(token: string): Promise<{ subscriptions: PushSubscriptionInfo[]; configured: boolean }> {
+    return (await this.#send("GET", "/push/subscriptions", { token })) as {
+      subscriptions: PushSubscriptionInfo[];
+      configured: boolean;
+    };
+  }
+
+  async savePushSubscription(
+    token: string,
+    subscription: PushSubscriptionInput,
+  ): Promise<{ subscription: PushSubscriptionInfo; configured: boolean }> {
+    return (await this.#send("POST", "/push/subscriptions", {
+      token,
+      body: subscription,
+    })) as { subscription: PushSubscriptionInfo; configured: boolean };
+  }
+
+  async deletePushSubscription(token: string, endpoint: string): Promise<{ deleted: boolean }> {
+    return (await this.#send("DELETE", "/push/subscriptions", {
+      token,
+      body: { endpoint },
+    })) as { deleted: boolean };
   }
 
   async listWorkspaces(token: string): Promise<WorkspaceDetail[]> {

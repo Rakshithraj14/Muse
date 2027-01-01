@@ -23,10 +23,23 @@ function startWorker() {
     },
   };
   const handlers: Record<string, (event: unknown) => void> = {};
+  const notifications: Array<{ title: string; options: Record<string, unknown> }> = [];
+  const opened: string[] = [];
   const self = {
     addEventListener: (type: string, handler: (event: unknown) => void) => (handlers[type] = handler),
     skipWaiting: async () => {},
-    clients: { claim: async () => {} },
+    clients: {
+      claim: async () => {},
+      matchAll: async () => [],
+      openWindow: async (url: string) => {
+        opened.push(url);
+      },
+    },
+    registration: {
+      showNotification: async (title: string, options: Record<string, unknown>) => {
+        notifications.push({ title, options });
+      },
+    },
     location: { origin: ORIGIN },
   };
   new Function("self", "caches", "fetch", source)(self, { open: async () => cache, keys: async () => [] }, network);
@@ -42,7 +55,22 @@ function startWorker() {
     handlers.fetch!({ request, respondWith: (response: Promise<Response>) => (answer = response) });
     return (await answer!).text();
   }
-  return { stored, network, install, open };
+  async function push(data?: { json: () => unknown; text?: () => string }) {
+    let done: Promise<unknown> = Promise.resolve();
+    handlers.push!({ data, waitUntil: (work: Promise<unknown>) => (done = work) });
+    await done;
+  }
+  async function clickNotification(url?: string) {
+    let done: Promise<unknown> = Promise.resolve();
+    let closed = false;
+    handlers.notificationclick!({
+      notification: { data: { url }, close: () => (closed = true) },
+      waitUntil: (work: Promise<unknown>) => (done = work),
+    });
+    await done;
+    return closed;
+  }
+  return { stored, network, notifications, opened, install, open, push, clickNotification };
 }
 
 describe("service worker", () => {
@@ -75,5 +103,29 @@ describe("service worker", () => {
     await worker.open("/");
     worker.network.mockRejectedValue(new TypeError("Failed to fetch"));
     expect(await worker.open("/")).toBe("newer page");
+  });
+
+  it("displays valid push payloads, falls back safely on malformed payloads, and blocks external URLs", async () => {
+    await worker.push({
+      json: () => ({ title: "Call Asha", body: "Follow up on quote", url: "https://evil.example/phish" }),
+    });
+    expect(worker.notifications[0]).toMatchObject({
+      title: "Call Asha",
+      options: { body: "Follow up on quote", data: { url: "/#/reminders" } },
+    });
+
+    await worker.push({
+      json: () => {
+        throw new SyntaxError("Unexpected token");
+      },
+      text: () => "Plain text reminder",
+    });
+    expect(worker.notifications[1]).toMatchObject({
+      title: "LeadLens reminder",
+      options: { body: "Plain text reminder", data: { url: "/#/reminders" } },
+    });
+
+    expect(await worker.clickNotification("https://evil.example/steal")).toBe(true);
+    expect(worker.opened).toEqual(["/#/reminders"]);
   });
 });
