@@ -25,6 +25,8 @@ interface LeadRow extends SyncRow {
   score_pitch: string | null;
   score_breakdown: string | null;
   score_profile_hash: string | null;
+  is_favorite?: number;
+  archived_at?: string | null;
 }
 
 const CONTACT_FIELDS = ["name", "phone", "email", "company", "website"];
@@ -75,7 +77,10 @@ export const leads: SyncTable<SyncedLead> = {
     scorePitch: "score_pitch",
     scoreBreakdown: "score_breakdown",
     scoreProfileHash: "score_profile_hash",
+    isFavorite: "is_favorite",
+    archivedAt: "archived_at",
   },
+  defaults: { isFavorite: false },
   check: (fields) => {
     if (!CONTACT_FIELDS.some((field) => fields[field])) {
       throw new HttpError(422, "contact_required", "A lead needs at least one contact detail.");
@@ -107,6 +112,8 @@ export const leads: SyncTable<SyncedLead> = {
     scorePitch: row.score_pitch ?? null,
     scoreBreakdown: safeParseBreakdown(row.score_breakdown),
     scoreProfileHash: row.score_profile_hash ?? null,
+    isFavorite: Boolean(row.is_favorite),
+    archivedAt: row.archived_at ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     version: row.version,

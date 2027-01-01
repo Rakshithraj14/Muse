@@ -38,6 +38,10 @@ export function renderCardOgHtml(card: PublicCard, canonicalUrl: string): string
   );
   const safeBio = card.bio ? `<p>${escapeHtml(card.bio)}</p>` : "";
   const accent = card.brandColor && /^#[0-9a-f]{6}$/i.test(card.brandColor) ? card.brandColor : "#c8f135";
+  const ogImage =
+    card.photoUrl && /^https:\/\/[^/?#]+/i.test(card.photoUrl) && !card.photoUrl.includes("@")
+      ? `\n  <meta property="og:image" content="${escapeHtml(card.photoUrl)}" />\n  <meta name="twitter:image" content="${escapeHtml(card.photoUrl)}" />`
+      : "";
 
   return `<!doctype html>
 <html lang="en">
@@ -50,8 +54,8 @@ export function renderCardOgHtml(card: PublicCard, canonicalUrl: string): string
   <meta property="og:title" content="${safeTitle}" />
   <meta property="og:description" content="${safeDescription}" />
   <meta property="og:url" content="${safeUrl}" />
-  <meta property="og:site_name" content="LeadLens" />
-  <meta name="twitter:card" content="summary" />
+  <meta property="og:site_name" content="LeadLens" />${ogImage}
+  <meta name="twitter:card" content="${ogImage ? "summary_large_image" : "summary"}" />
   <meta name="twitter:title" content="${safeTitle}" />
   <meta name="twitter:description" content="${safeDescription}" />
   <link rel="canonical" href="${safeUrl}" />

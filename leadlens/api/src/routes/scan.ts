@@ -1,11 +1,14 @@
 import {
   companyProfileLookupSchema,
   companyProfileSchema,
+  eventPosterSchema,
+  eventSummaryRequestSchema,
   scanSchema,
   scoreLeadSchema,
 } from "@leadlens/shared/schemas";
 import { findProfile, saveProfile } from "../ai/company-profile";
 import { fetchCompanyProfile } from "../ai/company-profile-ai";
+import { extractEventPoster, summarizeEvent } from "../ai/event-ai";
 import { scanCard } from "../ai/scan";
 import { getScanQuota } from "../ai/scan-quota";
 import { scoreLead } from "../ai/score-lead";
@@ -34,6 +37,20 @@ export const scanRoutes: Route[] = [
     path: "/ai/score-lead",
     handler: signedIn(async ({ request, env }, user) =>
       json(await scoreLead(env, user, await readBody(request, scoreLeadSchema))),
+    ),
+  },
+  {
+    method: "POST",
+    path: "/ai/event-poster",
+    handler: signedIn(async ({ request, env }, user) =>
+      json(await extractEventPoster(env, user, await readBody(request, eventPosterSchema, MAX_SCAN_BYTES))),
+    ),
+  },
+  {
+    method: "POST",
+    path: "/ai/event-summary",
+    handler: signedIn(async ({ request, env }, user) =>
+      json(await summarizeEvent(env, user, await readBody(request, eventSummaryRequestSchema))),
     ),
   },
   {

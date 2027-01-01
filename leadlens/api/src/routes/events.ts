@@ -1,5 +1,5 @@
 import type { SyncedEvent } from "@leadlens/shared";
-import { eventCreateSchema, eventPatchSchema } from "@leadlens/shared/schemas";
+import { eventCreateSchema, eventPatchSchema, safeParseEventSummary } from "@leadlens/shared/schemas";
 import { syncRoutes } from "../sync/routes";
 import { nextVersion, type SyncRow, type SyncTable } from "../sync/store";
 
@@ -8,17 +8,19 @@ interface EventRow extends SyncRow {
   date: string;
   location: string;
   poster_key: string | null;
+  ai_summary?: string | null;
 }
 
 const events: SyncTable<SyncedEvent> = {
   name: "events",
-  columns: { name: "name", date: "date", location: "location" },
+  columns: { name: "name", date: "date", location: "location", aiSummary: "ai_summary" },
   toItem: (row: EventRow) => ({
     id: row.id,
     name: row.name,
     date: row.date,
     location: row.location,
     posterKey: row.poster_key,
+    aiSummary: safeParseEventSummary(row.ai_summary),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     version: row.version,

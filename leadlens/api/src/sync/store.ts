@@ -19,6 +19,8 @@ export interface SyncTable<Item> {
   name: "leads" | "events" | "reminders";
   /** The column of each field a user can change. */
   columns: Record<string, string>;
+  /** Default values used when an optional field is omitted (e.g. from older clients). */
+  defaults?: Record<string, unknown>;
   toItem: (row: any) => Item;
   /** Throws an HttpError if a record may not be saved like this. */
   check?: (fields: Fields) => void;
@@ -108,7 +110,7 @@ export class SyncStore<Item> {
         notInFuture(createdAt),
         notInFuture(updatedAt),
         eventId,
-        ...keys.map((key) => serializeField(fields[key])),
+        ...keys.map((key) => serializeField(fields[key] ?? this.table.defaults?.[key])),
       )
       .first<SyncRow>();
     if (row) return { item: this.table.toItem(row), created: true };
@@ -233,7 +235,11 @@ export class SyncStore<Item> {
 
   #matches(row: SyncRow, fields: Fields): boolean {
     const saved = this.#fields(row);
-    return Object.keys(fields).every((key) => serializeField(fields[key]) === serializeField(saved[key]));
+    return Object.keys(fields).every(
+      (key) =>
+        serializeField(fields[key] ?? this.table.defaults?.[key]) ===
+        serializeField(saved[key] ?? this.table.defaults?.[key]),
+    );
   }
 
   #conflict(row: SyncRow): HttpError {
@@ -264,6 +270,7 @@ function notInFuture(time: string): string {
 
 function serializeField(value: unknown): string | number | null {
   if (value === null || value === undefined) return null;
+  if (typeof value === "boolean") return value ? 1 : 0;
   if (typeof value === "object") return JSON.stringify(value);
   return value as string | number;
 }

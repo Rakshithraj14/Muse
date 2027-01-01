@@ -1,5 +1,10 @@
-import { INSTRUCTIONS, requestText } from "./prompt";
-import { ProviderError, type CardReader } from "./provider";
+import {
+  EVENT_POSTER_INSTRUCTIONS,
+  eventPosterRequestText,
+  INSTRUCTIONS,
+  requestText,
+} from "./prompt";
+import { ProviderError, type CardReader, type EventPosterReader } from "./provider";
 
 const BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
 const TIMEOUT_MS = 25_000;
@@ -21,6 +26,18 @@ const RESPONSE_SCHEMA = {
     },
   },
   required: ["contact", "score"],
+};
+
+const EVENT_POSTER_SCHEMA = {
+  type: "OBJECT",
+  properties: {
+    event: {
+      type: "OBJECT",
+      properties: { name: TEXT, date: TEXT, location: TEXT },
+      required: ["name", "date", "location"],
+    },
+  },
+  required: ["event"],
 };
 
 /** Finish reasons that mean the model will not answer for this image. */
@@ -71,6 +88,60 @@ export function geminiReader({ apiKey, model, baseUrl = BASE_URL, timeoutMs = TI
       });
       if (!response.ok) {
         const reason = (await response.text()).slice(0, 500);
+        throw new ProviderError("unavailable", `Gemini answered ${response.status}: ${reason}`);
+      }
+      answer = await response.json<GeminiAnswer | null>();
+    } catch (error) {
+      if (error instanceof ProviderError) throw error;
+      const isTimeout = error instanceof Error && ["TimeoutError", "AbortError"].includes(error.name);
+      throw new ProviderError(isTimeout ? "timeout" : "unavailable", "No answer from Gemini.", { cause: error });
+    }
+    return contentOf(answer);
+  };
+}
+
+export function geminiEventPosterReader({
+  apiKey,
+  model,
+  baseUrl = BASE_URL,
+  timeoutMs = TIMEOUT_MS,
+}: Options): EventPosterReader {
+  return async (image) => {
+    let answer: GeminiAnswer | null;
+    try {
+      const response = await fetch(`${baseUrl}/models/${encodeURIComponent(model)}:generateContent`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: EVENT_POSTER_INSTRUCTIONS }] },
+          contents: [
+            {
+              role: "user",
+              parts: [
+                { inlineData: { mimeType: image.mimeType, data: image.data } },
+                { text: eventPosterRequestText() },
+              ],
+            },
+          ],
+          generationConfig: {
+            temperature: 0,
+            responseMimeType: "application/json",
+            responseSchema: EVENT_POSTER_SCHEMA,
+          },
+        }),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!response.ok) {
+        const reason = (await response.text()).slice(0, 500);
+        if (response.status === 401 || response.status === 403) {
+          throw new ProviderError("auth", `Gemini rejected credentials (${response.status}).`);
+        }
+        if (response.status === 413) {
+          throw new ProviderError("too_large", `Gemini answered 413: ${reason}`);
+        }
+        if (response.status === 429) {
+          throw new ProviderError("rate_limited", `Gemini answered 429: ${reason}`);
+        }
         throw new ProviderError("unavailable", `Gemini answered ${response.status}: ${reason}`);
       }
       answer = await response.json<GeminiAnswer | null>();

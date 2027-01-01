@@ -5,7 +5,7 @@ import { checkAnswer, type CardReading } from "./answer";
 import { findProfile } from "./company-profile";
 import { findScoringCriteria } from "./scoring-criteria";
 import { cardReader, ProviderError, type CardImage, type CardReader } from "./provider";
-import { isStoredLeadScore, reserveScan, settleScan } from "./scan-quota";
+import { isStoredCardReading, reserveScan, settleScan } from "./scan-quota";
 
 const FALLBACK = "The details read on your device are still there to check and save. This scan was not counted.";
 
@@ -28,7 +28,7 @@ export async function scanCard(
     throw new HttpError(409, "scan_running", "This card is already being read.", {}, { "Retry-After": "3" });
   }
   if (reservation.kind === "done") {
-    if (isStoredLeadScore(reservation.reading)) {
+    if (!isStoredCardReading(reservation.reading)) {
       throw new HttpError(409, "id_conflict", "This scan ID was already used for another operation.");
     }
     return { id, ...reservation.reading, quota: reservation.quota };

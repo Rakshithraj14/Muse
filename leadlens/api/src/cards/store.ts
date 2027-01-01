@@ -11,6 +11,8 @@ type CardRow = Record<(typeof TEXT_FIELDS)[number], string> & {
   hidden_fields: string;
   lead_form: number;
   linkedin?: string;
+  calendly?: string;
+  photo_url?: string;
   brand_color?: string;
   logo_url?: string;
   company_brand_color?: string | null;
@@ -30,6 +32,8 @@ export async function saveCard(db: D1Database, userId: string, card: Card): Prom
     "lead_form",
     ...TEXT_FIELDS,
     "linkedin",
+    "calendly",
+    "photo_url",
     "brand_color",
     "logo_url",
   ];
@@ -51,6 +55,8 @@ export async function saveCard(db: D1Database, userId: string, card: Card): Prom
         card.leadForm ? 1 : 0,
         ...TEXT_FIELDS.map((field) => card[field]),
         card.linkedin ?? "",
+        card.calendly ?? "",
+        card.photoUrl ?? "",
         card.brandColor ?? "",
         card.logoUrl ?? "",
       )
@@ -106,6 +112,8 @@ function toCard(row: CardRow): Card {
     bio: row.bio,
   };
   if (row.linkedin) card.linkedin = row.linkedin;
+  if (row.calendly) card.calendly = row.calendly;
+  if (row.photo_url) card.photoUrl = row.photo_url;
   if (row.brand_color) card.brandColor = row.brand_color;
   if (row.logo_url) card.logoUrl = row.logo_url;
   return card;

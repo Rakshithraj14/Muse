@@ -1,4 +1,4 @@
-import type { LeadScore, ScanQuota } from "@leadlens/shared";
+import type { EventAiSummary, EventPosterExtraction, LeadScore, ScanQuota } from "@leadlens/shared";
 import { planAt, startOfNextMonth, teamRuns } from "../billing/entitlement";
 import type { Env } from "../router";
 import type { CardReading } from "./answer";
@@ -9,10 +9,37 @@ export interface StoredLeadScore {
   profileHash: string;
 }
 
-export type StoredScanResult = CardReading | StoredLeadScore;
+export interface StoredEventPoster {
+  kind: "event_poster";
+  event: EventPosterExtraction;
+  unclear: Array<keyof EventPosterExtraction>;
+}
+
+export interface StoredEventSummary {
+  kind: "event_summary";
+  summary: EventAiSummary;
+}
+
+export type StoredScanResult =
+  | CardReading
+  | StoredLeadScore
+  | StoredEventPoster
+  | StoredEventSummary;
+
+export function isStoredCardReading(value: StoredScanResult): value is CardReading {
+  return !("kind" in value);
+}
 
 export function isStoredLeadScore(value: StoredScanResult): value is StoredLeadScore {
   return "kind" in value && value.kind === "score_lead";
+}
+
+export function isStoredEventPoster(value: StoredScanResult): value is StoredEventPoster {
+  return "kind" in value && value.kind === "event_poster";
+}
+
+export function isStoredEventSummary(value: StoredScanResult): value is StoredEventSummary {
+  return "kind" in value && value.kind === "event_summary";
 }
 
 /** Longer than a scan can take. A pending scan older than this was cut off. */

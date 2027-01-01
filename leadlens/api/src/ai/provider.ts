@@ -1,12 +1,14 @@
 import type { CompanyProfile, ContactFields, ScoringCriteriaConfig, ScoringCriterion } from "@leadlens/shared";
 import type { Env } from "../router";
-import { geminiReader } from "./gemini";
+import { geminiEventPosterReader, geminiReader } from "./gemini";
 import {
   DEFAULT_GPUNET_BASE_URL,
   DEFAULT_GPUNET_SCORING_MODEL,
   DEFAULT_GPUNET_VISION_MODEL,
   gpunetCompanyProfiler,
   gpunetCriteriaAllocator,
+  gpunetEventPosterReader,
+  gpunetEventSummaryWriter,
   gpunetLeadScorer,
   gpunetReader,
 } from "./gpunet";
@@ -61,6 +63,21 @@ export interface CompanyProfileContext {
 export type CompanyProfileFetcher = (
   company: string,
   context?: CompanyProfileContext,
+) => Promise<unknown>;
+
+/**
+ * Asks a vision model to read an event poster photo into name/date/location.
+ * Returns the raw JSON answer, which `event-ai.ts` validates strictly.
+ */
+export type EventPosterReader = (image: CardImage) => Promise<unknown>;
+
+/**
+ * Asks a scoring/text model to write a post-event summary from captured leads.
+ * Returns the raw JSON answer, which `event-ai.ts` validates strictly.
+ */
+export type EventSummaryWriter = (
+  payload: Parameters<typeof import("./prompt").eventSummaryRequestText>[0],
+  deadline?: number,
 ) => Promise<unknown>;
 
 export type ProviderErrorKind =
@@ -158,6 +175,51 @@ export function criteriaAllocator(env: Env): CriteriaAllocator | null {
   const gpunetKey = env.GPUNET_API_KEY?.trim();
   if (!gpunetKey) return null;
   return gpunetCriteriaAllocator({
+    apiKey: gpunetKey,
+    baseUrl: env.GPUNET_BASE_URL?.trim() || DEFAULT_GPUNET_BASE_URL,
+    scoringModel: env.GPUNET_SCORING_MODEL?.trim() || DEFAULT_GPUNET_SCORING_MODEL,
+  });
+}
+
+/** Vision reader for event posters (GPUNET default, Gemini fallback or when selected). */
+export function eventPosterReader(env: Env): EventPosterReader | null {
+  const choice = env.AI_PROVIDER?.trim().toLowerCase();
+  const gpunetKey = env.GPUNET_API_KEY?.trim();
+  const geminiKey = env.GEMINI_API_KEY?.trim();
+  const geminiModel = env.GEMINI_MODEL?.trim();
+
+  const makeGpunet = () =>
+    gpunetKey
+      ? gpunetEventPosterReader({
+          apiKey: gpunetKey,
+          baseUrl: env.GPUNET_BASE_URL?.trim() || DEFAULT_GPUNET_BASE_URL,
+          visionModel: env.GPUNET_VISION_MODEL?.trim() || DEFAULT_GPUNET_VISION_MODEL,
+        })
+      : null;
+
+  const makeGemini = () =>
+    geminiKey && geminiModel ? geminiEventPosterReader({ apiKey: geminiKey, model: geminiModel }) : null;
+
+  if (choice === "gpunet") return makeGpunet();
+  if (choice === "gemini") return makeGemini();
+  if (choice) {
+    console.error(`AI event poster extraction is off: unknown AI_PROVIDER "${choice}".`);
+    return null;
+  }
+
+  return makeGpunet() ?? makeGemini();
+}
+
+/** GPUNET text model writer for post-event summaries, or null if not configured. */
+export function eventSummaryWriter(env: Env): EventSummaryWriter | null {
+  const choice = env.AI_PROVIDER?.trim().toLowerCase();
+  if (choice && choice !== "gpunet") {
+    console.error(`AI event summary is off: AI_PROVIDER "${choice}" is not "gpunet".`);
+    return null;
+  }
+  const gpunetKey = env.GPUNET_API_KEY?.trim();
+  if (!gpunetKey) return null;
+  return gpunetEventSummaryWriter({
     apiKey: gpunetKey,
     baseUrl: env.GPUNET_BASE_URL?.trim() || DEFAULT_GPUNET_BASE_URL,
     scoringModel: env.GPUNET_SCORING_MODEL?.trim() || DEFAULT_GPUNET_SCORING_MODEL,

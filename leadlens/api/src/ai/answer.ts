@@ -1,4 +1,4 @@
-import type { ContactFields, LeadScore, ScoringBreakdownItem } from "@leadlens/shared";
+import type { ContactFields, EventAiSummary, EventPosterExtraction, LeadScore, ScoringBreakdownItem } from "@leadlens/shared";
 import { z } from "@leadlens/shared/schemas";
 
 const text = (max: number) => z.string().trim().max(max);
@@ -137,4 +137,80 @@ const PLAUSIBLE = {
 function ratingOf(points: number): LeadScore["rating"] {
   if (points >= 70) return "hot";
   return points >= 40 ? "warm" : "cold";
+}
+
+const posterSchema = z.object({
+  name: z.string().trim().max(500).default(""),
+  date: z.string().trim().max(40).default(""),
+  location: z.string().trim().max(500).default(""),
+});
+
+function isValidCalendarDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [y, m, d] = value.split("-").map(Number);
+  const parsed = new Date(Date.UTC(y!, m! - 1, d!));
+  return (
+    parsed.getUTCFullYear() === y &&
+    parsed.getUTCMonth() === m! - 1 &&
+    parsed.getUTCDate() === d
+  );
+}
+
+/** Validates an AI poster extraction response. Flags invalid dates as unclear instead of keeping them. */
+export function checkEventPoster(
+  answer: unknown,
+): { event: EventPosterExtraction; unclear: Array<keyof EventPosterExtraction> } | null {
+  if (!answer || typeof answer !== "object" || Array.isArray(answer)) return null;
+  const wrapped = (answer as { event?: unknown }).event;
+  const target = wrapped && typeof wrapped === "object" && !Array.isArray(wrapped) ? wrapped : answer;
+  const parsed = posterSchema.safeParse(target);
+  if (!parsed.success) {
+    console.warn(
+      "AI event poster answer refused:",
+      parsed.error.issues.map(({ path, code }) => `${path.join(".") || "answer"} ${code}`).join(", "),
+    );
+    return null;
+  }
+  const event: EventPosterExtraction = { ...parsed.data };
+  const unclear: Array<keyof EventPosterExtraction> = [];
+  if (event.date && !isValidCalendarDate(event.date)) {
+    unclear.push("date");
+    event.date = "";
+  }
+  return { event, unclear };
+}
+
+const rawSummarySchema = z.object({
+  overview: z.string().trim().min(1).transform((value) => value.replace(/—/g, ", ").slice(0, 1500).trimEnd()),
+  highlights: z
+    .array(z.string().trim().min(1).transform((value) => value.replace(/—/g, ", ").slice(0, 300).trimEnd()))
+    .max(8)
+    .default([]),
+  followUpFocus: z.string().trim().min(1).transform((value) => value.replace(/—/g, ", ").slice(0, 1000).trimEnd()),
+});
+
+/** Validates an AI event summary response and attaches authoritative server-computed counts. */
+export function checkEventSummary(
+  answer: unknown,
+  counts: { leadCount: number; hotCount: number; warmCount: number; coldCount: number },
+  generatedAt: string,
+): EventAiSummary | null {
+  const parsed = rawSummarySchema.safeParse(answer);
+  if (!parsed.success) {
+    console.warn(
+      "AI event summary answer refused:",
+      parsed.error.issues.map(({ path, code }) => `${path.join(".") || "answer"} ${code}`).join(", "),
+    );
+    return null;
+  }
+  return {
+    overview: parsed.data.overview,
+    highlights: parsed.data.highlights,
+    followUpFocus: parsed.data.followUpFocus,
+    generatedAt,
+    leadCount: counts.leadCount,
+    hotCount: counts.hotCount,
+    warmCount: counts.warmCount,
+    coldCount: counts.coldCount,
+  };
 }

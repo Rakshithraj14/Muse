@@ -5,6 +5,10 @@ import {
   COMPANY_PROFILE_INSTRUCTIONS,
   COMPANY_PROFILE_WEBSITE_INSTRUCTIONS,
   companyProfileRequestText,
+  EVENT_POSTER_INSTRUCTIONS,
+  eventPosterRequestText,
+  EVENT_SUMMARY_INSTRUCTIONS,
+  eventSummaryRequestText,
   SCORING_INSTRUCTIONS,
   scoringRequestText,
   VISION_INSTRUCTIONS,
@@ -15,6 +19,8 @@ import {
   type CardReader,
   type CompanyProfileFetcher,
   type CriteriaAllocator,
+  type EventPosterReader,
+  type EventSummaryWriter,
   type LeadScorer,
 } from "./provider";
 
@@ -27,7 +33,7 @@ export const GPUNET_USER_AGENT =
 
 export const TIMEOUT_MS = 60_000;
 
-type GpunetStage = "vision" | "scoring" | "company_profile";
+type GpunetStage = "vision" | "scoring" | "company_profile" | "event_poster" | "event_summary";
 
 interface ChatMessageContentPart {
   type?: string;
@@ -229,6 +235,57 @@ export function gpunetCompanyProfiler({
       ],
       Date.now() + timeoutMs,
       "company_profile",
+    );
+  };
+}
+
+export function gpunetEventPosterReader({
+  apiKey,
+  baseUrl = DEFAULT_GPUNET_BASE_URL,
+  visionModel = DEFAULT_GPUNET_VISION_MODEL,
+  timeoutMs = TIMEOUT_MS,
+}: Omit<GpunetOptions, "scoringModel">): EventPosterReader {
+  const { complete } = makeGpunetClient({ apiKey, baseUrl, timeoutMs });
+
+  return async (image) => {
+    return complete(
+      visionModel,
+      [
+        { role: "system", content: EVENT_POSTER_INSTRUCTIONS },
+        {
+          role: "user",
+          content: [
+            {
+              type: "image_url",
+              image_url: { url: `data:${image.mimeType};base64,${image.data}` },
+            },
+            { type: "text", text: eventPosterRequestText() },
+          ],
+        },
+      ],
+      Date.now() + timeoutMs,
+      "event_poster",
+    );
+  };
+}
+
+export function gpunetEventSummaryWriter({
+  apiKey,
+  baseUrl = DEFAULT_GPUNET_BASE_URL,
+  scoringModel = DEFAULT_GPUNET_SCORING_MODEL,
+  timeoutMs = TIMEOUT_MS,
+}: Omit<GpunetOptions, "visionModel">): EventSummaryWriter {
+  const { complete } = makeGpunetClient({ apiKey, baseUrl, timeoutMs });
+
+  return async (payload, deadline = Date.now() + timeoutMs) => {
+    return complete(
+      scoringModel,
+      [
+        { role: "system", content: EVENT_SUMMARY_INSTRUCTIONS },
+        { role: "user", content: eventSummaryRequestText(payload) },
+      ],
+      deadline,
+      "event_summary",
     );
   };
 }
