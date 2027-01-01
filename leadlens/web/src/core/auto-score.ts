@@ -11,8 +11,20 @@ interface VisitOptions {
   onQuota: (quota: ScanQuota) => void;
 }
 
-/** Leads being scored now. Shared, as a request outlives the visit that sent it. */
+/** Leads being scored now. Shared across AutoScoreVisit and bulk import so requests never duplicate. */
 const inFlight = new Set<string>();
+
+export function isLeadScoringInFlight(id: string): boolean {
+  return inFlight.has(id);
+}
+
+export function markLeadScoringInFlight(id: string): void {
+  inFlight.add(id);
+}
+
+export function unmarkLeadScoringInFlight(id: string): void {
+  inFlight.delete(id);
+}
 
 /**
  * Scores the leads without a score, one at a time, while the leads are on screen. Each lead is
