@@ -22,6 +22,11 @@ export interface SyncTable<Item> {
   /** Default values used when an optional field is omitted (e.g. from older clients). */
   defaults?: Record<string, unknown>;
   toItem: (row: any) => Item;
+  /**
+   * Adjusts a later edit that was made on an older copy, for fields where replacing the saved
+   * value would lose what another device added to it. Gets the saved values as they are stored.
+   */
+  mergeStale?: (saved: Fields, changes: Fields) => Fields;
   /** Throws an HttpError if a record may not be saved like this. */
   check?: (fields: Fields) => void;
   /**
@@ -128,9 +133,8 @@ export class SyncStore<Item> {
    * saved copy back to decide again. A time in the future says nothing about which edit was
    * later, so it never wins over a copy the device has not seen.
    */
-  async update(id: string, { version, updatedAt, ...edits }: Edit & Partial<Fields>): Promise<Item> {
-    const changes = edits as Fields;
-    const keys = Object.keys(changes);
+  async update(id: string, { version, updatedAt, ...edits }: Edit & Fields): Promise<Item> {
+    const keys = Object.keys(edits);
     const editedAt = notInFuture(updatedAt);
     const clockIsAhead = editedAt !== updatedAt;
 
@@ -138,6 +142,8 @@ export class SyncStore<Item> {
       const saved = await this.#find(id);
       if (!saved) throw notFound();
       if (saved.deleted_at) throw this.#deleted(saved);
+      const changes =
+        version === saved.version ? edits : (this.table.mergeStale?.(this.#fields(saved), edits) ?? edits);
       const isLater = editedAt > saved.updated_at;
       const wins = version === saved.version || (isLater && !clockIsAhead);
       // Nothing to change. Also the answer to a request that is repeated because its response

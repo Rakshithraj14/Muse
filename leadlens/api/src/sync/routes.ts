@@ -13,6 +13,9 @@ const deleteQuery = z.object({
   version: z.string("Required").regex(/^\d{1,15}$/, "Must be a version number").transform(Number),
 });
 
+/** A lead with 50 full voice notes takes 300 kB in scripts like Devanagari, at 3 bytes per letter. */
+const MAX_RECORD_BYTES = 400_000;
+
 interface Schemas {
   create: z.ZodType<any>;
   patch: z.ZodType<any>;
@@ -40,7 +43,7 @@ export function syncRoutes<Item>(table: SyncTable<Item>, schemas: Schemas): Rout
       method: "POST",
       path,
       handler: signedIn(async (context, user) => {
-        const body = await readBody(context.request, schemas.create);
+        const body = await readBody(context.request, schemas.create, MAX_RECORD_BYTES);
         const { item, created } = await store(context, user).create(body);
         return json(item, { status: created ? 201 : 200 });
       }),
@@ -55,7 +58,7 @@ export function syncRoutes<Item>(table: SyncTable<Item>, schemas: Schemas): Rout
       path: `${path}/:id`,
       handler: signedIn(async (context, user) => {
         const id = idOf(context);
-        const body = await readBody(context.request, schemas.patch);
+        const body = await readBody(context.request, schemas.patch, MAX_RECORD_BYTES);
         return json(await store(context, user).update(id, body));
       }),
     },

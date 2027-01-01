@@ -69,6 +69,21 @@ export function safeParseVoiceNotes(raw: string | null | undefined): LeadVoiceNo
 }
 
 /**
+ * The notes of both lists, oldest first. Used when two devices changed the same lead, so that
+ * neither loses a note. Above the limit, the newest ones stay.
+ */
+export function joinVoiceNotes(
+  a: readonly LeadVoiceNote[] | null | undefined,
+  b: readonly LeadVoiceNote[] | null | undefined,
+): LeadVoiceNote[] | null {
+  const byId = new Map([...(a ?? []), ...(b ?? [])].map((note) => [note.id, note]));
+  const joined = [...byId.values()].sort(
+    (x, y) => x.createdAt.localeCompare(y.createdAt) || x.id.localeCompare(y.id),
+  );
+  return joined.length > 0 ? joined.slice(-MAX_VOICE_NOTES_PER_LEAD) : null;
+}
+
+/**
  * Unknown keys are refused rather than ignored, so nothing a device sends is lost silently.
  * That includes `thumbnail` and `poster`: images do not belong in these requests.
  */

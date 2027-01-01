@@ -148,6 +148,56 @@ describe("two devices of one user", () => {
     return { phone, laptop, id };
   }
 
+  // Each device sends its whole list of voice notes, so one must not wipe the note of the other.
+  it.each(["phone", "laptop"] as const)("keep voice notes added on both, when the %s syncs first", async (first) => {
+    const phone = await device();
+    const laptop = await device();
+    const { id } = phone.leads.add(asha);
+    phone.leads.addVoiceNote(id, { text: "Old" });
+    await phone.sync();
+    await laptop.sync();
+    tick();
+    phone.leads.addVoiceNote(id, { text: "From phone" });
+    tick();
+    laptop.leads.addVoiceNote(id, { text: "From laptop" });
+    for (const one of first === "phone" ? [phone, laptop, phone] : [laptop, phone, laptop]) await one.sync();
+    for (const { lead, conflicts, engine } of [phone, laptop]) {
+      expect(lead(id)!.voiceNotes!.map(({ text }) => text)).toEqual(["Old", "From phone", "From laptop"]);
+      expect(conflicts()).toEqual([]);
+      expect(engine.pending()).toEqual({ waiting: 0, rejected: [] });
+    }
+  });
+
+  it("delete a voice note on both, while the other one adds its own", async () => {
+    const phone = await device();
+    const laptop = await device();
+    const { id } = phone.leads.add(asha);
+    const old = phone.leads.addVoiceNote(id, { text: "Old" })!;
+    await phone.sync();
+    await laptop.sync();
+    tick();
+    phone.leads.addVoiceNote(id, { text: "New" });
+    tick();
+    laptop.leads.removeVoiceNote(id, old.id);
+    await laptop.sync();
+    await phone.sync();
+    await laptop.sync();
+    for (const { lead } of [phone, laptop]) {
+      expect(lead(id)!.voiceNotes!.map(({ text }) => text)).toEqual(["New"]);
+    }
+  });
+
+  it("sync a lead with as many and as long voice notes as the form allows", async () => {
+    const phone = await device();
+    const laptop = await device();
+    const { id } = phone.leads.add(asha);
+    for (let i = 0; i < 50; i++) phone.leads.addVoiceNote(id, { text: "\u0928".repeat(2000) });
+    await phone.sync();
+    await laptop.sync();
+    expect(phone.engine.pending().rejected).toEqual([]);
+    expect(laptop.lead(id)!.voiceNotes).toHaveLength(50);
+  });
+
   it("take the account's copy on a conflict and keep the lost edit for the user", async () => {
     const { phone, id } = await conflicting();
     expect(phone.lead(id)).toMatchObject({ notes: "from laptop", company: "" });

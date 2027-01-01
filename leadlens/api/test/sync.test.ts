@@ -92,7 +92,7 @@ describe("leads", () => {
   });
 
   it("rejects a body that is too large", async () => {
-    expect((await asha("POST", "/leads", leadInput(LEAD, { notes: "x".repeat(200_000) }))).status).toBe(413);
+    expect((await asha("POST", "/leads", leadInput(LEAD, { notes: "x".repeat(450_000) }))).status).toBe(413);
   });
 });
 

@@ -1,5 +1,5 @@
-import type { LeadScore, LeadStatus, SyncedLead } from "@leadlens/shared";
-import { leadCreateSchema, leadPatchSchema, safeParseVoiceNotes } from "@leadlens/shared/schemas";
+import type { LeadScore, LeadStatus, LeadVoiceNote, SyncedLead } from "@leadlens/shared";
+import { joinVoiceNotes, leadCreateSchema, leadPatchSchema, safeParseVoiceNotes } from "@leadlens/shared/schemas";
 import { safeParseBreakdown } from "@leadlens/shared/scoring";
 import { HttpError } from "../http";
 import { removePhotosOfDeletedLeads } from "../media/photo-storage";
@@ -60,8 +60,27 @@ export function returnMergedLeads(
     .bind(userId, id, version, workspaceId);
 }
 
+/** Notes that cannot be read must not keep the lead from loading, but should not vanish unnoticed. */
+export function readVoiceNotes(raw: string | null | undefined, leadId: string): LeadVoiceNote[] | null {
+  const notes = safeParseVoiceNotes(raw);
+  if (raw && raw !== "[]" && !notes) console.warn(`The voice notes of lead ${leadId} are unreadable.`);
+  return notes;
+}
+
 export const leads: SyncTable<SyncedLead> = {
   name: "leads",
+  // A device sends its whole list, which may lack a note that another device just added. The API
+  // does not know the older copy, so a note deleted in such an edit comes back; none gets lost.
+  mergeStale: (saved, changes) =>
+    "voiceNotes" in changes
+      ? {
+          ...changes,
+          voiceNotes: joinVoiceNotes(
+            safeParseVoiceNotes(saved.voiceNotes as string | null),
+            changes.voiceNotes as LeadVoiceNote[] | null,
+          ),
+        }
+      : changes,
   columns: {
     name: "name",
     phone: "phone",
@@ -114,7 +133,7 @@ export const leads: SyncTable<SyncedLead> = {
     scorePitch: row.score_pitch ?? null,
     scoreBreakdown: safeParseBreakdown(row.score_breakdown),
     scoreProfileHash: row.score_profile_hash ?? null,
-    voiceNotes: safeParseVoiceNotes(row.voice_notes),
+    voiceNotes: readVoiceNotes(row.voice_notes, row.id),
     isFavorite: Boolean(row.is_favorite),
     archivedAt: row.archived_at ?? null,
     createdAt: row.created_at,

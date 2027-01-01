@@ -1,4 +1,5 @@
-import type { Lead, LeadEvent } from "@leadlens/shared";
+import type { Lead, LeadEvent, LeadVoiceNote } from "@leadlens/shared";
+import { joinVoiceNotes } from "@leadlens/shared/schemas";
 import type { EventStore } from "../events";
 import type { LeadStore } from "../lead-store";
 import { createId, type LocalList } from "../local-list";
@@ -269,8 +270,11 @@ export class SyncEngine {
       const now = fieldsOf(local, table.keys);
       const untouched = table.keys.filter((key) => sameValue(now[key], sent[key]));
       const news = untouched.filter((key) => !sameValue(now[key], fields[key]));
-      if (news.length === 0) return items;
-      const next = { ...local, ...pick(fields, news) };
+      const notes = mergeNotes(sent, now, fields);
+      const hasNewNotes =
+        table.name === "leads" && !untouched.includes("voiceNotes") && !sameValue(notes, now.voiceNotes);
+      if (news.length === 0 && !hasNewNotes) return items;
+      const next = { ...local, ...pick(fields, news), ...(hasNewNotes && { voiceNotes: notes }) };
       if (untouched.length === table.keys.length) next.updatedAt = saved.updatedAt;
       return items.map((item) => (item === local ? next : item));
     });
@@ -295,11 +299,16 @@ export class SyncEngine {
       // edit, and the later one counts, as the API would decide it.
       const isLater = !base && sent !== undefined && local.updatedAt > current.updatedAt;
       const changed = changesOf({ ...theirs, ...edits }, theirs);
-      const mine = pick(changed, Object.keys(changed).filter((key) => !isScoreKey(key)));
+      // Voice notes of both copies fit together, so they are no question for the user.
+      const mine = pick(changed, Object.keys(changed).filter((key) => !isScoreKey(key) && key !== "voiceNotes"));
+      const notes = "voiceNotes" in edits && { voiceNotes: mergeNotes(known, now, theirs) };
+      if (notes && !sameValue(notes.voiceNotes, theirs.voiceNotes)) this.#again = true;
       if (isLater) this.#again = true;
       // Kept aside first, so that it cannot get lost if one of the next steps fails.
       else if (Object.keys(mine).length > 0) this.#addConflict({ table: name, id, kind: "changed", mine });
-      const next = isLater ? { ...theirs, ...edits } : { ...theirs, updatedAt: current.updatedAt };
+      const next = isLater
+        ? { ...theirs, ...edits, ...notes }
+        : { ...theirs, ...notes, updatedAt: current.updatedAt };
       this.#apply(table, (items) => items.map((item) => (item.id === id ? { ...item, ...next } : item)));
     }
     this.#setBase(table, id, copy);
@@ -586,6 +595,15 @@ function sameValue(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
   return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/** Their notes and mine, without those that either side has deleted since the common copy. */
+function mergeNotes(base: Fields | undefined, mine: Fields, theirs: Fields): Fields[string] {
+  const notesOf = (fields: Fields | undefined) => (fields?.voiceNotes ?? []) as unknown as LeadVoiceNote[];
+  const idsOf = (fields: Fields | undefined) => new Set(notesOf(fields).map(({ id }) => id));
+  const [before, here, there] = [idsOf(base), idsOf(mine), idsOf(theirs)];
+  const isKept = ({ id }: LeadVoiceNote) => !before.has(id) || (here.has(id) && there.has(id));
+  return joinVoiceNotes(notesOf(theirs).filter(isKept), notesOf(mine).filter(isKept)) as unknown as Fields[string];
 }
 
 /** Very old records may lack a field. */

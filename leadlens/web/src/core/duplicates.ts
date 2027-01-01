@@ -1,4 +1,5 @@
 import type { ContactFields, Lead } from "@leadlens/shared";
+import { MAX_VOICE_NOTES_PER_LEAD } from "@leadlens/shared/schemas";
 import { cleanFields, CONTACT_KEYS, type LeadFields } from "./lead-fields";
 import { DEFAULT_STATUS } from "./lead-status";
 import { samePhone } from "./phone";
@@ -65,7 +66,7 @@ export function combineLead(saved: Lead, incoming: LeadFields): LeadFields {
     }
   }
   mergedVoice.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  combined.voiceNotes = mergedVoice.length > 0 ? mergedVoice.slice(0, 50) : null;
+  combined.voiceNotes = mergedVoice.length > 0 ? mergedVoice.slice(-MAX_VOICE_NOTES_PER_LEAD) : null;
   // The default was probably not chosen, so it does not undo progress.
   if (newer.status !== DEFAULT_STATUS) combined.status = newer.status;
   combined.eventId = newer.eventId ?? combined.eventId;
