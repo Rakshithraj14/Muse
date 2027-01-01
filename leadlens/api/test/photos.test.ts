@@ -260,6 +260,38 @@ describe("deleting a lead with a photo", () => {
     consoleError.mockRestore();
   });
 
+  it("remembers a photo the lead did not know about when storage is down", async () => {
+    const api = createApi();
+    const user = await api.signIn("judy");
+    givePlan(api, user.id, "pro");
+    const [leadId, next] = [idOf(17), idOf(18)];
+    await user.send("POST", "/leads", leadInput(leadId));
+    await user.send("POST", "/leads", leadInput(next));
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    api.db.before("UPDATE leads", () => {
+      throw new Error("D1_ERROR: network connection lost");
+    });
+    await user.sendRaw("PUT", `/leads/${leadId}/photo`, JPEG, { "Content-Type": "image/jpeg" });
+    api.r2.outage = new Error("R2 unavailable");
+    expect((await user.send("DELETE", `/leads/${leadId}?version=1`)).status).toBe(200);
+    expect(api.r2.objects.size).toBe(1);
+
+    api.r2.outage = null;
+    expect((await user.send("DELETE", `/leads/${next}?version=2`)).status).toBe(200);
+    expect(api.r2.objects.size).toBe(0);
+    consoleError.mockRestore();
+  });
+
+  it("answers within seconds while storage hangs", async () => {
+    const { api, user, leadId } = await withPhoto(19);
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(api.r2, "delete").mockReturnValueOnce(new Promise(() => {}));
+    expect((await user.send("DELETE", `/leads/${leadId}?version=2`)).status).toBe(200);
+    expect((await user.send("DELETE", `/leads/${leadId}?version=2`)).status).toBe(200);
+    expect(api.r2.objects.size).toBe(0);
+    consoleError.mockRestore();
+  });
+
   it("leaves the photos of other leads and other users alone", async () => {
     const { api, user, leadId } = await withPhoto(14);
     const kept = idOf(15);

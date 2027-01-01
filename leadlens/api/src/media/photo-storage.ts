@@ -12,6 +12,8 @@ export function photoBucket({ PHOTOS }: Env): R2Bucket | null {
 
 /** R2 takes no more than this in one call. */
 const MAX_DELETED_AT_ONCE = 1000;
+/** The device waits for the answer, and sends its other changes only after it. */
+const MAX_WAIT_MS = 3_000;
 
 /**
  * After a lead was deleted. Never throws, as the lead is gone either way and its device does not ask
@@ -20,6 +22,7 @@ const MAX_DELETED_AT_ONCE = 1000;
 export async function removePhotosOfDeletedLeads(env: Env, userId: string, lead: { id: string }): Promise<void> {
   const bucket = photoBucket(env);
   if (!bucket) return;
+  const ownKey = photoKeyFor(userId, lead.id);
   try {
     const { results } = await env.DB.prepare(
       `SELECT id, photo_key AS photoKey FROM leads
@@ -29,8 +32,18 @@ export async function removePhotosOfDeletedLeads(env: Env, userId: string, lead:
       .bind(userId)
       .all<{ id: string; photoKey: string }>();
     // A failed upload can leave a photo that the lead does not know about.
-    const keys = new Set([photoKeyFor(userId, lead.id), ...results.map(({ photoKey }) => photoKey)]);
-    await bucket.delete([...keys]);
+    const keys = new Set([ownKey, ...results.map(({ photoKey }) => photoKey)]);
+    try {
+      await inTime(bucket.delete([...keys]));
+    } catch (error) {
+      // Noted for the next time, as the lead may not know about its photo.
+      await env.DB.prepare(
+        "UPDATE leads SET photo_key = ?3 WHERE user_id = ?1 AND id = ?2 AND deleted_at IS NOT NULL",
+      )
+        .bind(userId, lead.id, ownKey)
+        .run();
+      throw error;
+    }
     if (results.length === 0) return;
     await env.DB.prepare(
       `UPDATE leads SET photo_key = NULL
@@ -40,5 +53,17 @@ export async function removePhotosOfDeletedLeads(env: Env, userId: string, lead:
       .run();
   } catch (error) {
     console.error(`Photos of deleted leads of user ${userId} were not all removed.`, error);
+  }
+}
+
+async function inTime(work: Promise<void>): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("Photo storage took too long.")), MAX_WAIT_MS);
+  });
+  try {
+    await Promise.race([work, late]);
+  } finally {
+    clearTimeout(timer);
   }
 }
