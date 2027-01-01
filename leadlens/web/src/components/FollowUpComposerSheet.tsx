@@ -2,6 +2,7 @@ import type { FollowUpTone, Lead, LeadEvent, MessageChannel } from "@leadlens/sh
 import {
   buildFollowUpDraft,
   FOLLOW_UP_TONES,
+  isTemplateEdited,
   voiceNotesForMessage,
 } from "@leadlens/shared/messages";
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -53,6 +54,7 @@ export function FollowUpComposerSheet({
     [lead.voiceNotes],
   );
   const senderName = account?.user?.name ? greetingName(account.user.name) : "";
+  const rating = lead.scoreRating ?? "warm";
   const ratingLabel = lead.scoreRating
     ? `${lead.scoreRating.charAt(0).toUpperCase()}${lead.scoreRating.slice(1)}`
     : "Warm (default)";
@@ -200,6 +202,12 @@ export function FollowUpComposerSheet({
             })}
           </div>
         </div>
+
+        {tone === "short" && isTemplateEdited(rating, channel, templates[rating][channel]) && (
+          <p className="text-[0.8125rem] text-muted">
+            You wrote this template yourself, so its text stays as it is. Only the voice notes are shortened.
+          </p>
+        )}
 
         {/* Voice notes context toggle */}
         {voiceCount > 0 ? (

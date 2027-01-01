@@ -3,6 +3,7 @@ import {
   cloneDefaultMessageMatrix,
   defaultMessageTemplate,
   renderMessageTemplate,
+  voiceNotesForMessage,
 } from "@leadlens/shared/messages";
 import { messageMatrixSchema } from "@leadlens/shared/schemas";
 import { greetingName } from "./lead-actions";
@@ -124,7 +125,7 @@ export function createMessageTemplateStore(
  */
 export function renderLeadMatrixMessage(
   matrix: MessageMatrix,
-  lead: Pick<Lead, "name" | "company" | "scoreRating" | "scorePitch" | "scorePoints">,
+  lead: Pick<Lead, "name" | "company" | "scoreRating" | "scorePitch" | "scorePoints" | "voiceNotes">,
   channel: MessageChannel,
   options: { eventName?: string; senderName?: string; senderCompany?: string } = {},
 ): MessageTemplate | null {
@@ -139,5 +140,7 @@ export function renderLeadMatrixMessage(
     sender_company: options.senderCompany,
     pitch: lead.scorePitch ?? "",
     score: lead.scorePoints ?? "",
+    // Only used where the user has put the placeholder into the template.
+    voice_context: voiceNotesForMessage(lead.voiceNotes),
   });
 }

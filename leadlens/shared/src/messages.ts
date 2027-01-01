@@ -182,7 +182,7 @@ function shorten(joined: string, maxChars: number): string {
   const sliced = joined.slice(0, Math.max(0, maxChars - 3));
   const lastSpace = sliced.lastIndexOf(" ");
   const boundary = lastSpace > maxChars * 0.6 ? sliced.slice(0, lastSpace) : sliced;
-  return `${boundary.trimEnd()}...`;
+  return `${boundary.replace(/[\s.,;|]+$/, "")}...`;
 }
 
 /**
@@ -222,6 +222,9 @@ export function renderMessageTemplate(
   };
 }
 
+const SIGN_OFF =
+  /\n\n(?:(?:best|kind|warm|warmest|kindest) (?:regards|wishes)|regards|best|cheers|warmly|sincerely|yours \w+|many thanks|thank you|thanks(?: (?:and|&) regards)?)[,.!]?(?:\n|$)/i;
+
 /**
  * Injects voice note context into a rendered draft if it isn't already present.
  * Kept natural and free of em-dashes.
@@ -239,7 +242,7 @@ export function weaveVoiceContext(
 
   // Place before sign-off ("Best," / "Regards," / "Sincerely,") in email drafts when possible.
   if (channel === "email") {
-    const signOffMatch = /\n\n(?:Best|Warm regards|Regards|Sincerely|Cheers|Thanks),?\n/.exec(draft.body);
+    const signOffMatch = SIGN_OFF.exec(draft.body);
     if (signOffMatch && signOffMatch.index !== undefined) {
       const before = draft.body.slice(0, signOffMatch.index).trimEnd();
       const after = draft.body.slice(signOffMatch.index);
@@ -291,14 +294,16 @@ export function applyFollowUpTone(
       .replace(/^(?:Hi|Hey)\s+there[,!]/i, "Hello,")
       .replace(/^Hi\s+([^,\n!]+)[,!]/i, "Dear $1,")
       .replace(/^Hey\s+([^,\n!]+)[,!]/i, "Dear $1,")
-      .replace(/\blovely meeting you\b/gi, "it was a pleasure speaking with you")
-      .replace(/\bgreat meeting you\b/gi, "it was a pleasure meeting you")
+      .replace(
+        /(?<=^|[,.!?]\s|\n)(?:it was )?(?:great|lovely) meeting you\b/gi,
+        (clause) => `${/^[A-Z]/.test(clause) ? "It" : "it"} was a pleasure meeting you`,
+      )
       .replace(/\bgrab 15 mins\b/gi, "schedule a 15-minute call")
       .replace(/\bjump on a brief intro call\b/gi, "arrange a brief introductory call")
-      .replace(/[,.]?\s*\bno rush\b\.?/gi, ". Please let me know at your convenience.")
+      .replace(/[,.] no rush(?:[.!]|$)/gim, ". Please let me know at your convenience.")
       .replace(/\bBest,\s*$/im, "Warm regards,")
       .replace(/\bCheers,\s*$/im, "Warm regards,")
-      .replace(/!/g, ".");
+      .replace(/!(?=\s|$)/g, ".");
 
     const subject =
       channel === "email"
@@ -349,7 +354,7 @@ function formatShortSnippet(text: string, maxLen: number): string {
   if (clean.length <= maxLen) return /[.!?\u0964\u2026]$/.test(clean) ? clean : `${clean}.`;
   const cut = clean.slice(0, maxLen - 3);
   const space = cut.lastIndexOf(" ");
-  return `${(space > maxLen * 0.5 ? cut.slice(0, space) : cut).trimEnd()}...`;
+  return `${(space > maxLen * 0.5 ? cut.slice(0, space) : cut).replace(/[\s.,;|]+$/, "")}...`;
 }
 
 /**
@@ -365,26 +370,28 @@ export function buildFollowUpDraft(options: {
   includeVoiceContext?: boolean;
 }): MessageTemplate {
   const effectiveRating: MessageRating = options.rating ?? "warm";
-  const baseTemplate = options.matrix[effectiveRating][options.channel];
-  const includeVoice = options.includeVoiceContext !== false;
-  const voiceContext = includeVoice ? (options.vars.voice_context ?? "").trim() : "";
+  const { channel, tone, vars } = options;
+  const template = options.matrix[effectiveRating][channel];
+  const context = options.includeVoiceContext === false ? "" : (vars.voice_context ?? "").trim();
+  // The notes go in last: changing the tone must not change what the user said.
+  const rendered = renderMessageTemplate(template, { ...vars, voice_context: context && NOTES_GO_HERE });
 
-  const rendered = renderMessageTemplate(baseTemplate, {
-    ...options.vars,
-    voice_context: voiceContext,
-  });
-
-  const withContext = includeVoice
-    ? weaveVoiceContext(rendered, voiceContext, options.channel)
-    : rendered;
-
-  const draft = applyFollowUpTone(withContext, options.tone, options.channel, {
-    ...options.vars,
-    voice_context: voiceContext,
-  });
+  // The app's own short text replaces its own template, but never what the user has written.
+  const isOwnTemplate = isTemplateEdited(effectiveRating, channel, template);
+  if (tone === "short" && !isOwnTemplate) {
+    return applyFollowUpTone(rendered, tone, channel, { ...vars, voice_context: context });
+  }
+  const toned = tone === "short" ? rendered : applyFollowUpTone(rendered, tone, channel, vars);
   // Without a name, the template fills in "Best regards", which must not follow another sign-off.
-  return { ...draft, body: draft.body.replace(/\n(?:Best|Warm regards),\n(?=Best regards)/, "\n") };
+  const body = toned.body.replace(/\n(?:Best|Warm regards),\n(?=Best regards)/, "\n");
+  const notes = tone === "short" && context ? formatShortSnippet(context, 110) : context;
+  const fill = (text: string) => text.replaceAll(NOTES_GO_HERE, () => notes);
+  const draft = { subject: fill(toned.subject), body: fill(body) };
+  return body.includes(NOTES_GO_HERE) ? draft : weaveVoiceContext(draft, notes, channel);
 }
+
+/** Stands for the voice notes while the tone changes. A character that no text contains. */
+const NOTES_GO_HERE = "\uE000";
 
 export function isTemplateEdited(
   rating: MessageRating,
