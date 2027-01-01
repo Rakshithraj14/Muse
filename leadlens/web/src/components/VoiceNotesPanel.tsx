@@ -1,7 +1,7 @@
 import type { LeadVoiceNote } from "@leadlens/shared";
 import { MAX_VOICE_NOTES_PER_LEAD } from "@leadlens/shared/schemas";
 import { useEffect, useId, useRef, useState } from "react";
-import { createId } from "../core/local-list";
+import { newVoiceNote } from "../core/lead-fields";
 import { useDictation } from "../speech";
 import { Icon } from "./Icon";
 
@@ -19,13 +19,15 @@ interface VoiceNotesPanelProps {
   onChange: (next: LeadVoiceNote[] | null) => void;
   /** Compact inline mode used on lead cards to add/view quickly. */
   compact?: boolean;
+  /** Told about a note that is written but not added yet, so that saving the form keeps it. */
+  onPending?: (note: LeadVoiceNote | null) => void;
 }
 
 /**
  * Multiple timestamped voice notes per lead. Each note is stored as text (no audio kept)
  * and feeds context directly into follow-up email and WhatsApp drafts.
  */
-export function VoiceNotesPanel({ notes, onChange, compact = false }: VoiceNotesPanelProps) {
+export function VoiceNotesPanel({ notes, onChange, compact = false, onPending }: VoiceNotesPanelProps) {
   const id = useId();
   const list = notes ?? [];
   const [draftText, setDraftText] = useState("");
@@ -43,12 +45,15 @@ export function VoiceNotesPanel({ notes, onChange, compact = false }: VoiceNotes
     }
   }, [listening, draftText]);
 
+  useEffect(() => onPending?.(newVoiceNote(draftText, label)), [draftText, label]);
+
   const atLimit = list.length >= MAX_VOICE_NOTES_PER_LEAD;
 
   function addNote() {
-    if (listening) stop();
-    const cleaned = draftText.trim();
-    if (!cleaned) {
+    // Ends at once: words that arrive later would fill the emptied field again.
+    cancel();
+    const nextNote = newVoiceNote(draftText, label);
+    if (!nextNote) {
       setError("Speak or type a voice note before adding it.");
       return;
     }
@@ -56,13 +61,6 @@ export function VoiceNotesPanel({ notes, onChange, compact = false }: VoiceNotes
       setError(`Limit reached (${MAX_VOICE_NOTES_PER_LEAD} voice notes per lead). Delete one first.`);
       return;
     }
-    const cleanLabel = label.trim().slice(0, 40);
-    const nextNote: LeadVoiceNote = {
-      id: createId(),
-      text: cleaned.slice(0, 2000),
-      ...(cleanLabel ? { label: cleanLabel } : {}),
-      createdAt: new Date().toISOString(),
-    };
     try {
       onChange([...list, nextNote]);
       setDraftText("");
@@ -151,7 +149,7 @@ export function VoiceNotesPanel({ notes, onChange, compact = false }: VoiceNotes
                 type="button"
                 aria-pressed={active}
                 onClick={() => setLabel(active ? "" : preset)}
-                className="cursor-pointer rounded-full border border-hairline bg-panel px-2.5 py-1 text-[0.6875rem] font-bold text-muted transition-colors hover:border-border hover:text-text aria-pressed:border-accent aria-pressed:bg-accent-soft aria-pressed:text-accent-text"
+                className="min-h-8 cursor-pointer rounded-full border border-hairline bg-panel px-2.5 py-1 text-[0.6875rem] font-bold text-muted transition-colors hover:border-border hover:text-text aria-pressed:border-accent aria-pressed:bg-accent-soft aria-pressed:text-accent-text"
               >
                 {preset}
               </button>
@@ -188,7 +186,7 @@ export function VoiceNotesPanel({ notes, onChange, compact = false }: VoiceNotes
                 <span className="text-text">Listening...</span>
               </>
             ) : (
-              <span className="text-muted">Transcript only, audio stays private</span>
+              <span className="text-muted">Only the text is saved</span>
             )}
           </div>
           <div className="flex items-center gap-2">

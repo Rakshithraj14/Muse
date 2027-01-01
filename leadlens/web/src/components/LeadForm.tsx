@@ -1,5 +1,5 @@
-import type { ContactFields, Lead } from "@leadlens/shared";
-import { useEffect, useState, type FormEvent } from "react";
+import type { ContactFields, Lead, LeadVoiceNote } from "@leadlens/shared";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { findDuplicates, type Duplicate } from "../core/duplicates";
 import { sortEvents } from "../core/events";
 import { hasContactField, type LeadFields } from "../core/lead-fields";
@@ -76,6 +76,7 @@ export function LeadForm({
   const [addingEvent, setAddingEvent] = useState(false);
   const [posterDropped, setPosterDropped] = useState(false);
   const events = useEvents();
+  const pendingNote = useRef<LeadVoiceNote | null>(null);
 
   useEffect(() => onChange?.(draft), [draft]);
 
@@ -130,7 +131,8 @@ export function LeadForm({
 
   function save(into: Lead | null) {
     try {
-      onSave(draft, into);
+      const note = pendingNote.current;
+      onSave(note ? { ...draft, voiceNotes: [...(draft.voiceNotes ?? []), note] } : draft, into);
     } catch {
       setError("This lead could not be saved. Browser storage may be full or blocked.");
     }
@@ -187,6 +189,7 @@ export function LeadForm({
         <VoiceNotesPanel
           notes={draft.voiceNotes}
           onChange={(voiceNotes) => change({ voiceNotes })}
+          onPending={(note) => void (pendingNote.current = note)}
         />
       </div>
 

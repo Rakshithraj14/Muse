@@ -1,5 +1,6 @@
 import type { ContactFields, Lead, LeadStatus, LeadVoiceNote } from "@leadlens/shared";
 import { DEFAULT_STATUS } from "./lead-status";
+import { createId } from "./local-list";
 
 /** The parts of a lead a user can change. */
 export type LeadFields = ContactFields & {
@@ -28,6 +29,12 @@ export const EMPTY_FIELDS: LeadFields = {
   isFavorite: false,
   archivedAt: null,
 };
+
+/** A new note with the text as spoken or typed, or null if there is none. */
+export function newVoiceNote(text: string, label = ""): LeadVoiceNote | null {
+  const note = { id: createId(), text, label, createdAt: new Date().toISOString() };
+  return normalizeVoiceNotes([note])?.[0] ?? null;
+}
 
 /** Normalizes a voice note list, dropping invalid/blank entries and trimming text/labels. */
 export function normalizeVoiceNotes(raw: readonly LeadVoiceNote[] | null | undefined): LeadVoiceNote[] | null {

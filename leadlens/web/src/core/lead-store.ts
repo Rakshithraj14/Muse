@@ -1,7 +1,7 @@
 import type { Lead, LeadScore, LeadVoiceNote } from "@leadlens/shared";
 import { MAX_VOICE_NOTES_PER_LEAD } from "@leadlens/shared/schemas";
 import { combineLead } from "./duplicates";
-import { cleanFields, mergeLead, normalizeVoiceNotes, type LeadFields } from "./lead-fields";
+import { cleanFields, mergeLead, newVoiceNote, normalizeVoiceNotes, type LeadFields } from "./lead-fields";
 import { toStatus } from "./lead-status";
 import { createId, LocalList } from "./local-list";
 
@@ -85,19 +85,12 @@ export class LeadStore extends LocalList<Lead> {
   addVoiceNote(id: string, input: { text: string; label?: string }): LeadVoiceNote | null {
     const target = this.list().find((lead) => lead.id === id);
     if (!target) return null;
-    const text = input.text.trim();
-    if (!text) throw new Error("Enter voice note text.");
+    const note = newVoiceNote(input.text, input.label);
+    if (!note) throw new Error("Enter voice note text.");
     const existing = normalizeVoiceNotes(target.voiceNotes) ?? [];
     if (existing.length >= MAX_VOICE_NOTES_PER_LEAD) {
       throw new Error(`Maximum of ${MAX_VOICE_NOTES_PER_LEAD} voice notes per lead.`);
     }
-    const label = input.label?.trim().slice(0, 40);
-    const note: LeadVoiceNote = {
-      id: createId(),
-      text: text.slice(0, 2000),
-      ...(label ? { label } : {}),
-      createdAt: new Date().toISOString(),
-    };
     this.update(id, { voiceNotes: [...existing, note] });
     return note;
   }
