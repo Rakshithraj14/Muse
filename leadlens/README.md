@@ -183,6 +183,12 @@ The code is in `web/src/core/sync/`, wired up in `web/src/sync.ts`:
 
 `contract.test.ts` runs this against the real API code on an in-memory database.
 
+## Security headers
+
+The API sets its own in `api/src/cors.ts`. Those of the web app, with its Content-Security-Policy, are in
+`web/public/_headers`, which Cloudflare reads from the deployed files. After an edit of the inline script in
+`index.html` or an update of Tesseract.js, `security-headers.test.ts` shows what to change there.
+
 ## Text recognition
 
 Cards are read in the browser with [Tesseract.js](https://github.com/naptha/tesseract.js);
