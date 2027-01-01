@@ -99,6 +99,10 @@ async function fillEverything(): Promise<string> {
     "INSERT INTO mail_suppression_list (user_id, email, reason, source, created_at) VALUES (?, 'blocked@example.com', 'manual', 'manual', ?)",
     asha.id, AT,
   );
+  run(
+    "INSERT INTO crm_field_mappings (user_id, provider, mapping_json, updated_at) VALUES (?, 'salesforce', '{\"company\":\"Company\"}', ?)",
+    asha.id, AT,
+  );
   run("INSERT INTO workspace_links VALUES (?, 'code1', ?, ?, ?)", team, asha.id, AT, LATER);
   run("INSERT INTO workspace_transfers VALUES (?, ?, ?, ?, ?)", team, asha.id, ravi.id, AT, LATER);
   await asha.send("POST", `/workspaces/${team}/invites`, { email: "friend@example.com" });
@@ -146,7 +150,7 @@ describe("GET /account/export", () => {
 
     // A new table with user data has to be added to the export, or named here with a reason.
     const exported = [
-      "users", "leads", "events", "reminders", "push_subscriptions", "company_profiles", "scoring_criteria", "message_templates", "cards", "card_leads", "followup_sequences", "followup_steps",
+      "users", "leads", "events", "reminders", "push_subscriptions", "company_profiles", "scoring_criteria", "message_templates", "crm_field_mappings", "cards", "card_leads", "followup_sequences", "followup_steps",
       "gmail_connections", "mail_schedule_settings", "mail_queue", "mail_suppression_list",
       "scans", "ocr_scans", "company_profile_lookups", "subscriptions", "payment_orders", "refunds",
       "workspaces", "workspace_members", "workspace_invites",

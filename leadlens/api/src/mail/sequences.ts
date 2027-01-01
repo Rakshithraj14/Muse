@@ -1,4 +1,6 @@
 import type { FollowUpDay, FollowUpSequence, FollowUpStep, User } from "@leadlens/shared";
+import { formatVoiceNotesContext } from "@leadlens/shared/messages";
+import { safeParseVoiceNotes } from "@leadlens/shared/schemas";
 import { findProfile } from "../ai/company-profile";
 import { HttpError } from "../http";
 import type { Env } from "../router";
@@ -93,25 +95,34 @@ export async function createSequence(
 ): Promise<FollowUpSequence> {
   const lead = await db
     .prepare(
-      `SELECT l.id, l.name, l.email, l.company, e.name AS event_name
+      `SELECT l.id, l.name, l.email, l.company, l.voice_notes, e.name AS event_name
        FROM leads l
        LEFT JOIN events e ON e.user_id = l.user_id AND e.id = l.event_id AND e.deleted_at IS NULL
        WHERE l.user_id = ?1 AND l.id = ?2 AND l.deleted_at IS NULL`,
     )
     .bind(user.id, leadId)
-    .first<{ id: string; name: string; email: string; company: string; event_name: string | null }>();
+    .first<{
+      id: string;
+      name: string;
+      email: string;
+      company: string;
+      voice_notes: string | null;
+      event_name: string | null;
+    }>();
   if (!lead) throw new HttpError(404, "not_found", "Lead not found.");
   if (!lead.email.trim()) {
     throw new HttpError(422, "email_required", "Add an email address to this lead before starting a sequence.");
   }
 
   const profile = await findProfile(db, user.id);
+  const voiceContext = formatVoiceNotesContext(safeParseVoiceNotes(lead.voice_notes));
   const drafts = buildFollowUpDrafts({
     leadName: lead.name,
     leadCompany: lead.company,
     eventName: lead.event_name,
     senderName: user.name || user.email,
     profile,
+    voiceContext,
   });
 
   const id = crypto.randomUUID().replace(/-/g, "");

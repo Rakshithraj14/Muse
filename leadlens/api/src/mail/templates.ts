@@ -6,6 +6,7 @@ export interface DraftInput {
   eventName: string | null;
   senderName: string;
   profile: CompanyProfile | null;
+  voiceContext?: string;
 }
 
 export interface DraftContent {
@@ -29,6 +30,9 @@ export function buildFollowUpDrafts(input: DraftInput): DraftContent[] {
   const offering = input.profile?.offering
     ? ` We help teams with ${input.profile.offering.replace(/\.$/, "")}.`
     : "";
+  const voiceLine = input.voiceContext?.trim()
+    ? `A quick note from our conversation: ${input.voiceContext.trim()}`
+    : "";
 
   return [
     {
@@ -40,6 +44,7 @@ export function buildFollowUpDrafts(input: DraftInput): DraftContent[] {
         `Hi ${recipient},`,
         "",
         `It was great meeting you${where}.${offering}`,
+        ...(voiceLine ? ["", voiceLine] : []),
         "",
         "Would you be open to a quick 15-minute call this week to explore if there is a fit?",
         "",

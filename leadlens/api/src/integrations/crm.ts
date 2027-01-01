@@ -1,4 +1,5 @@
-import type { CrmProviderId, CrmPushResult, LeadStatus } from "@leadlens/shared";
+import type { CrmFieldMappingMap, CrmProviderId, CrmPushResult, LeadStatus } from "@leadlens/shared";
+import { applyCrmFieldMapping, isCrmMappingCustom } from "@leadlens/shared/crm";
 
 export interface CrmLeadRecord {
   id: string;
@@ -11,12 +12,14 @@ export interface CrmLeadRecord {
   status: LeadStatus;
   eventName: string | null;
   createdAt: string;
+  scoreRating?: "hot" | "warm" | "cold" | null;
+  voiceContext?: string;
 }
 
 export interface CrmAdapter {
   readonly provider: CrmProviderId;
   readonly mode: "mock" | "live";
-  push(leads: CrmLeadRecord[]): Promise<CrmPushResult>;
+  push(leads: CrmLeadRecord[], mapping?: CrmFieldMappingMap | null): Promise<CrmPushResult>;
 }
 
 /** Shapes a LeadLens lead into a HubSpot Contacts v3 properties object. */
@@ -50,6 +53,44 @@ export function toZohoLead(lead: CrmLeadRecord): Record<string, string> {
   };
 }
 
+/** Shapes a LeadLens lead into a Salesforce Lead sObject (REST v59). */
+export function toSalesforceLead(lead: CrmLeadRecord): Record<string, string> {
+  const parts = lead.name.trim().split(/\s+/).filter(Boolean);
+  const voice = lead.voiceContext?.trim() ?? "";
+  return {
+    FirstName: parts[0] ?? "",
+    LastName: parts.slice(1).join(" ") || lead.company || "Unknown",
+    Company: lead.company || "Unknown",
+    Email: lead.email,
+    Phone: lead.phone,
+    Website: lead.website,
+    Status: lead.status,
+    Rating: lead.scoreRating
+      ? lead.scoreRating.charAt(0).toUpperCase() + lead.scoreRating.slice(1)
+      : "",
+    LeadSource: lead.eventName ? `LeadLens: ${lead.eventName}` : "LeadLens",
+    Description: lead.notes,
+    ...(voice ? { Voice_Notes__c: voice } : {}),
+  };
+}
+
+/** Shapes a LeadLens lead into a Pipedrive Lead / Person payload (REST v1). */
+export function toPipedriveRecord(lead: CrmLeadRecord): Record<string, string> {
+  const voice = lead.voiceContext?.trim() ?? "";
+  return {
+    name: lead.name.trim() || lead.company || "Unnamed Lead",
+    org_name: lead.company,
+    email: lead.email,
+    phone: lead.phone,
+    website: lead.website,
+    label: lead.status,
+    lead_rating: lead.scoreRating ?? "",
+    source_name: lead.eventName ?? "",
+    note: lead.notes,
+    ...(voice ? { voice_context: voice } : {}),
+  };
+}
+
 /** Shapes a LeadLens lead into a Google Sheets row array. */
 export function toSheetRow(lead: CrmLeadRecord): string[] {
   return [
@@ -75,15 +116,35 @@ export class MockCrmAdapter implements CrmAdapter {
     private readonly format: (lead: CrmLeadRecord) => unknown,
   ) {}
 
-  async push(leads: CrmLeadRecord[]): Promise<CrmPushResult> {
+  async push(leads: CrmLeadRecord[], mapping?: CrmFieldMappingMap | null): Promise<CrmPushResult> {
     if (this.failure) throw this.failure;
+    const mappingApplied = Boolean(mapping && isCrmMappingCustom(this.provider, mapping));
     const records: CrmPushResult["records"] = [];
+    let preview: unknown = undefined;
+
     for (const lead of leads) {
       if (!lead.name && !lead.email && !lead.phone && !lead.company) {
         records.push({ leadId: lead.id, externalId: "", status: "skipped" });
         continue;
       }
-      this.pushedPayloads.push(this.format(lead));
+      const payload = mappingApplied
+        ? applyCrmFieldMapping(this.provider, mapping, {
+            id: lead.id,
+            name: lead.name,
+            company: lead.company,
+            phone: lead.phone,
+            email: lead.email,
+            website: lead.website,
+            status: lead.status,
+            eventName: lead.eventName,
+            notes: lead.notes,
+            voiceContext: lead.voiceContext ?? "",
+            scoreRating: lead.scoreRating ?? null,
+            createdAt: lead.createdAt,
+          })
+        : this.format(lead);
+      if (preview === undefined) preview = payload;
+      this.pushedPayloads.push(payload);
       records.push({
         leadId: lead.id,
         externalId: `${this.provider}-mock-${lead.id.slice(0, 8)}`,
@@ -96,6 +157,8 @@ export class MockCrmAdapter implements CrmAdapter {
       pushed,
       skipped: records.length - pushed,
       mode: this.mode,
+      mappingApplied,
+      ...(preview !== undefined ? { preview } : {}),
       records,
     };
   }
@@ -106,6 +169,8 @@ function defaultAdapters(): Record<CrmProviderId, CrmAdapter> {
     hubspot: new MockCrmAdapter("hubspot", toHubSpotContact),
     zoho: new MockCrmAdapter("zoho", toZohoLead),
     sheets: new MockCrmAdapter("sheets", toSheetRow),
+    salesforce: new MockCrmAdapter("salesforce", toSalesforceLead),
+    pipedrive: new MockCrmAdapter("pipedrive", toPipedriveRecord),
   };
 }
 

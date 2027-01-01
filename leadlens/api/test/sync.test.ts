@@ -32,6 +32,7 @@ describe("leads", () => {
       scorePitch: null,
       scoreBreakdown: null,
       scoreProfileHash: null,
+      voiceNotes: null,
       isFavorite: false,
       archivedAt: null,
       version: 1,
