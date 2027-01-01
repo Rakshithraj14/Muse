@@ -52,11 +52,36 @@ export async function readBody<Schema extends z.ZodType>(
 
 /** The body exactly as it was sent, as signatures need it. */
 export async function readText(request: Request, maxBytes = MAX_BODY_BYTES): Promise<string> {
-  const tooLarge = () => new HttpError(413, "too_large", "The request is too large.");
+  return new TextDecoder().decode(await readBytes(request, maxBytes, "The request is too large."));
+}
+
+/**
+ * Stops reading at the limit. A request does not have to state its length, and holding all of a
+ * huge one would take the memory of every other request in this Worker.
+ */
+export async function readBytes(request: Request, maxBytes: number, message: string): Promise<Uint8Array> {
+  const tooLarge = () => new HttpError(413, "too_large", message);
   if (Number(request.headers.get("Content-Length")) > maxBytes) throw tooLarge();
-  const bytes = await request.arrayBuffer();
-  if (bytes.byteLength > maxBytes) throw tooLarge();
-  return new TextDecoder().decode(bytes);
+  const reader = (request.body as ReadableStream<Uint8Array> | null)?.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  while (reader) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > maxBytes) {
+      await reader.cancel().catch(() => {});
+      throw tooLarge();
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
 }
 
 export function parseJson(text: string): unknown {

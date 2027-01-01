@@ -1,5 +1,5 @@
 import type { SyncedLead } from "@leadlens/shared";
-import { HttpError } from "../http";
+import { HttpError, readBytes } from "../http";
 import type { Env } from "../router";
 import { leads } from "../routes/leads";
 import { nextVersion, type SyncRow } from "../sync/store";
@@ -52,14 +52,11 @@ export function normalizeImageType(contentType: string | null): string {
 }
 
 export async function readPhotoBytes(request: Request): Promise<Uint8Array> {
-  const tooLarge = () => new HttpError(413, "too_large", "Photo must be at most 4 MB.");
-  if (Number(request.headers.get("Content-Length")) > MAX_PHOTO_BYTES) throw tooLarge();
-  const buffer = await request.arrayBuffer();
-  if (buffer.byteLength === 0) {
+  const bytes = await readBytes(request, MAX_PHOTO_BYTES, "Photo must be at most 4 MB.");
+  if (bytes.byteLength === 0) {
     throw new HttpError(400, "empty_photo", "No image data was received.");
   }
-  if (buffer.byteLength > MAX_PHOTO_BYTES) throw tooLarge();
-  return new Uint8Array(buffer);
+  return bytes;
 }
 
 function requireBucket(env: Env): R2Bucket {
