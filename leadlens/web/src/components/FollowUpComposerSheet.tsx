@@ -2,9 +2,9 @@ import type { FollowUpTone, Lead, LeadEvent, MessageChannel } from "@leadlens/sh
 import {
   buildFollowUpDraft,
   FOLLOW_UP_TONES,
-  formatVoiceNotesContext,
+  voiceNotesForMessage,
 } from "@leadlens/shared/messages";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { greetingName } from "../core/lead-actions";
 import { whatsappNumber } from "../core/phone";
@@ -49,7 +49,7 @@ export function FollowUpComposerSheet({
 
   const voiceCount = lead.voiceNotes?.length ?? 0;
   const voiceContext = useMemo(
-    () => formatVoiceNotesContext(lead.voiceNotes),
+    () => voiceNotesForMessage(lead.voiceNotes),
     [lead.voiceNotes],
   );
   const senderName = account?.user?.name ? greetingName(account.user.name) : "";
@@ -79,7 +79,8 @@ export function FollowUpComposerSheet({
     [templates, lead.scoreRating, lead.name, lead.company, lead.scorePitch, lead.scorePoints, event?.name, senderName, channel, tone, includeVoice, voiceContext],
   );
 
-  useEffect(() => {
+  // Before the browser paints, so that no tone ever shows the text of the one before.
+  useLayoutEffect(() => {
     setSubject(generated.subject);
     setBody(generated.body);
     setCopied(false);
@@ -211,14 +212,14 @@ export function FollowUpComposerSheet({
             />
             <span className="min-w-0 flex-1 space-y-0.5">
               <span className="block font-bold text-text">
-                Include {voiceCount} voice {voiceCount === 1 ? "note" : "notes"} context
+                Use {voiceCount === 1 ? "the voice note" : `${voiceCount} voice notes`}
               </span>
               <span className="line-clamp-2 block text-muted">{voiceContext}</span>
             </span>
           </label>
         ) : (
           <p className="rounded-[16px] border border-dashed border-hairline bg-panel-subtle/50 px-3.5 py-2 text-[0.8125rem] text-muted">
-            Tip: add voice notes on this lead to automatically weave conversation context into drafts.
+            Add voice notes to this lead, and the draft picks up on what you discussed.
           </p>
         )}
 
@@ -237,7 +238,7 @@ export function FollowUpComposerSheet({
           <label className="label">
             Generated {channel === "whatsapp" ? "WhatsApp message" : "email body"}
             <textarea
-              className="field mt-1.5 min-h-36 resize-y text-[0.9rem] leading-relaxed"
+              className="field mt-1.5 field-sizing-content max-h-72 min-h-36 resize-y text-[0.9rem] leading-relaxed"
               value={body}
               onChange={(evt) => setBody(evt.target.value)}
             />
@@ -251,7 +252,7 @@ export function FollowUpComposerSheet({
               <LockedAction
                 label="Open WhatsApp"
                 title={lead.name || lead.company || "lead"}
-                className="btn btn-primary flex-1"
+                className="btn flex-1"
               />
             ) : waHref ? (
               <a
@@ -272,7 +273,7 @@ export function FollowUpComposerSheet({
             <LockedAction
               label="Open Email"
               title={lead.name || lead.company || "lead"}
-              className="btn btn-primary flex-1"
+              className="btn flex-1"
             />
           ) : lead.email ? (
             <EmailAction

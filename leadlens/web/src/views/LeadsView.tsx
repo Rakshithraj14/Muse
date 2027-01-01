@@ -32,8 +32,8 @@ import {
   type LeadFilter,
   type LeadScope,
 } from "../core/lead-filter";
-import { buildFollowUpDraft, formatVoiceNotesContext } from "@leadlens/shared/messages";
 import { STATUS_LABELS, STATUS_OPTIONS, STATUSES } from "../core/lead-status";
+import { renderLeadMatrixMessage } from "../core/message-store";
 import { whatsappNumber } from "../core/phone";
 import { formatDueLabel, leadFollowUpBucket } from "../core/reminders";
 import { leadShareText } from "../core/social";
@@ -538,23 +538,9 @@ function EditLead({ opened, leads, quota, onClose }: EditLeadProps) {
   const current = latest ?? opened;
   const { thumbnail } = current;
   const event = events.find(({ id }) => id === current.eventId);
-  const voiceContext = formatVoiceNotesContext(current.voiceNotes);
-  const emailDraft = buildFollowUpDraft({
-    matrix: templates,
-    rating: current.scoreRating,
-    channel: "email",
-    tone: "friendly",
-    includeVoiceContext: true,
-    vars: {
-      first_name: greetingName(current.name),
-      name: current.name,
-      company: current.company,
-      event: event?.name ?? "",
-      sender_name: account?.user?.name ? greetingName(account.user.name) : undefined,
-      pitch: current.scorePitch ?? "",
-      score: current.scorePoints ?? null,
-      voice_context: voiceContext,
-    },
+  const emailDraft = renderLeadMatrixMessage(templates, current, "email", {
+    eventName: event?.name,
+    senderName: account?.user?.name ? greetingName(account.user.name) : undefined,
   });
 
   function save(fields: LeadFields, into: Lead | null) {
@@ -586,8 +572,8 @@ function EditLead({ opened, leads, quota, onClose }: EditLeadProps) {
             <EmailAction
               draft={{
                 to: current.email,
-                subject: emailDraft.subject || introSubject(event?.name),
-                body: emailDraft.body || introMessage(current.name, event?.name),
+                subject: emailDraft?.subject || introSubject(event?.name),
+                body: emailDraft?.body || introMessage(current.name, event?.name),
               }}
               className="btn min-h-11 px-4 text-sm"
               ariaLabel={`Email ${titleOf(current)}`}
@@ -643,45 +629,13 @@ function LeadCard({ lead, event, quota, onEdit }: LeadCardProps) {
   const account = useSyncStatus();
   const templates = useMessageTemplates();
   const senderName = account?.user?.name ? greetingName(account.user.name) : undefined;
-  const voiceContext = formatVoiceNotesContext(lead.voiceNotes);
   const voiceCount = lead.voiceNotes?.length ?? 0;
-  const emailDraft = buildFollowUpDraft({
-    matrix: templates,
-    rating: lead.scoreRating,
-    channel: "email",
-    tone: "friendly",
-    includeVoiceContext: true,
-    vars: {
-      first_name: greetingName(lead.name),
-      name: lead.name,
-      company: lead.company,
-      event: event?.name ?? "",
-      sender_name: senderName,
-      pitch: lead.scorePitch ?? "",
-      score: lead.scorePoints ?? null,
-      voice_context: voiceContext,
-    },
-  });
-  const waDraft = buildFollowUpDraft({
-    matrix: templates,
-    rating: lead.scoreRating,
-    channel: "whatsapp",
-    tone: "friendly",
-    includeVoiceContext: true,
-    vars: {
-      first_name: greetingName(lead.name),
-      name: lead.name,
-      company: lead.company,
-      event: event?.name ?? "",
-      sender_name: senderName,
-      pitch: lead.scorePitch ?? "",
-      score: lead.scorePoints ?? null,
-      voice_context: voiceContext,
-    },
-  });
+  // One tap leaves no room to check what it says, so only the composer uses the voice notes.
+  const emailDraft = renderLeadMatrixMessage(templates, lead, "email", { eventName: event?.name, senderName });
+  const waDraft = renderLeadMatrixMessage(templates, lead, "whatsapp", { eventName: event?.name, senderName });
   const waDigits = whatsappNumber(lead.phone);
   const waHref =
-    waDigits && waDraft.body ? `https://wa.me/${waDigits}?text=${encodeURIComponent(waDraft.body)}` : links.whatsapp;
+    waDigits && waDraft ? `https://wa.me/${waDigits}?text=${encodeURIComponent(waDraft.body)}` : links.whatsapp;
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [voiceOpen, setVoiceOpen] = useState(false);

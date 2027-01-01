@@ -1,9 +1,9 @@
 import type { FollowUpDay, FollowUpSequence, FollowUpStep, User } from "@leadlens/shared";
-import { formatVoiceNotesContext } from "@leadlens/shared/messages";
-import { safeParseVoiceNotes } from "@leadlens/shared/schemas";
+import { voiceNotesForMessage } from "@leadlens/shared/messages";
 import { findProfile } from "../ai/company-profile";
 import { HttpError } from "../http";
 import type { Env } from "../router";
+import { readVoiceNotes } from "../routes/leads";
 import { MailError, mailProvider } from "./provider";
 import { buildFollowUpDrafts } from "./templates";
 
@@ -115,7 +115,7 @@ export async function createSequence(
   }
 
   const profile = await findProfile(db, user.id);
-  const voiceContext = formatVoiceNotesContext(safeParseVoiceNotes(lead.voice_notes));
+  const voiceContext = voiceNotesForMessage(readVoiceNotes(lead.voice_notes, lead.id));
   const drafts = buildFollowUpDrafts({
     leadName: lead.name,
     leadCompany: lead.company,

@@ -5,7 +5,7 @@ export type MessageRating = LeadScore["rating"];
 export const FOLLOW_UP_TONES: ReadonlyArray<{ id: FollowUpTone; label: string; description: string }> = [
   { id: "formal", label: "Formal", description: "Polished and executive" },
   { id: "friendly", label: "Friendly", description: "Warm and conversational" },
-  { id: "short", label: "Short", description: "Concise, two lines max" },
+  { id: "short", label: "Short", description: "Straight to the point" },
 ];
 
 export const MESSAGE_RATINGS: ReadonlyArray<{ id: MessageRating; label: string; description: string }> = [
@@ -149,25 +149,35 @@ export const SAMPLE_TEMPLATE_VARS: Record<keyof TemplateVariables, string> = {
   voice_context: "Asked for Q1 pilot quote and SOC2 deck.",
 };
 
-/**
- * Formats multiple timestamped voice notes into concise, chronological context suitable
- * for follow-up emails, WhatsApp messages, and CRM exports. Truncates cleanly on word bounds.
- */
+/** All voice notes in one line with their labels, oldest first, for CRM records and CSV files. */
 export function formatVoiceNotesContext(
   voiceNotes: readonly LeadVoiceNote[] | null | undefined,
   maxChars = 420,
 ): string {
-  if (!Array.isArray(voiceNotes) || voiceNotes.length === 0) return "";
-  const cleaned = [...voiceNotes]
-    .filter((note) => note && typeof note.text === "string" && note.text.trim().length > 0)
-    .sort((a, b) => (a.createdAt || "").localeCompare(b.createdAt || ""))
-    .map((note) => {
-      const label = note.label?.trim();
-      const text = note.text.trim().replace(/\s+/g, " ");
-      return label ? `[${label}] ${text}` : text;
-    });
-  if (cleaned.length === 0) return "";
-  const joined = cleaned.join(" | ");
+  const parts = tidyVoiceNotes(voiceNotes).map(({ label, text }) => (label ? `[${label}] ${text}` : text));
+  return shorten(parts.join(" | "), maxChars);
+}
+
+/** All voice notes as plain sentences, for a message the lead will read: no labels or separators. */
+export function voiceNotesForMessage(
+  voiceNotes: readonly LeadVoiceNote[] | null | undefined,
+  maxChars = 420,
+): string {
+  const sentences = tidyVoiceNotes(voiceNotes).map(({ text }) => (/[.!?\u0964\u2026]$/.test(text) ? text : `${text}.`));
+  return shorten(sentences.join(" "), maxChars);
+}
+
+function tidyVoiceNotes(
+  voiceNotes: readonly LeadVoiceNote[] | null | undefined,
+): Array<{ label: string; text: string }> {
+  return [...(voiceNotes ?? [])]
+    .filter((note) => note.text.trim().length > 0)
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    .map((note) => ({ label: note.label?.trim() ?? "", text: note.text.trim().replace(/\s+/g, " ") }));
+}
+
+/** Cuts between words where possible. */
+function shorten(joined: string, maxChars: number): string {
   if (joined.length <= maxChars) return joined;
   const sliced = joined.slice(0, Math.max(0, maxChars - 3));
   const lastSpace = sliced.lastIndexOf(" ");
@@ -225,10 +235,7 @@ export function weaveVoiceContext(
   if (!context) return draft;
   if (draft.body.includes(context)) return draft;
 
-  const line =
-    channel === "whatsapp"
-      ? `From my notes: ${context}`
-      : `A quick note from our conversation: ${context}`;
+  const line = `Picking up on what we discussed: ${context}`;
 
   // Place before sign-off ("Best," / "Regards," / "Sincerely,") in email drafts when possible.
   if (channel === "email") {
@@ -281,13 +288,14 @@ export function applyFollowUpTone(
   if (tone === "formal") {
     let body = draft.body
       .trim()
+      .replace(/^(?:Hi|Hey)\s+there[,!]/i, "Hello,")
       .replace(/^Hi\s+([^,\n!]+)[,!]/i, "Dear $1,")
       .replace(/^Hey\s+([^,\n!]+)[,!]/i, "Dear $1,")
       .replace(/\blovely meeting you\b/gi, "it was a pleasure speaking with you")
       .replace(/\bgreat meeting you\b/gi, "it was a pleasure meeting you")
       .replace(/\bgrab 15 mins\b/gi, "schedule a 15-minute call")
       .replace(/\bjump on a brief intro call\b/gi, "arrange a brief introductory call")
-      .replace(/\bno rush\.?/gi, "Please let me know at your convenience.")
+      .replace(/[,.]?\s*\bno rush\b\.?/gi, ". Please let me know at your convenience.")
       .replace(/\bBest,\s*$/im, "Warm regards,")
       .replace(/\bCheers,\s*$/im, "Warm regards,")
       .replace(/!/g, ".");
@@ -302,10 +310,11 @@ export function applyFollowUpTone(
   // tone === "short"
   const concisePitch = pitch ? pitch.split(/(?<=[.!?])\s+/)[0] ?? pitch : "";
   const conciseVoice = voice ? formatShortSnippet(voice, 110) : "";
+  const where = vars.event?.trim() ? ` at ${event}` : "";
 
   if (channel === "whatsapp") {
     const parts = [
-      `Hi ${firstName}, great meeting at ${event}.`,
+      `Hi ${firstName}, great meeting you${where}.`,
       conciseVoice ? `Re: ${conciseVoice}` : concisePitch,
       "Open to a quick 10-min call this week?",
     ].filter(Boolean);
@@ -316,7 +325,7 @@ export function applyFollowUpTone(
     `Hi ${firstName},`,
     "",
     [
-      `Good meeting you at ${event}.`,
+      `Good meeting you${where}.`,
       conciseVoice ? `Noted from our chat: ${conciseVoice}` : concisePitch,
     ]
       .filter(Boolean)
@@ -337,7 +346,7 @@ export function applyFollowUpTone(
 
 function formatShortSnippet(text: string, maxLen: number): string {
   const clean = text.trim().replace(/\s+/g, " ");
-  if (clean.length <= maxLen) return clean.endsWith(".") ? clean : `${clean}.`;
+  if (clean.length <= maxLen) return /[.!?\u0964\u2026]$/.test(clean) ? clean : `${clean}.`;
   const cut = clean.slice(0, maxLen - 3);
   const space = cut.lastIndexOf(" ");
   return `${(space > maxLen * 0.5 ? cut.slice(0, space) : cut).trimEnd()}...`;
@@ -369,10 +378,12 @@ export function buildFollowUpDraft(options: {
     ? weaveVoiceContext(rendered, voiceContext, options.channel)
     : rendered;
 
-  return applyFollowUpTone(withContext, options.tone, options.channel, {
+  const draft = applyFollowUpTone(withContext, options.tone, options.channel, {
     ...options.vars,
     voice_context: voiceContext,
   });
+  // Without a name, the template fills in "Best regards", which must not follow another sign-off.
+  return { ...draft, body: draft.body.replace(/\n(?:Best|Warm regards),\n(?=Best regards)/, "\n") };
 }
 
 export function isTemplateEdited(

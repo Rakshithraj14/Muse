@@ -3,12 +3,12 @@ import {
   buildFollowUpDraft,
   cloneDefaultMessageMatrix,
   FOLLOW_UP_TONES,
-  formatVoiceNotesContext,
   isTemplateEdited,
   MESSAGE_CHANNELS,
   MESSAGE_PLACEHOLDERS,
   MESSAGE_RATINGS,
   SAMPLE_TEMPLATE_VARS,
+  voiceNotesForMessage,
   type MessageRating,
 } from "@leadlens/shared/messages";
 import { messageMatrixSchema } from "@leadlens/shared/schemas";
@@ -90,7 +90,7 @@ export function MessagesMatrixPanel() {
           sender_company: SAMPLE_TEMPLATE_VARS.sender_company,
           pitch: lead.scorePitch || SAMPLE_TEMPLATE_VARS.pitch,
           score: lead.scorePoints ?? SAMPLE_TEMPLATE_VARS.score,
-          voice_context: formatVoiceNotesContext(lead.voiceNotes) || SAMPLE_TEMPLATE_VARS.voice_context,
+          voice_context: voiceNotesForMessage(lead.voiceNotes) || SAMPLE_TEMPLATE_VARS.voice_context,
         };
       }
     }

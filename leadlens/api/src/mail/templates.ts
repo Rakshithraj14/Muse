@@ -31,7 +31,7 @@ export function buildFollowUpDrafts(input: DraftInput): DraftContent[] {
     ? ` We help teams with ${input.profile.offering.replace(/\.$/, "")}.`
     : "";
   const voiceLine = input.voiceContext?.trim()
-    ? `A quick note from our conversation: ${input.voiceContext.trim()}`
+    ? `Picking up on what we discussed: ${input.voiceContext.trim()}`
     : "";
 
   return [
