@@ -48,13 +48,118 @@ describe("free card scans", () => {
     expect((await read()).ocr.used).toBe(10);
   });
 
-  it("start again with the next month", async () => {
-    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-01-31T23:59:00.000Z") });
-    user = await api.signIn("asha");
-    await use(10);
-    expect((await read()).ocr.resetsAt).toBe("2027-02-01T00:00:00.000Z");
+  it("start again on the monthly anniversary of account creation, not calendar month", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-01-15T10:00:00.000Z") });
+    let person = await api.signIn("asha-anniversary");
+    const useAll = async (n: number, who: Person) => {
+      for (let i = 1; i <= n; i++) expect((await count(i, who)).status).toBe(200);
+    };
+    await useAll(10, person);
+    expect((await read(person)).ocr.resetsAt).toBe("2027-02-15T10:00:00.000Z");
+
+    // Crossing the calendar month boundary does not reset the quota.
     vi.setSystemTime(new Date("2027-02-01T00:00:00.000Z"));
-    expect((await count(11)).body.entitlements.ocr.used).toBe(1);
+    person = await api.signIn("asha-anniversary");
+    expect((await read(person)).ocr).toMatchObject({ used: 10, resetsAt: "2027-02-15T10:00:00.000Z" });
+    expect((await count(11, person)).status).toBe(402);
+
+    // One millisecond before the anniversary is still the first cycle.
+    vi.setSystemTime(new Date("2027-02-15T09:59:59.999Z"));
+    person = await api.signIn("asha-anniversary");
+    expect((await count(11, person)).status).toBe(402);
+
+    // At the exact anniversary timestamp the quota resets to 0.
+    vi.setSystemTime(new Date("2027-02-15T10:00:00.000Z"));
+    person = await api.signIn("asha-anniversary");
+    expect((await read(person)).ocr).toMatchObject({ used: 0, resetsAt: "2027-03-15T10:00:00.000Z" });
+    expect((await count(11, person)).body.entitlements.ocr.used).toBe(1);
+    // Retrying an id from the previous cycle still succeeds without charging the new cycle.
+    expect((await count(1, person)).status).toBe(200);
+    expect((await read(person)).ocr.used).toBe(1);
+  });
+
+  it("handles Jan 31, non-leap Feb, and leap-year Feb without day drift", async () => {
+    // Non-leap year: Jan 31 -> Feb 28 -> Mar 31 -> Apr 30 -> May 31
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-01-31T08:30:00.000Z") });
+    let janUser = await api.signIn("jan31");
+    await Promise.all(Array.from({ length: 10 }, (_, i) => count(i + 1, janUser)));
+    expect((await read(janUser)).ocr.resetsAt).toBe("2027-02-28T08:30:00.000Z");
+
+    vi.setSystemTime(new Date("2027-02-28T08:29:59.999Z"));
+    janUser = await api.signIn("jan31");
+    expect((await count(11, janUser)).status).toBe(402);
+
+    vi.setSystemTime(new Date("2027-02-28T08:30:00.000Z"));
+    janUser = await api.signIn("jan31");
+    expect((await read(janUser)).ocr).toMatchObject({ used: 0, resetsAt: "2027-03-31T08:30:00.000Z" });
+    expect((await count(11, janUser)).body.entitlements.ocr.used).toBe(1);
+
+    vi.setSystemTime(new Date("2027-03-28T08:30:00.000Z"));
+    janUser = await api.signIn("jan31");
+    expect((await read(janUser)).ocr).toMatchObject({ used: 1, resetsAt: "2027-03-31T08:30:00.000Z" });
+
+    vi.setSystemTime(new Date("2027-03-31T08:30:00.000Z"));
+    janUser = await api.signIn("jan31");
+    expect((await read(janUser)).ocr).toMatchObject({ used: 0, resetsAt: "2027-04-30T08:30:00.000Z" });
+
+    vi.setSystemTime(new Date("2027-04-30T08:30:00.000Z"));
+    janUser = await api.signIn("jan31");
+    expect((await read(janUser)).ocr).toMatchObject({ used: 0, resetsAt: "2027-05-31T08:30:00.000Z" });
+
+    // Leap year: 2028-01-31 -> 2028-02-29 -> 2028-03-31
+    vi.setSystemTime(new Date("2028-01-31T08:30:00.000Z"));
+    let leapJanUser = await api.signIn("jan31-leap");
+    expect((await read(leapJanUser)).ocr.resetsAt).toBe("2028-02-29T08:30:00.000Z");
+
+    vi.setSystemTime(new Date("2028-02-28T12:00:00.000Z"));
+    leapJanUser = await api.signIn("jan31-leap");
+    expect((await read(leapJanUser)).ocr.resetsAt).toBe("2028-02-29T08:30:00.000Z");
+
+    vi.setSystemTime(new Date("2028-02-29T08:30:00.000Z"));
+    leapJanUser = await api.signIn("jan31-leap");
+    expect((await read(leapJanUser)).ocr.resetsAt).toBe("2028-03-31T08:30:00.000Z");
+
+    // Account created on leap day: 2028-02-29 -> 2029-02-28 -> 2032-02-29
+    vi.setSystemTime(new Date("2028-02-29T12:00:00.000Z"));
+    let leapDayUser = await api.signIn("feb29");
+    expect((await read(leapDayUser)).ocr.resetsAt).toBe("2028-03-29T12:00:00.000Z");
+
+    vi.setSystemTime(new Date("2029-02-28T11:59:59.999Z"));
+    leapDayUser = await api.signIn("feb29");
+    expect((await read(leapDayUser)).ocr.resetsAt).toBe("2029-02-28T12:00:00.000Z");
+
+    vi.setSystemTime(new Date("2029-02-28T12:00:00.000Z"));
+    leapDayUser = await api.signIn("feb29");
+    expect((await read(leapDayUser)).ocr.resetsAt).toBe("2029-03-29T12:00:00.000Z");
+
+    vi.setSystemTime(new Date("2032-02-29T11:59:59.999Z"));
+    leapDayUser = await api.signIn("feb29");
+    expect((await read(leapDayUser)).ocr.resetsAt).toBe("2032-02-29T12:00:00.000Z");
+
+    vi.setSystemTime(new Date("2032-02-29T12:00:00.000Z"));
+    leapDayUser = await api.signIn("feb29");
+    expect((await read(leapDayUser)).ocr.resetsAt).toBe("2032-03-29T12:00:00.000Z");
+  });
+
+  it("logs and falls back to calendar month when created_at is missing or invalid", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-01-20T10:00:00.000Z") });
+    const bad = await api.signIn("bad-date");
+    api.db.sqlite.prepare("UPDATE users SET created_at = '' WHERE id = ?").run(bad.id);
+    const entitlements = await read(bad);
+    expect(entitlements.ocr.resetsAt).toBe("2027-02-01T00:00:00.000Z");
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("createdAt"));
+    warn.mockRestore();
+  });
+
+  it("keeps counting a scan when server clock skews slightly before created_at", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-01-15T10:00:05.000Z") });
+    const skewed = await api.signIn("skewed");
+    vi.setSystemTime(new Date("2027-01-15T10:00:00.000Z"));
+    expect((await count(1, skewed)).body.entitlements.ocr).toMatchObject({
+      used: 1,
+      resetsAt: "2027-01-15T10:00:05.000Z",
+    });
   });
 
   it("have no limit on a paid plan, and what was read there does not use up the free ones later", async () => {

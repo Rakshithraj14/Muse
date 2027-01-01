@@ -100,7 +100,7 @@ How syncing behaves:
 - An upgrade starts at once; the days left on the lower plan follow after it.
 - Prices are empty and the scan limits are placeholders (`0002_plans.sql`). A plan without a price
   cannot be bought. For testers, set `users.plan` by hand.
-- **Free plan:** 10 card scans per calendar month (UTC), set by `plans.ocr_scans_per_month` (`0011_plan_limits.sql`);
+- **Free plan:** 10 card scans per monthly cycle anchored to `users.created_at` (UTC, same date each month, clamped at month end for Jan 31 / Feb / leap days), set by `plans.ocr_scans_per_month` (`0011_plan_limits.sql`);
   the one after that is `402 ocr_limit_reached`. A photo counts once it gave contact details, and only once per `id`.
   Follow-up mail is `402 plan_required`, and AI has a limit of 0. A member of a team that runs has neither the scan
   limit nor the mail limit, but AI goes by their own plan.
