@@ -47,11 +47,19 @@ describe("scans left", () => {
     return renderToStaticMarkup(createElement(ScansLeftChip)) + renderToStaticMarkup(createElement(NoScansNotice));
   };
 
-  it("are counted down, and an upgrade is offered at the limit and past it", () => {
+  it("are counted down with a reset date, and an upgrade is offered at the limit and past it", () => {
+    const resetShort = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" }).format(
+      new Date(free.scans.resetsAt),
+    );
+    const resetLong = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "long" }).format(
+      new Date(free.scans.resetsAt),
+    );
     expect(show(0)).toContain("10 of 10 scans left");
+    expect(show(0)).toContain(`Resets ${resetShort}`);
     expect(show(9)).toContain("1 of 10 scans left");
     for (const used of [10, 12]) {
       expect(show(used)).toContain("Your 10 free card scans are used");
+      expect(show(used)).toContain(`You get 10 more on ${resetLong}`);
       expect(show(used)).toContain("#/plans");
       expect(show(used)).not.toContain("scans left");
     }

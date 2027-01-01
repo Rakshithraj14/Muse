@@ -355,7 +355,7 @@ export function TermsView() {
       <LegalSection title="1. Service overview">
         <p>
           LeadLens is a business card, event badge, and QR code scanner. The free tier runs OCR
-          locally on your device without an account (up to 10 card scans per calendar month UTC;
+          locally on your device without an account (up to 10 card scans per month, resetting on your signup date UTC;
           unlimited QR codes, pasted text, and manual entry). Optional signed-in plans add cloud
           sync, messaging shortcuts, AI review and scoring, a digital visiting card, and team
           workspaces.

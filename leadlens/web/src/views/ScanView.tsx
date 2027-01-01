@@ -356,7 +356,7 @@ export function ScanView() {
 
           {isCodeOnly && (
             <UpgradeNotice isAlert>
-              Only the QR code was read, as your free card scans of this month are used. Type in the rest from the card.
+              Only the QR code was read, as your free card scans for this cycle are used. Type in the rest from the card.
             </UpgradeNotice>
           )}
 
@@ -435,19 +435,21 @@ export function ScanView() {
     <div key="start" className="fade space-y-4 sm:space-y-5">
       <SpaceSwitcher prefix="Saving to" stays />
       <div>
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
           <h1>Scan</h1>
-          <ScansLeftChip />
-          {quota && quota.limit > 0 && (
-            <a
-              href="#/settings?tab=ai"
-              className="chip shrink-0 border-accent/45 bg-accent-soft text-accent-text"
-              title={quota.shared ? "Shared team AI scans left this month" : "AI scans left this month"}
-            >
-              <Icon name="sparkles" className="size-3.5" strokeWidth={2.2} />
-              {Math.max(0, quota.limit - quota.used)} {quota.shared ? "team AI left" : "AI left"}
-            </a>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <ScansLeftChip />
+            {quota && quota.limit > 0 && (
+              <a
+                href="#/settings?tab=ai"
+                className="chip shrink-0 border-accent/45 bg-accent-soft text-accent-text"
+                title={quota.shared ? "Shared team AI scans left this month" : "AI scans left this month"}
+              >
+                <Icon name="sparkles" className="size-3.5" strokeWidth={2.2} />
+                {Math.max(0, quota.limit - quota.used)} {quota.shared ? "team AI left" : "AI left"}
+              </a>
+            )}
+          </div>
         </div>
         <p className="mt-1.5 text-[0.9375rem] text-muted">
           Cards, badges and QR codes are read on this device. Only AI review, when you use it, sends the card photo away.

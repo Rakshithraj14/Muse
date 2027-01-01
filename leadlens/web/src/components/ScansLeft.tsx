@@ -2,25 +2,28 @@ import { usePlan } from "../plan";
 import { Icon } from "./Icon";
 
 const dayFormat = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "long" });
+const shortDayFormat = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
 
-/** How many photos can be read this month. Nothing to show without a limit. */
+/** How many photos can be read in the current monthly cycle. Nothing to show without a limit. */
 export function ScansLeftChip() {
-  const { used, limit } = usePlan().scans;
+  const { used, limit, resetsAt } = usePlan().scans;
   if (limit === null || used >= limit) return null;
   const left = limit - used;
+  const resetDate = new Date(resetsAt);
   return (
     <a
       href="#/plans"
       className={`chip min-h-8 shrink-0 ${left <= 3 ? "border-warning/45 bg-warning/12 text-warning" : "border-hairline text-muted"}`}
-      title={`${left} of ${limit} free card scans left this month`}
+      title={`${left} of ${limit} free card scans left · resets ${dayFormat.format(resetDate)}`}
     >
       <Icon name="aperture" className="size-3.5" strokeWidth={2.2} />
-      {left} of {limit} scans left
+      <span>{left} of {limit} scans left</span>
+      <span className="opacity-75">· Resets {shortDayFormat.format(resetDate)}</span>
     </a>
   );
 }
 
-/** Once every free scan of the month is used. */
+/** Once every free scan of the cycle is used. */
 export function NoScansNotice() {
   const { used, limit, resetsAt } = usePlan().scans;
   if (limit === null || used < limit) return null;

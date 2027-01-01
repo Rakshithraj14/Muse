@@ -14,7 +14,7 @@ import { resolvePlansViewState, waitForPlan, type SubscriptionLoadPhase } from "
 import { FREE_SCANS } from "../core/plan-store";
 import { formatPaise, openRazorpayCheckout, paymentsEnabled } from "../core/razorpay-checkout";
 import { ApiError } from "../core/sync/api-client";
-import { planStore } from "../plan";
+import { planStore, usePlan } from "../plan";
 import { sync, useSyncStatus } from "../sync";
 import { Icon } from "./Icon";
 
@@ -52,6 +52,7 @@ const dateFormat = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "
 /** Pricing comparison, plan gating summary, and Razorpay checkout.js integration behind flag. */
 export function PlansPanel() {
   const status = useSyncStatus();
+  const planStatus = usePlan();
   const user = status?.user ?? null;
   const token = user && sync ? sync.getToken() : null;
   const cacheKey = accountCacheKey(user?.id, token);
@@ -282,11 +283,19 @@ export function PlansPanel() {
               {currentPlan}
             </p>
           )}
-          {subscription?.periodEnd && (
+          {subscription?.periodEnd ? (
             <p className="text-[0.8125rem] text-stat-hero-muted">
               {subscription.status === "canceling" ? "Ends on " : "Current period until "}
               {dateFormat.format(new Date(subscription.periodEnd))}
             </p>
+          ) : (
+            currentPlan === "free" &&
+            planStatus.scans.limit !== null && (
+              <p className="text-[0.8125rem] text-stat-hero-muted">
+                {Math.max(0, planStatus.scans.limit - planStatus.scans.used)} of {planStatus.scans.limit} free scans left · Resets{" "}
+                {dateFormat.format(new Date(planStatus.scans.resetsAt))}
+              </p>
+            )
           )}
         </div>
         {subscription?.status === "active" && (
