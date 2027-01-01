@@ -12,8 +12,10 @@ import { formatVoiceNotesContext } from "@leadlens/shared/messages";
 import { crmFieldMappingMapSchema } from "@leadlens/shared/schemas";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  joinCrmMappings,
   loadLocalCrmMappings,
   saveLocalCrmMappings,
+  unsentCrmMappings,
   type AllCrmMappings,
 } from "../core/crm-mapping";
 import { ApiError } from "../core/sync/api-client";
@@ -52,16 +54,14 @@ export function CrmMappingPanel({ leads, events }: CrmMappingPanelProps) {
   useEffect(() => {
     if (!user || !sync || !token) return;
     let active = true;
-    sync
-      .getApi()
+    const api = sync.getApi();
+    api
       .getCrmMappings(token)
-      .then((rows) => {
-        if (!active || rows.length === 0) return;
-        const saved = loadLocalCrmMappings(browserStorage);
-        for (const row of rows) {
-          if (row.provider in saved) saved[row.provider] = row.mapping;
-        }
-        saveLocalCrmMappings(browserStorage, saved);
+      .then((rows) =>
+        joinCrmMappings(browserStorage, rows, (id, mapping) => api.saveCrmMapping(token, id, mapping)),
+      )
+      .then((saved) => {
+        if (!active) return;
         setMappings((current) => {
           const next = { ...saved };
           for (const id of edited.current) next[id] = current[id];
@@ -168,7 +168,13 @@ export function CrmMappingPanel({ leads, events }: CrmMappingPanelProps) {
 
   /** Only this provider: changes to the others were not saved by the user yet. */
   function keepOnDevice(mapping: CrmFieldMappingMap): boolean {
-    return saveLocalCrmMappings(browserStorage, { ...loadLocalCrmMappings(browserStorage), [provider]: mapping });
+    const others = unsentCrmMappings(browserStorage).filter((id) => id !== provider);
+    const isUnsent = !user && isCrmMappingCustom(provider, mapping);
+    return saveLocalCrmMappings(
+      browserStorage,
+      { ...loadLocalCrmMappings(browserStorage), [provider]: mapping },
+      isUnsent ? [...others, provider] : others,
+    );
   }
 
   async function saveMapping() {
