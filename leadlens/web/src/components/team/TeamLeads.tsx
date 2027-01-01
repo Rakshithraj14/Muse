@@ -12,6 +12,7 @@ import { EmailAction } from "../EmailAction";
 import { Icon } from "../Icon";
 import { PillSelect } from "../PillSelect";
 import { Sheet } from "../Sheet";
+import { WebsiteLink } from "../WebsiteLink";
 import { MergeSheet } from "./MergeSheet";
 import { Avatar, EmptyState, ErrorText, LoadState, shortDate, StaleNotice, useAction } from "./shared";
 
@@ -249,16 +250,15 @@ function TeamLeadCard({ lead, isMine, canRemove }: TeamLeadCardProps) {
             <p className="mt-0.5 text-[0.875rem] font-medium text-muted">
               {lead.company !== title && lead.company}
               {site && (
-                <a
-                  href={site}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                <WebsiteLink
+                  website={lead.website}
+                  company={lead.company}
                   className="icon-btn -my-3.5 -ml-1.5 align-middle text-accent-text"
-                  aria-label={`Open the website of ${lead.company || title} in a new tab`}
+                  ariaLabel={`Open the website of ${lead.company || title} in a new tab`}
                   title="Open website"
                 >
                   <Icon name="externalLink" className="size-4" strokeWidth={2.2} />
-                </a>
+                </WebsiteLink>
               )}
             </p>
           )}

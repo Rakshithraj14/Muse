@@ -6,6 +6,7 @@ import { Icon, type IconName } from "../components/Icon";
 import { Logo } from "../components/Logo";
 import { ShareBar } from "../components/ShareBar";
 import { VisitingCard } from "../components/VisitingCard";
+import { WebsiteLink } from "../components/WebsiteLink";
 import { cardUrl } from "../core/card-link";
 import { contactLinks, greetingName, introMessage, introSubject, websiteUrl } from "../core/lead-actions";
 import { cardShareMessage } from "../core/social";
@@ -192,6 +193,16 @@ function ContactList({ card }: { card: PublicCard }) {
               <span className="sr-only">{label}: </span>
               <span className="min-w-0 font-semibold text-text wrap-anywhere">{text}</span>
             </EmailAction>
+          ) : icon === "globe" && href ? (
+            <WebsiteLink
+              website={card.website}
+              company={card.company}
+              className="flex min-h-15 min-w-0 flex-1 items-center gap-3.5 py-3 pr-3 pl-5 -outline-offset-3 transition-colors hover:bg-panel-subtle"
+            >
+              <Icon name={icon} className="size-5 text-accent-text" strokeWidth={2} />
+              <span className="sr-only">{label}: </span>
+              <span className="min-w-0 font-semibold text-text wrap-anywhere">{text}</span>
+            </WebsiteLink>
           ) : (
             <a
               href={href ?? undefined}

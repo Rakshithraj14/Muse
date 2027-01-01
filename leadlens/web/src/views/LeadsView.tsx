@@ -8,6 +8,7 @@ import { LeadScoreSection } from "../components/LeadScoreSection";
 import { PillSelect } from "../components/PillSelect";
 import { SectionTabs } from "../components/SectionTabs";
 import { ShareBar } from "../components/ShareBar";
+import { WebsiteLink } from "../components/WebsiteLink";
 import {
   accountCacheKey,
   beginAccountRead,
@@ -18,7 +19,7 @@ import {
 } from "../core/account-cache";
 import { AutoScoreVisit } from "../core/auto-score";
 import { sortEvents } from "../core/events";
-import { contactLinks, introMessage, introSubject, websiteUrl } from "../core/lead-actions";
+import { contactLinks, introMessage, introSubject } from "../core/lead-actions";
 import { changedFields, type LeadFields } from "../core/lead-fields";
 import { filterLeads, missingContact, type LeadFilter } from "../core/lead-filter";
 import { STATUS_LABELS, STATUS_OPTIONS, STATUSES } from "../core/lead-status";
@@ -501,12 +502,12 @@ function LeadCard({ lead, event, quota, onEdit }: LeadCardProps) {
         <div className="min-w-0 flex-1 break-words">
           <h2 className="text-[1.125rem] leading-snug text-pretty">
             {breakableText(title)}
-            {lead.company === title && <WebsiteLink lead={lead} />}
+            {lead.company === title && <WebsiteArrow lead={lead} />}
           </h2>
           {lead.company && lead.company !== title && (
             <p className="mt-0.5 text-[0.875rem] font-medium text-muted">
               {lead.company}
-              <WebsiteLink lead={lead} />
+              <WebsiteArrow lead={lead} />
             </p>
           )}
           {event && (
@@ -669,20 +670,17 @@ function LeadCard({ lead, event, quota, onEdit }: LeadCardProps) {
 }
 
 /** An arrow after the company name. The negative margin keeps its 44px target from stretching the line. */
-function WebsiteLink({ lead }: { lead: Lead }) {
-  const href = websiteUrl(lead.website);
-  if (!href) return null;
+function WebsiteArrow({ lead }: { lead: Lead }) {
   return (
-    <a
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
+    <WebsiteLink
+      website={lead.website}
+      company={lead.company}
       className="icon-btn -my-3.5 -ml-1.5 align-middle text-accent-text"
-      aria-label={`Open the ${lead.company} website in a new tab`}
+      ariaLabel={`Open the ${lead.company} website in a new tab`}
       title="Open website"
     >
       <Icon name="externalLink" className="size-4" strokeWidth={2.2} />
-    </a>
+    </WebsiteLink>
   );
 }
 
