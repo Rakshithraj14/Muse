@@ -40,6 +40,8 @@ export interface Lead extends ContactFields {
   workspaceId: string | null;
   /** User who scanned the card; null when there is no account (free tier). */
   scannedBy: string | null;
+  /** Optional follow-up calendar day without a time zone, e.g. "2027-01-05". */
+  followUpDate?: string | null;
   scoreRating?: LeadScore["rating"] | null;
   scorePoints?: number | null;
   scoreWhy?: string | null;
@@ -109,6 +111,50 @@ export type SyncedLead = Omit<Lead, "thumbnail"> & SyncFields & { photoKey: stri
 
 /** An event as the API returns it. */
 export type SyncedEvent = Omit<LeadEvent, "poster"> & SyncFields & { posterKey: string | null };
+
+/** A follow-up reminder, either standalone or linked to a lead. */
+export interface Reminder {
+  id: string;
+  /** Optional linked lead id. Null for custom reminders. */
+  leadId: string | null;
+  title: string;
+  note: string;
+  /** Calendar day without a time zone, e.g. "2027-01-05". */
+  dueDate: string;
+  /** Optional 24-hour local time, e.g. "09:30". Null for all-day reminders. */
+  dueTime: string | null;
+  /** When marked completed; null while open. */
+  completedAt: IsoDateTime | null;
+  createdAt: IsoDateTime;
+  updatedAt: IsoDateTime;
+}
+
+/** A reminder as the API returns it. */
+export type SyncedReminder = Reminder & SyncFields;
+
+export interface PushSubscriptionInput {
+  endpoint: string;
+  keys: {
+    p256dh: string;
+    auth: string;
+  };
+  userAgent?: string | undefined;
+}
+
+export interface PushSubscriptionInfo {
+  id: string;
+  endpointHost: string;
+  userAgent: string;
+  createdAt: IsoDateTime;
+  updatedAt: IsoDateTime;
+}
+
+export interface PushStatus {
+  /** True only when both VAPID keys are configured on the server. */
+  configured: boolean;
+  vapidPublicKey: string | null;
+  subscriptionCount: number;
+}
 
 /** One page of changes, oldest change first. Deleted records are included. */
 export interface SyncPage<Item> {

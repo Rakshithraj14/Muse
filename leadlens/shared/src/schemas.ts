@@ -8,6 +8,8 @@ import type {
   LeadStatus,
   MessageMatrix,
   PaidPlan,
+  PushSubscriptionInput,
+  Reminder,
   ScoringCriteriaConfig,
 } from "./index";
 
@@ -54,6 +56,7 @@ const leadFields = z.strictObject({
   notes: text(10_000),
   status: statusSchema,
   eventId: idSchema.nullable(),
+  followUpDate: z.iso.date("Choose a valid follow-up date").nullable().optional(),
   scoreRating: scoreRatingSchema.nullable().optional(),
   scorePoints: z.number().int().min(0).max(100).nullable().optional(),
   scoreWhy: text(1000).nullable().optional(),
@@ -68,6 +71,19 @@ const eventFields = z.strictObject({
   location: text(500),
 });
 
+export const reminderTimeSchema = z
+  .string()
+  .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use 24-hour HH:MM time");
+
+const reminderFields = z.strictObject({
+  leadId: idSchema.nullable(),
+  title: text(200).min(1, "Enter a reminder title"),
+  note: text(2000),
+  dueDate: z.iso.date("Choose a valid date"),
+  dueTime: reminderTimeSchema.nullable(),
+  completedAt: time.nullable(),
+});
+
 const created = { id: idSchema, createdAt: time, updatedAt: time };
 /** `version` is the copy the edit was made on, `updatedAt` when the user made it. */
 const edited = { version, updatedAt: time };
@@ -76,6 +92,8 @@ export const leadCreateSchema = leadFields.extend(created);
 export const leadPatchSchema = leadFields.partial().extend(edited);
 export const eventCreateSchema = eventFields.extend(created);
 export const eventPatchSchema = eventFields.partial().extend(edited);
+export const reminderCreateSchema = reminderFields.extend(created);
+export const reminderPatchSchema = reminderFields.partial().extend(edited);
 
 /** The ID token that Google Sign-In gives the web app. */
 export const googleSignInSchema = z.strictObject({ credential: z.string().min(1).max(10_000) });
@@ -385,13 +403,42 @@ export const enrichLeadSchema = z.strictObject({
   email: text(320).optional(),
 });
 
+const base64UrlKey = (min: number, max: number) =>
+  z
+    .string()
+    .trim()
+    .min(min)
+    .max(max)
+    .regex(/^[A-Za-z0-9_-]+={0,2}$/, "Must be base64url encoded");
+
+export const pushSubscriptionSchema = z.strictObject({
+  endpoint: z
+    .string()
+    .trim()
+    .min(1, "Missing push endpoint")
+    .max(2048, "Push endpoint is too long")
+    .refine(isHttpsWebsiteUrl, "Push endpoint must be a valid https:// URL"),
+  keys: z.strictObject({
+    p256dh: base64UrlKey(16, 200),
+    auth: base64UrlKey(8, 100),
+  }),
+  userAgent: text(300).optional(),
+});
+
+export const pushUnsubscribeSchema = z.strictObject({
+  endpoint: z.string().trim().min(1).max(2048),
+});
+
 export type LeadFieldsInput = z.output<typeof leadFields>;
 export type EventFieldsInput = z.output<typeof eventFields>;
+export type ReminderFieldsInput = z.output<typeof reminderFields>;
 
 // Fails to compile when the schemas and the shared types drift apart.
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
 true satisfies Same<LeadFieldsInput, Pick<Lead, keyof LeadFieldsInput>>;
 true satisfies Same<EventFieldsInput, Pick<LeadEvent, keyof EventFieldsInput>>;
+true satisfies Same<ReminderFieldsInput, Pick<Reminder, keyof ReminderFieldsInput>>;
+true satisfies Same<z.output<typeof pushSubscriptionSchema>, PushSubscriptionInput>;
 true satisfies Same<z.output<typeof statusSchema>, LeadStatus>;
 true satisfies Same<z.output<typeof companyProfileSchema>, CompanyProfile>;
 true satisfies Same<z.output<typeof companyProfileDraftSchema>, CompanyProfileDraft>;
