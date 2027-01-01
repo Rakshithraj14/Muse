@@ -86,6 +86,7 @@ export interface Workspace {
   id: string;
   name: string;
   ownerId: string;
+  /** What the owner has right now. The team is read-only unless this is "team". */
   plan: Plan;
   createdAt: IsoDateTime;
 }
@@ -255,7 +256,7 @@ export interface WorkspaceMember {
   userId: string;
   email: string;
   name: string;
-  role: "owner" | "manager" | "member";
+  role: "owner" | "member";
   joinedAt: IsoDateTime;
 }
 
@@ -263,13 +264,14 @@ export interface WorkspaceDetail extends Workspace {
   seatLimit: number;
   memberCount: number;
   members: WorkspaceMember[];
+  /** An open offer to take the team over. Only the owner and the member it is for get to see it. */
+  transfer: { toUserId: string; expiresAt: IsoDateTime } | null;
 }
 
 /** An invite for one email address. Only that person can accept it. */
 export interface WorkspaceInvite {
   id: string;
   email: string;
-  role: "manager" | "member";
   createdAt: IsoDateTime;
   expiresAt: IsoDateTime;
   /** By the clock of the API, as the one of a device can be wrong. */
@@ -288,7 +290,6 @@ export interface WorkspaceInvitation {
   workspaceId: string;
   workspaceName: string;
   invitedBy: string;
-  role: "manager" | "member";
   expiresAt: IsoDateTime;
   expired: boolean;
 }

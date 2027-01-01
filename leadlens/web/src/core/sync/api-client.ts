@@ -307,7 +307,7 @@ export class ApiClient {
     return this.#workspace("POST", `/workspace-links/${encodeURIComponent(code)}/join`, token);
   }
 
-  /** What an owner or manager sends out. */
+  /** What the owner sends out. */
   async listInvites(token: string, workspaceId: string): Promise<{ invites: WorkspaceInvite[]; link: WorkspaceLink | null }> {
     const data = (await this.#send("GET", `/workspaces/${workspaceId}/invites`, { token })) as {
       invites?: WorkspaceInvite[];
@@ -317,8 +317,8 @@ export class ApiClient {
     return { invites: data.invites, link: data.link ?? null };
   }
 
-  async inviteMember(token: string, workspaceId: string, email: string, role: "manager" | "member"): Promise<void> {
-    await this.#send("POST", `/workspaces/${workspaceId}/invites`, { token, body: { email, role } });
+  async inviteMember(token: string, workspaceId: string, email: string): Promise<void> {
+    await this.#send("POST", `/workspaces/${workspaceId}/invites`, { token, body: { email } });
   }
 
   async revokeInvite(token: string, workspaceId: string, inviteId: string): Promise<void> {
@@ -333,8 +333,18 @@ export class ApiClient {
     await this.#send("DELETE", `/workspaces/${workspaceId}/link`, { token });
   }
 
-  async changeRole(token: string, workspaceId: string, userId: string, role: "manager" | "member"): Promise<void> {
-    await this.#send("PATCH", `/workspaces/${workspaceId}/members/${encodeURIComponent(userId)}`, { token, body: { role } });
+  /** Nothing changes until the member accepts. */
+  async offerTeam(token: string, workspaceId: string, userId: string): Promise<void> {
+    await this.#send("POST", `/workspaces/${workspaceId}/transfer`, { token, body: { userId } });
+  }
+
+  /** The owner takes the offer back, or the member declines it. */
+  async endTeamOffer(token: string, workspaceId: string): Promise<void> {
+    await this.#send("DELETE", `/workspaces/${workspaceId}/transfer`, { token });
+  }
+
+  async acceptTeam(token: string, workspaceId: string): Promise<void> {
+    await this.#send("POST", `/workspaces/${workspaceId}/transfer/accept`, { token });
   }
 
   async removeMember(token: string, workspaceId: string, userId: string): Promise<void> {

@@ -6,7 +6,7 @@ import { getLeadScore, RATING_LABELS, RATING_STYLE } from "../../core/lead-score
 import { STATUS_LABELS, STATUS_OPTIONS } from "../../core/lead-status";
 import { countStatuses, groupDuplicates, leadKey, memberStats } from "../../core/team-leads";
 import type { TeamStatus } from "../../core/team-store";
-import { downloadVcard, titleOf, useLeads } from "../../leads";
+import { downloadTeamCsv, downloadVcard, titleOf, useLeads } from "../../leads";
 import { team } from "../../team";
 import { EmailAction } from "../EmailAction";
 import { Icon } from "../Icon";
@@ -28,13 +28,13 @@ const STATUS_COLORS: Record<LeadStatus, string> = {
 interface TeamLeadsProps {
   status: TeamStatus;
   userId: string;
-  canManage: boolean;
+  isOwner: boolean;
   /** Only the leads of this person, from the address. */
   scannedBy: string;
 }
 
-export function TeamLeads({ status, userId, canManage, scannedBy }: TeamLeadsProps) {
-  const { leads, leadsPhase, workspace, waiting, keptApart } = status;
+export function TeamLeads({ status, userId, isOwner, scannedBy }: TeamLeadsProps) {
+  const { leads, leadsPhase, workspace, waiting, keptApart, isPaused } = status;
   const [search, setSearch] = useState("");
   const [stage, setStage] = useState<LeadStatus | "all">("all");
   const [person, setPerson] = useState(scannedBy);
@@ -42,6 +42,8 @@ export function TeamLeads({ status, userId, canManage, scannedBy }: TeamLeadsPro
   const [limit, setLimit] = useState(PAGE);
   const [sheet, setSheet] = useState<"share" | "merge" | null>(null);
 
+  // Merging changes leads, which a paused team does not allow.
+  const canManage = isOwner && !isPaused;
   const duplicates = useMemo(
     () => (canManage && leads ? groupDuplicates(leads).filter(({ key }) => !keptApart.includes(key)) : []),
     [canManage, leads, keptApart],
@@ -71,7 +73,7 @@ export function TeamLeads({ status, userId, canManage, scannedBy }: TeamLeadsPro
       {waiting.length > 0 && (
         <p role="status" className="flex items-center gap-2.5 rounded-[22px] border border-hairline bg-panel px-4 py-3.5 text-[0.875rem] font-semibold text-text">
           <Icon name="upload" className="size-4.5 text-accent-text" strokeWidth={2} />
-          {waiting.length === 1 ? "1 lead is" : `${waiting.length} leads are`} waiting to reach the team. They go out with the next sync.
+          {waiting.length === 1 ? "1 lead is" : `${waiting.length} leads are`} waiting to reach the team. They go out {isPaused ? "once it is active again" : "with the next sync"}.
         </p>
       )}
 
@@ -79,15 +81,23 @@ export function TeamLeads({ status, userId, canManage, scannedBy }: TeamLeadsPro
         <EmptyState
           icon="users"
           title="No team leads yet"
-          body="Cards you scan while this team is selected land here for everyone. You can also share leads you already have."
+          body={
+            isPaused
+              ? "Nothing was shared before the team became read-only."
+              : "Cards you scan while this team is selected land here for everyone. You can also share leads you already have."
+          }
         >
-          <a href="#/scan" className="btn btn-primary">
-            <Icon name="aperture" className="size-5" strokeWidth={2.2} />
-            Scan a card
-          </a>
-          <button type="button" className="btn" onClick={() => setSheet("share")}>
-            Share my leads
-          </button>
+          {!isPaused && (
+            <>
+              <a href="#/scan" className="btn btn-primary">
+                <Icon name="aperture" className="size-5" strokeWidth={2.2} />
+                Scan a card
+              </a>
+              <button type="button" className="btn" onClick={() => setSheet("share")}>
+                Share my leads
+              </button>
+            </>
+          )}
         </EmptyState>
       ) : (
         <>
@@ -150,14 +160,26 @@ export function TeamLeads({ status, userId, canManage, scannedBy }: TeamLeadsPro
             </button>
             <button
               type="button"
-              className="btn shrink-0 px-0 max-sm:size-12 sm:px-5"
-              title="Share my leads"
-              aria-label="Share my leads with the team"
-              onClick={() => setSheet("share")}
+              className="btn size-12 shrink-0 px-0"
+              title="Export as CSV"
+              aria-label={`Export ${visible.length} ${visible.length === 1 ? "lead" : "leads"} as CSV`}
+              disabled={visible.length === 0}
+              onClick={() => downloadTeamCsv(visible, status.active?.name ?? "")}
             >
-              <Icon name="plus" className="size-5" strokeWidth={2.2} />
-              <span className="hidden sm:inline">Share my leads</span>
+              <Icon name="download" className="size-5" strokeWidth={2} />
             </button>
+            {!isPaused && (
+              <button
+                type="button"
+                className="btn shrink-0 px-0 max-sm:size-12 sm:px-5"
+                title="Share my leads"
+                aria-label="Share my leads with the team"
+                onClick={() => setSheet("share")}
+              >
+                <Icon name="plus" className="size-5" strokeWidth={2.2} />
+                <span className="hidden sm:inline">Share my leads</span>
+              </button>
+            )}
           </div>
 
           {filtersOpen && (
@@ -216,7 +238,7 @@ export function TeamLeads({ status, userId, canManage, scannedBy }: TeamLeadsPro
         </>
       )}
 
-      {sheet === "share" && <ShareSheet leads={leads} waiting={waiting} userId={userId} onClose={() => setSheet(null)} />}
+      {sheet === "share" && !isPaused && <ShareSheet leads={leads} waiting={waiting} userId={userId} onClose={() => setSheet(null)} />}
       {sheet === "merge" && <MergeSheet groups={duplicates} memberIds={workspace?.members.map((member) => member.userId) ?? []} onClose={() => setSheet(null)} />}
     </div>
   );

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ApiError } from "../../core/sync/api-client";
 import type { LoadPhase } from "../../core/team-store";
 import { teamErrorText } from "../../core/team-store";
 import { Icon, type IconName } from "../Icon";
@@ -6,8 +7,14 @@ import { Icon, type IconName } from "../Icon";
 /** Runs one request at a time and keeps what to tell the user if it fails. */
 export function useAction() {
   const [isBusy, setIsBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setShownError] = useState("");
+  const [needsPlan, setNeedsPlan] = useState(false);
   const running = useRef(false);
+
+  function setError(text: string) {
+    setNeedsPlan(false);
+    setShownError(text);
+  }
 
   async function run(work: () => Promise<unknown>): Promise<boolean> {
     // A second tap comes before the button is shown as disabled.
@@ -20,13 +27,15 @@ export function useAction() {
       return true;
     } catch (failure) {
       setError(teamErrorText(failure));
+      setNeedsPlan(failure instanceof ApiError && failure.code === "plan_required");
       return false;
     } finally {
       running.current = false;
       setIsBusy(false);
     }
   }
-  return { isBusy, error, setError, run };
+  // `needsPlan` is set when the error is that the plan of the user does not include this.
+  return { isBusy, error, needsPlan, setError, run };
 }
 
 export function ErrorText({ id, children }: { id?: string; children: string }) {

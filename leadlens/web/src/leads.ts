@@ -1,6 +1,6 @@
-import type { Lead, LeadEvent } from "@leadlens/shared";
+import type { Lead, LeadEvent, WorkspaceLead } from "@leadlens/shared";
 import { useSyncExternalStore } from "react";
-import { eventCsvFileName, leadsForEvent, leadsToCsv } from "./core/csv";
+import { eventCsvFileName, eventSlug, leadsForEvent, leadsToCsv, teamLeadsToCsv } from "./core/csv";
 import { EventStore } from "./core/events";
 import { LeadStore } from "./core/lead-store";
 import { toVcard, vcardFileName } from "./core/vcard";
@@ -57,6 +57,12 @@ export function downloadEventCsv(
   const blob = new Blob(["\uFEFF", leadsToCsv(matched, events)], { type: "text/csv;charset=utf-8" });
   download(blob, eventCsvFileName(eventId, eventName));
   return true;
+}
+
+export function downloadTeamCsv(leads: readonly WorkspaceLead[], teamName: string): void {
+  // The byte order mark makes Excel read the file as UTF-8.
+  const blob = new Blob(["\uFEFF", teamLeadsToCsv(leads)], { type: "text/csv;charset=utf-8" });
+  download(blob, `leadlens-team-${eventSlug(teamName)}-${new Date().toISOString().slice(0, 10)}.csv`);
 }
 
 /** Phones offer to add the downloaded file to the contacts. */

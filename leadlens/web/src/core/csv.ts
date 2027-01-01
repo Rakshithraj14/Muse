@@ -1,4 +1,4 @@
-import type { Lead, LeadEvent } from "@leadlens/shared";
+import type { Lead, LeadEvent, WorkspaceLead } from "@leadlens/shared";
 import { STATUS_LABELS } from "./lead-status";
 
 const HEADER = [
@@ -60,8 +60,27 @@ export function leadsToCsv(leads: readonly Lead[], events: readonly LeadEvent[])
     eventNames.get(lead.eventId ?? "") ?? "",
     lead.createdAt,
   ]);
-  return [HEADER, ...rows].map((row) => row.map(csvCell).join(",")).join("\r\n") + "\r\n";
+  return toCsv([HEADER, ...rows]);
 }
+
+/** Leads of a team, with who scanned them. Events and people come by name, as they belong to teammates. */
+export function teamLeadsToCsv(leads: readonly WorkspaceLead[]): string {
+  const rows = leads.map((lead) => [
+    lead.name,
+    lead.phone,
+    lead.email,
+    lead.company,
+    lead.website,
+    lead.notes,
+    STATUS_LABELS[lead.status],
+    lead.eventName ?? "",
+    lead.scannedByName,
+    lead.createdAt,
+  ]);
+  return toCsv([[...HEADER.slice(0, -1), "Scanned by", "Created"], ...rows]);
+}
+
+const toCsv = (rows: string[][]) => rows.map((row) => row.map(csvCell).join(",")).join("\r\n") + "\r\n";
 
 function csvCell(value: string): string {
   // Card text is untrusted: stop spreadsheets from running it as a formula. That includes phone

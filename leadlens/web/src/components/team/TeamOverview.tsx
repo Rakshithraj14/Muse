@@ -13,7 +13,7 @@ const COLORS: Record<LeadStatus, string> = {
   connected: "bg-success",
 };
 
-/** For owners and managers: how the leads are spread over the team, and what is still open. */
+/** For the owner: how the leads are spread over the team, and what is still open. */
 export function TeamOverview({ status, userId }: { status: TeamStatus; userId: string }) {
   const { leads, leadsPhase, workspace } = status;
   const rows = useMemo(() => memberStats(workspace?.members ?? [], leads ?? []), [workspace, leads]);

@@ -1,13 +1,14 @@
 import type { WorkspaceInvitation } from "@leadlens/shared";
 import { useId, useState, type FormEvent } from "react";
 import { createId } from "../../core/local-list";
-import { ROLE_LABELS, roleIn } from "../../core/team-leads";
-import type { TeamStatus } from "../../core/team-store";
+import { isOfferedTo, ROLE_LABELS, roleIn } from "../../core/team-leads";
+import { isPaused, type TeamStatus } from "../../core/team-store";
 import { useLeads } from "../../leads";
 import { useSyncStatus } from "../../sync";
 import { selectSpace, team, useScanTeam, useTeam } from "../../team";
 import { Icon } from "../Icon";
 import { Sheet } from "../Sheet";
+import { UpgradeNotice } from "../UpgradeNotice";
 import { Avatar, endsText, ErrorText, useAction } from "./shared";
 
 interface SpaceSwitcherProps {
@@ -22,6 +23,7 @@ interface SpaceSwitcherProps {
 /** Which leads are shown and where scans go: the personal space or a team. */
 export function SpaceSwitcher({ prefix, stays = false, showsPersonal = false }: SpaceSwitcherProps) {
   const status = useTeam();
+  const userId = useSyncStatus()?.user?.id;
   const [open, setOpen] = useState(false);
   const destination = useScanTeam();
   if (!status) {
@@ -43,8 +45,12 @@ export function SpaceSwitcher({ prefix, stays = false, showsPersonal = false }: 
       </div>
     );
   }
-  const active = showsPersonal ? null : status.active;
-  const invitations = status.invitations.filter(({ expired }) => !expired);
+  // A paused team takes no scans, so where they go is the personal space.
+  const isSkipped = Boolean(prefix) && status.isPaused;
+  const active = showsPersonal || isSkipped ? null : status.active;
+  const news =
+    status.invitations.filter(({ expired }) => !expired).length +
+    (status.workspaces?.filter((workspace) => isOfferedTo(workspace, userId)).length ?? 0);
 
   function close(next?: string | null) {
     setOpen(false);
@@ -59,7 +65,7 @@ export function SpaceSwitcher({ prefix, stays = false, showsPersonal = false }: 
         type="button"
         aria-haspopup="dialog"
         aria-label={`${prefix ? `${prefix} ` : "Space: "}${active?.name ?? "Personal"}. Change${
-          invitations.length > 0 ? `, ${invitations.length} open invites` : ""
+          news > 0 ? `, ${news} open ${news === 1 ? "invite or offer" : "invites or offers"}` : ""
         }`}
         className="inline-flex min-h-11 max-w-full cursor-pointer items-center gap-2.5 rounded-full border border-hairline bg-panel py-1.5 pr-4 pl-1.5 text-[0.875rem] font-bold text-text transition-[background-color,border-color,transform] duration-150 hover:border-border hover:bg-pill active:scale-[0.98]"
         onClick={() => setOpen(true)}
@@ -71,14 +77,19 @@ export function SpaceSwitcher({ prefix, stays = false, showsPersonal = false }: 
           {prefix && <span className="font-medium text-muted">{prefix} </span>}
           {active?.name ?? "Personal"}
         </span>
-        {invitations.length > 0 && (
+        {news > 0 && (
           <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-accent px-1.5 text-[0.6875rem] font-extrabold text-on-accent tabular-nums">
-            {invitations.length}
+            {news}
           </span>
         )}
         <Icon name="chevronDown" className="size-3.5 text-muted" strokeWidth={2.4} />
       </button>
       {showsPersonal && destination && <ScansGoTo name={destination.name} />}
+      {isSkipped && status.active && (
+        <p className="min-w-0 text-[0.8125rem] font-medium wrap-anywhere text-muted">
+          <span className="font-bold text-text">{status.active.name}</span> is read-only right now
+        </p>
+      )}
       {open && <SpacesSheet status={status} active={active} onClose={close} />}
     </div>
   );
@@ -111,7 +122,9 @@ function SpacesSheet({ status, active, onClose }: SpacesSheetProps) {
     <Sheet
       title="Switch space"
       description={
-        !active && status.active
+        !active && status.active && status.isPaused
+          ? `${status.active.name} is read-only, so new scans go to your personal space.`
+          : !active && status.active
           ? `You see your personal leads, but new scans go to ${status.active.name}. Choose Personal to keep them to yourself.`
           : "New scans go to the space you choose."
       }
@@ -130,7 +143,8 @@ function SpacesSheet({ status, active, onClose }: SpacesSheetProps) {
             name={workspace.name}
             detail={`${workspace.memberCount} ${workspace.memberCount === 1 ? "person" : "people"}, you are ${ROLE_LABELS[
               roleIn(workspace, userId)
-            ].toLowerCase()}`}
+            ].toLowerCase()}${isPaused(workspace) ? ". Read-only" : ""}`}
+            news={isOfferedTo(workspace, userId) ? "You are asked to take it over" : ""}
             isTeam
             isActive={active?.id === workspace.id}
             onSelect={() => onClose(workspace.id)}
@@ -173,11 +187,13 @@ interface SpaceProps {
   name: string;
   detail: string;
   isTeam?: boolean;
+  /** Something that waits for the user there. */
+  news?: string;
   isActive: boolean;
   onSelect: () => void;
 }
 
-function Space({ name, detail, isTeam = false, isActive, onSelect }: SpaceProps) {
+function Space({ name, detail, isTeam = false, news = "", isActive, onSelect }: SpaceProps) {
   return (
     <li>
       <button
@@ -196,6 +212,7 @@ function Space({ name, detail, isTeam = false, isActive, onSelect }: SpaceProps)
         <span className="min-w-0 flex-1 wrap-anywhere">
           <span className="block font-heading text-[1.0625rem] leading-tight font-extrabold text-text">{name}</span>
           <span className="mt-0.5 block text-[0.8125rem] font-medium text-muted">{detail}</span>
+          {news && <span className="mt-0.5 block text-[0.8125rem] font-bold text-accent-text">{news}</span>}
         </span>
         {isActive && <Icon name="check" className="size-5 text-accent-text" strokeWidth={2.5} />}
       </button>
@@ -235,8 +252,7 @@ function CreateTeam({ onCancel, onDone }: { onCancel: () => void; onDone: (id: s
   // The same for every try, so that a lost answer does not make two teams.
   const [teamId] = useState(createId);
   const [name, setName] = useState("");
-  const { isBusy, error, setError, run } = useAction();
-  const needsPlan = error.includes("Team plan");
+  const { isBusy, error, needsPlan, setError, run } = useAction();
 
   async function create(event: FormEvent) {
     event.preventDefault();
@@ -272,14 +288,7 @@ function CreateTeam({ onCancel, onDone }: { onCancel: () => void; onDone: (id: s
           />
         </div>
         {needsPlan ? (
-          <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-[18px] border border-warning/40 bg-warning/8 px-4 py-3">
-            <p className="min-w-0 flex-1 basis-48 text-[0.875rem] font-semibold text-text">
-              Creating a team needs the Team plan. Joining one is free.
-            </p>
-            <a href="#/plans" className="btn min-h-11 px-4 text-sm">
-              View plans
-            </a>
-          </div>
+          <UpgradeNotice isAlert>Creating a team needs the Team plan. Joining one is free.</UpgradeNotice>
         ) : (
           <ErrorText id={`${id}-error`}>{error}</ErrorText>
         )}

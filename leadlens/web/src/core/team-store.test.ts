@@ -62,6 +62,8 @@ const offline = () => {
   throw new TypeError("Failed to fetch");
 };
 const nothing = () => {};
+const setPlan = ({ id }: Person, plan: string) =>
+  api.db.sqlite.prepare("UPDATE users SET plan = ? WHERE id = ?").run(plan, id);
 const teamId = ({ store }: Person) => store.getStatus().active!.id;
 
 async function pair() {
@@ -70,7 +72,7 @@ async function pair() {
   await owner.store.refresh();
   await owner.store.create(idOf(1), "Expo");
   const rep = await person("rep");
-  await owner.store.invite("rep@example.com", "member");
+  await owner.store.invite("rep@example.com");
   await rep.store.refresh();
   await rep.store.acceptInvitation(teamId(owner));
   return { owner, rep };
@@ -125,7 +127,7 @@ describe("creating and joining", () => {
     const errorOf = (work: Promise<unknown>) => work.then(() => "", teamErrorText);
     api.db.sqlite.prepare("UPDATE users SET plan = 'free' WHERE id = ?").run(late.id);
     expect(await errorOf(late.store.create(idOf(2), "Mine"))).toBe("Team workspaces require the Team plan.");
-    await owner.store.invite("late@example.com", "member");
+    await owner.store.invite("late@example.com");
     api.db.sqlite.prepare("UPDATE workspace_invites SET expires_at = '2020-01-01T00:00:00.000Z'").run();
     expect(await errorOf(late.store.acceptInvitation(teamId(owner)))).toContain("expired");
     api.db.sqlite.prepare("UPDATE workspaces SET seat_limit = 2").run();
@@ -182,13 +184,117 @@ describe("a removed member", () => {
     expect(rep.store.getStatus()).toMatchObject({ phase: "ready", leadsPhase: "ready" });
   });
 
-  it("sees the new role after an action was refused", async () => {
+});
+
+describe("handing the team over", () => {
+  it("is offered, needs the Team plan of the new owner, and swaps the roles", async () => {
     const { owner, rep } = await pair();
-    await owner.store.changeRole(rep.id, "manager");
+    await owner.store.offerTeam(rep.id);
+    expect(owner.store.getStatus().workspace?.transfer?.toUserId).toBe(rep.id);
     await rep.store.refresh();
-    await owner.store.changeRole(rep.id, "member");
-    await expect(rep.store.invite("x@example.com", "member")).rejects.toThrow("Only owners and managers");
-    expect(rep.store.getStatus().workspace?.members[1]?.role).toBe("member");
+    expect(rep.store.getStatus().workspace?.transfer?.toUserId).toBe(rep.id);
+
+    setPlan(rep, "free");
+    await expect(rep.store.acceptTeam()).rejects.toMatchObject({ code: "plan_required" });
+    expect(rep.store.getStatus().workspace?.ownerId).toBe(owner.id);
+
+    setPlan(rep, "team");
+    await rep.store.acceptTeam();
+    expect(rep.store.getStatus().workspace).toMatchObject({ ownerId: rep.id, transfer: null });
+  });
+
+  it("shows the old owner how things are once an action is refused", async () => {
+    const { owner, rep } = await pair();
+    await owner.store.offerTeam(rep.id);
+    setPlan(rep, "team");
+    await rep.store.acceptTeam();
+    await expect(owner.store.invite("x@example.com")).rejects.toThrow("Only the owner");
+    expect(owner.store.getStatus().workspace).toMatchObject({ ownerId: rep.id });
+  });
+
+  it("does nothing twice after a lost answer, and is gone once taken back", async () => {
+    const { owner, rep } = await pair();
+    await owner.store.offerTeam(rep.id);
+    await owner.store.endOffer();
+    await expect(rep.store.acceptTeam()).rejects.toThrow("took this offer back");
+
+    await owner.store.offerTeam(rep.id);
+    setPlan(rep, "team");
+    after = (request) => (request.endsWith("/accept") ? offline() : undefined);
+    await expect(rep.store.acceptTeam()).rejects.toThrow("No answer");
+    after = nothing;
+    await rep.store.acceptTeam();
+    expect(rep.store.getStatus().workspace?.ownerId).toBe(rep.id);
+  });
+
+  it("gets a paused team going again, with the scans that waited for it", async () => {
+    const { owner, rep } = await pair();
+    await rep.scan(idOf(1));
+    setPlan(owner, "free");
+    rep.store.share([idOf(1)]);
+    await rep.store.drain();
+    expect(rep.store.getStatus()).toMatchObject({ isPaused: true, waiting: [idOf(1)] });
+    await owner.store.offerTeam(rep.id);
+    setPlan(rep, "team");
+    await rep.store.acceptTeam();
+    await vi.waitFor(() => expect(rep.store.getStatus()).toMatchObject({ isPaused: false, waiting: [] }));
+  });
+});
+
+describe("a team whose plan has ended", () => {
+  it("takes no more scans, also offline after a restart, and still shows its leads", async () => {
+    const { owner, rep } = await pair();
+    await owner.scan(idOf(1));
+    owner.store.share([idOf(1)]);
+    await owner.store.drain();
+    setPlan(owner, "free");
+    await rep.store.reload();
+    await rep.store.loadLeads();
+    expect(rep.store.getStatus()).toMatchObject({ isPaused: true, leads: [{ id: idOf(1) }], active: { name: "Expo" } });
+    expect(rep.store.destination()).toBeNull();
+    rep.store.share([idOf(2)]);
+    expect(rep.store.getStatus().waiting).toEqual([]);
+
+    before = offline;
+    const restarted = rep.open();
+    await restarted.refresh();
+    expect(restarted.getStatus()).toMatchObject({ isPaused: true, workspace: null });
+    expect(restarted.destination()).toBeNull();
+
+    before = nothing;
+    setPlan(owner, "team");
+    await restarted.reload();
+    expect(restarted.destination()?.name).toBe("Expo");
+  });
+
+  it("keeps what was scanned before the device knew, without holding up another team", async () => {
+    const { owner, rep } = await pair();
+    await rep.scan(idOf(1), false);
+    rep.store.share([idOf(1)]);
+    await rep.store.drain();
+    setPlan(rep, "team");
+    await rep.store.create(idOf(9), "Second");
+    for (const id of [1, 2]) await rep.scan(idOf(id));
+    rep.store.share([idOf(2)]);
+    setPlan(owner, "free");
+    await rep.store.drain();
+    await rep.store.loadLeads();
+    expect(rep.store.getStatus()).toMatchObject({ waiting: [], leads: [{ id: idOf(2) }], isPaused: false });
+
+    rep.store.select(idOf(1));
+    expect(rep.store.getStatus()).toMatchObject({ waiting: [idOf(1)], isPaused: true });
+    // Renewed while this device still thinks that it is paused.
+    setPlan(owner, "team");
+    await rep.store.drain();
+    expect(rep.store.getStatus()).toMatchObject({ waiting: [], isPaused: false });
+  });
+
+  it("is not paused just because the API has a problem", async () => {
+    const { rep } = await pair();
+    api.db.outage = new Error("D1_ERROR: Network connection lost.");
+    await rep.store.reload();
+    expect(rep.store.getStatus().isPaused).toBe(false);
+    expect(rep.store.destination()?.name).toBe("Expo");
   });
 });
 
@@ -303,7 +409,7 @@ describe("somebody who has just joined", () => {
   it("is known as a member as soon as their leads show", async () => {
     const { owner } = await pair();
     const late = await person("late");
-    await owner.store.invite("late@example.com", "member");
+    await owner.store.invite("late@example.com");
     await late.store.refresh();
     await late.store.acceptInvitation(teamId(owner));
     await late.scan(idOf(1));
@@ -361,7 +467,7 @@ describe("another tab", () => {
   it("joining a team while an older list is on its way loses neither the team nor its leads", async () => {
     const { owner } = await pair();
     const late = await person("late");
-    await owner.store.invite("late@example.com", "member");
+    await owner.store.invite("late@example.com");
     const tab = late.open();
     let release = nothing;
     after = (request) =>

@@ -1,43 +1,35 @@
 import type { WorkspaceDetail, WorkspaceInvite, WorkspaceMember } from "@leadlens/shared";
 import { workspaceInviteSchema } from "@leadlens/shared/schemas";
 import { useEffect, useId, useState, type FormEvent } from "react";
-import { inviteUrl, ROLE_LABELS, roleIn, type Invitation, type Role } from "../../core/team-leads";
+import { inviteUrl, ROLE_LABELS, roleIn, type Invitation } from "../../core/team-leads";
 import type { TeamStatus } from "../../core/team-store";
 import { team } from "../../team";
 import { EmailAction } from "../EmailAction";
 import { Icon } from "../Icon";
-import { PillSelect } from "../PillSelect";
-import { Segmented } from "../Segmented";
 import { Sheet } from "../Sheet";
 import { Avatar, CopyButton, endsText, ErrorText, LoadState, shortDate, StaleNotice, useAction } from "./shared";
-
-type InviteRole = "manager" | "member";
-const ROLE_OPTIONS: ReadonlyArray<{ value: InviteRole; label: string }> = [
-  { value: "member", label: ROLE_LABELS.member },
-  { value: "manager", label: ROLE_LABELS.manager },
-];
+import { HandOver } from "./TeamTransfer";
 
 const urlOf = (invitation: Invitation) => inviteUrl(window.location.origin, invitation);
 
 export function TeamPeople({ status, userId }: { status: TeamStatus; userId: string }) {
-  const { workspace, phase, leads, invites, invitesPhase } = status;
+  const { workspace, phase, leads, invites, invitesPhase, isPaused } = status;
   const [inviting, setInviting] = useState(false);
-  const role: Role | null = workspace && roleIn(workspace, userId);
-  const canManage = role === "owner" || role === "manager";
+  const isOwner = Boolean(workspace && roleIn(workspace, userId) === "owner");
   const workspaceId = workspace?.id;
 
   useEffect(() => {
-    if (canManage && workspaceId) void team!.loadInvites();
-  }, [canManage, workspaceId]);
+    if (isOwner && workspaceId) void team!.loadInvites();
+  }, [isOwner, workspaceId]);
 
   const reload = () => void team!.reload();
-  if (!workspace || !role) return <LoadState phase={phase} what="team members" onRetry={reload} />;
+  if (!workspace) return <LoadState phase={phase} what="team members" onRetry={reload} />;
 
   const openInvites = invites?.invites.filter(({ expired }) => !expired).length ?? 0;
   const seatsUsed = workspace.memberCount + openInvites;
   return (
     <div className="space-y-5">
-      <StaleNotice phase={canManage && phase === "ready" ? invitesPhase : phase} onRetry={reload} />
+      <StaleNotice phase={isOwner && phase === "ready" ? invitesPhase : phase} onRetry={reload} />
 
       <div className="stat-hero flex flex-wrap items-center justify-between gap-x-6 gap-y-4">
         <div className="min-w-0 flex-1 basis-52">
@@ -61,7 +53,7 @@ export function TeamPeople({ status, userId }: { status: TeamStatus; userId: str
             </p>
           )}
         </div>
-        {canManage && (
+        {isOwner && !isPaused && (
           <button type="button" className="btn btn-primary max-sm:w-full" onClick={() => setInviting(true)}>
             <Icon name="userPlus" className="size-4.5" strokeWidth={2.2} />
             Invite people
@@ -76,7 +68,7 @@ export function TeamPeople({ status, userId }: { status: TeamStatus; userId: str
             <Member
               key={member.userId}
               member={member}
-              viewer={role}
+              canRemove={isOwner && member.userId !== userId}
               isYou={member.userId === userId}
               leadCount={leads?.filter(({ scannedBy }) => scannedBy === member.userId).length ?? null}
             />
@@ -84,38 +76,37 @@ export function TeamPeople({ status, userId }: { status: TeamStatus; userId: str
         </ul>
       </section>
 
-      {canManage && invites && invites.invites.length > 0 && (
+      {isOwner && invites && invites.invites.length > 0 && (
         <section className="space-y-3">
           <h2>Invites</h2>
           <ul className="panel divide-y divide-hairline py-1 sm:py-1">
             {invites.invites.map((invite) => (
-              <Invite key={invite.id} invite={invite} workspace={workspace} />
+              <Invite key={invite.id} invite={invite} workspace={workspace} isPaused={isPaused} />
             ))}
           </ul>
         </section>
       )}
 
-      {role !== "owner" && <Leave name={workspace.name} />}
-      {inviting && <InviteSheet status={status} workspace={workspace} onClose={() => setInviting(false)} />}
+      {isOwner ? <HandOver workspace={workspace} /> : <Leave name={workspace.name} />}
+      {inviting && !isPaused && <InviteSheet status={status} workspace={workspace} onClose={() => setInviting(false)} />}
     </div>
   );
 }
 
 interface MemberProps {
   member: WorkspaceMember;
-  /** The role of the user who looks at this. */
-  viewer: Role;
+  /** Only the owner can remove others. */
+  canRemove: boolean;
   isYou: boolean;
   /** Null while the leads are not loaded. */
   leadCount: number | null;
 }
 
-function Member({ member, viewer, isYou, leadCount }: MemberProps) {
+function Member({ member, canRemove, isYou, leadCount }: MemberProps) {
   const { userId, email, role, joinedAt } = member;
   const name = member.name || email;
   const [confirming, setConfirming] = useState(false);
   const { isBusy, error, run } = useAction();
-  const isOwner = role === "owner";
 
   return (
     <li className="space-y-3 py-3.5">
@@ -131,22 +122,10 @@ function Member({ member, viewer, isYou, leadCount }: MemberProps) {
           </p>
         </div>
         <div className="ml-auto flex items-center gap-1">
-          {viewer === "owner" && !isOwner ? (
-            <PillSelect
-              label={`Role of ${name}`}
-              className={`border-border bg-pill px-3.5 text-[0.8125rem] text-text ${isBusy ? "opacity-50" : ""}`}
-              value={role as InviteRole}
-              options={ROLE_OPTIONS}
-              onChange={(next) => {
-                if (next !== role) void run(() => team!.changeRole(userId, next));
-              }}
-            />
-          ) : (
-            <span className={`chip ${isOwner ? "border-accent-text/45 bg-accent-soft text-accent-text" : "border-hairline text-muted"}`}>
-              {ROLE_LABELS[role]}
-            </span>
-          )}
-          {viewer !== "member" && !isOwner && !isYou && (
+          <span className={`chip ${role === "owner" ? "border-accent-text/45 bg-accent-soft text-accent-text" : "border-hairline text-muted"}`}>
+            {ROLE_LABELS[role]}
+          </span>
+          {canRemove && (
             <button
               type="button"
               className="icon-btn hover:bg-danger/12 hover:text-danger"
@@ -195,8 +174,8 @@ function inviteDraft(email: string, workspace: WorkspaceDetail) {
   };
 }
 
-function Invite({ invite, workspace }: { invite: WorkspaceInvite; workspace: WorkspaceDetail }) {
-  const { email, role, expired } = invite;
+function Invite({ invite, workspace, isPaused }: { invite: WorkspaceInvite; workspace: WorkspaceDetail; isPaused: boolean }) {
+  const { email, expired } = invite;
   const { isBusy, error, run } = useAction();
   return (
     <li className="space-y-2.5 py-3.5">
@@ -207,16 +186,17 @@ function Invite({ invite, workspace }: { invite: WorkspaceInvite; workspace: Wor
         <div className="min-w-0 flex-1 basis-40 wrap-anywhere">
           <p className="font-bold text-text">{email}</p>
           <p className="text-[0.8125rem] font-medium text-muted">
-            {ROLE_LABELS[role]}. <span className={expired ? "font-bold text-warning" : ""}>{endsText(invite)}</span>
+            <span className={expired ? "font-bold text-warning" : ""}>{endsText(invite)}</span>
           </p>
         </div>
         <div className="-mr-2 ml-auto flex items-center">
-          {expired ? (
+          {/* Nobody can join a paused team, so such an invite can only be withdrawn. */}
+          {isPaused ? null : expired ? (
             <button
               type="button"
               className="btn mr-1 min-h-11 px-4 text-sm"
               disabled={isBusy}
-              onClick={() => void run(() => team!.invite(email, role))}
+              onClick={() => void run(() => team!.invite(email))}
             >
               Invite again
             </button>
@@ -289,7 +269,6 @@ function Leave({ name }: { name: string }) {
 function InviteSheet({ status, workspace, onClose }: { status: TeamStatus; workspace: WorkspaceDetail; onClose: () => void }) {
   const id = useId();
   const [email, setEmail] = useState("");
-  const [role, setRole] = useState<InviteRole>("member");
   const [sentTo, setSentTo] = useState("");
   const mail = useAction();
   const link = useAction();
@@ -299,21 +278,21 @@ function InviteSheet({ status, workspace, onClose }: { status: TeamStatus; works
   async function invite(event: FormEvent) {
     event.preventDefault();
     // The same rules as in the API.
-    const checked = workspaceInviteSchema.safeParse({ email, role });
+    const checked = workspaceInviteSchema.safeParse({ email });
     if (!checked.success) {
       mail.setError("Enter a full email address");
       document.getElementById(`${id}-email`)?.focus();
       return;
     }
     setSentTo("");
-    if (await mail.run(() => team!.invite(checked.data.email, role))) {
+    if (await mail.run(() => team!.invite(checked.data.email))) {
       setSentTo(checked.data.email.toLowerCase());
       setEmail("");
     }
   }
 
   return (
-    <Sheet title={`Invite to ${workspace.name}`} description="Invites end after 7 days." onClose={onClose}>
+    <Sheet title={`Invite to ${workspace.name}`} description="They join as a member: they see all team leads and share their own. Invites end after 7 days." onClose={onClose}>
       <form noValidate className="space-y-3.5" onSubmit={invite}>
         <div>
           <label htmlFor={`${id}-email`} className="label">
@@ -336,12 +315,6 @@ function InviteSheet({ status, workspace, onClose }: { status: TeamStatus; works
             }}
           />
         </div>
-        <Segmented label="Role" options={ROLE_OPTIONS} value={role} onChange={setRole} />
-        <p className="text-[0.8125rem] text-muted">
-          {role === "manager"
-            ? "Managers also see the overview, merge duplicates and invite or remove people."
-            : "Members see all team leads and share their own."}
-        </p>
         <ErrorText id={`${id}-error`}>{mail.error}</ErrorText>
         <button type="submit" className="btn btn-primary w-full" disabled={mail.isBusy}>
           {mail.isBusy ? "Inviting" : "Invite"}

@@ -235,10 +235,12 @@ export const workspaceCreateSchema = z.strictObject({
 
 export const workspaceInviteSchema = z.strictObject({
   email: z.string().trim().pipe(z.email("Enter a valid email address").max(320)),
-  role: z.enum(["manager", "member"]).default("member"),
+  /** Everyone joins as a member. Only still accepted because older copies of the app send it. */
+  role: z.literal("member").optional(),
 });
 
-export const workspaceRoleSchema = z.strictObject({ role: z.enum(["manager", "member"]) });
+/** The member who is offered the team. */
+export const workspaceTransferSchema = z.strictObject({ userId: text(100).min(1) });
 
 /** A lead of the shared pool in the version the user saw. Lead ids are only unique per user. */
 const poolLeadSchema = z.strictObject({ scannedBy: text(100).min(1), id: idSchema, version });

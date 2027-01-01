@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { SignIn } from "../components/AccountPanel";
 import { Icon } from "../components/Icon";
 import { EmptyState, endsText, ErrorText, initialsOf, useAction } from "../components/team/shared";
-import { readInvitation, ROLE_LABELS, type Invitation } from "../core/team-leads";
+import { readInvitation, type Invitation } from "../core/team-leads";
 import { teamErrorText } from "../core/team-store";
 import { ApiError } from "../core/sync/api-client";
 import { useRoute } from "../route";
@@ -158,7 +158,7 @@ function Accept({ invitation, email }: { invitation: Invitation; email: string }
       <p className="mt-6 text-[0.9375rem] font-semibold text-stat-hero-muted">{details.invitedBy} invites you to</p>
       <h1 className="mt-1 wrap-anywhere text-stat-hero-ink">{details.workspaceName}</h1>
       <p className="mt-3 max-w-[24rem] text-[0.9375rem] text-stat-hero-muted">
-        You join as {ROLE_LABELS[details.role].toLowerCase()} and see all leads of the team. Your own leads stay personal until you
+        You join as a member and see all leads of the team. Your own leads stay personal until you
         share them.
       </p>
       <button

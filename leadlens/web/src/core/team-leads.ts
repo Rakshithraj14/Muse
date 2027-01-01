@@ -127,10 +127,15 @@ export function countStatuses(leads: readonly Pick<WorkspaceLead, "status">[]): 
 const noStatuses = (): Record<LeadStatus, number> => ({ "follow-up": 0, contacted: 0, connected: 0 });
 
 export type Role = WorkspaceMember["role"];
-export const ROLE_LABELS: Record<Role, string> = { owner: "Owner", manager: "Manager", member: "Member" };
+export const ROLE_LABELS: Record<Role, string> = { owner: "Owner", member: "Member" };
 
 export function roleIn(workspace: WorkspaceDetail, userId: string | undefined): Role {
   return workspace.members.find((member) => member.userId === userId)?.role ?? "member";
+}
+
+/** Whether the owner has asked this user to take the team over. */
+export function isOfferedTo({ transfer }: WorkspaceDetail, userId: string | undefined): boolean {
+  return Boolean(transfer) && transfer?.toUserId === userId;
 }
 
 export type Invitation = { kind: "code"; code: string } | { kind: "team"; id: string };

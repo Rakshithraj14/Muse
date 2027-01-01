@@ -1,6 +1,6 @@
 import type { Lead, LeadEvent } from "@leadlens/shared";
 import { describe, expect, it } from "vitest";
-import { eventCsvFileName, eventSlug, leadsForEvent, leadsToCsv } from "./csv";
+import { eventCsvFileName, eventSlug, leadsForEvent, leadsToCsv, teamLeadsToCsv } from "./csv";
 
 const events: LeadEvent[] = [
   { id: "e1", name: "Textile Expo, Surat", date: "2026-12-31", location: "", createdAt: "", updatedAt: "" },
@@ -150,5 +150,18 @@ describe("eventSlug and eventCsvFileName", () => {
   it("uses leadlens-no-event.csv for the null event group", () => {
     expect(eventCsvFileName(null, "No event")).toBe("leadlens-no-event.csv");
     expect(eventCsvFileName(null, "")).toBe("leadlens-no-event.csv");
+  });
+});
+
+describe("teamLeadsToCsv", () => {
+  it("names the event and who scanned the lead, and stops formulas in both", () => {
+    const shared = {
+      ...lead, workspaceId: "w1", scannedBy: "u1", scannedByName: "=cmd()", eventName: null, mergedFrom: [], version: 1, deletedAt: null, photoKey: null,
+    };
+    const csv = teamLeadsToCsv([shared, { ...shared, eventName: "Expo, Surat", scannedByName: "Ravi" }]);
+    const [header, first, second] = csv.split("\r\n");
+    expect(header).toBe("Name,Phone,Email,Company,Website,Notes,Status,Event,Scanned by,Created");
+    expect(first).toContain(",Followed up,,'=cmd(),2026-12-31");
+    expect(second).toContain(',"Expo, Surat",Ravi,2026-12-31');
   });
 });

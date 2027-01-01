@@ -131,31 +131,39 @@ the same quota. A score is never renewed, also not when the company profile chan
 
 ### Teams
 
-Off unless the API has `WORKSPACES_ENABLED=true` and the `0009` migration. The web app asks the API and
-shows the space menu only when teams are on. Only the Team plan can create one; joining is free.
+Off unless the API has `WORKSPACES_ENABLED=true` and the `0009`, `0011` and `0012` migrations. The web app
+asks the API and shows the space menu only when teams are on. Only the Team plan can create one; joining is
+free. There are two roles: whoever creates a team is its only owner, and everyone else is a member.
 
 | Route                                               | Who                | What it does                                   |
 | --------------------------------------------------- | ------------------ | ---------------------------------------------- |
 | `GET`, `POST /workspaces`, `GET /workspaces/:id`    | members            | Lists, creates (`{ id, name }`), reads          |
-| `GET`, `POST /workspaces/:id/invites`               | owner, manager     | Open and ended invites, and a new one by email |
-| `DELETE /workspaces/:id/invites/:inviteId`          | owner, manager     | Withdraws an invite                            |
-| `POST`, `DELETE /workspaces/:id/link`               | owner, manager     | New open link (the last one stops), or none    |
+| `GET`, `POST /workspaces/:id/invites`               | owner              | Open and ended invites, and a new one by email |
+| `DELETE /workspaces/:id/invites/:inviteId`          | owner              | Withdraws an invite                            |
+| `POST`, `DELETE /workspaces/:id/link`               | owner              | New open link (the last one stops), or none    |
 | `GET /workspace-invitations`, `POST /workspaces/:id/join` | invited person | Their invites, and accepting one               |
 | `GET /workspace-links/:code`, `POST .../join`       | anyone with it     | Shows and accepts the open link                |
-| `PATCH /workspaces/:id/members/:userId`             | owner              | `{ role }`                                     |
-| `DELETE /workspaces/:id/members/:userId`            | owner, manager, self | Removes someone, or leaves                   |
+| `POST /workspaces/:id/transfer`                     | owner              | `{ userId }`: offers the team to a member      |
+| `POST /workspaces/:id/transfer/accept`              | that member        | Makes them the owner, and the owner a member   |
+| `DELETE /workspaces/:id/transfer`                   | both               | Takes the offer back, or declines it           |
+| `DELETE /workspaces/:id/members/:userId`            | owner, self        | Removes someone, or leaves                     |
 | `GET /workspaces/:id/leads`                         | members            | The shared pool                                |
 | `POST /workspaces/:id/leads/:leadId/share`          | members            | Shares an own lead                             |
-| `DELETE /workspaces/:id/leads/:userId/:leadId`      | scanner, owner, manager | Takes a lead out of the pool              |
-| `POST /workspaces/:id/merge`                        | owner, manager     | Merges duplicates                              |
+| `DELETE /workspaces/:id/leads/:userId/:leadId`      | scanner, owner     | Takes a lead out of the pool                   |
+| `POST /workspaces/:id/merge`                        | owner              | Merges duplicates                              |
 
 - Invites and links end after 7 days. Ended invites free their seat. LeadLens sends no invite mail
   itself; the app offers a prepared mail and a link.
-- Removing someone turns the open link off and withdraws the open invites they sent. So does making a manager a
-  member, for their own link and invites. Leads they shared stay with the team.
+- **A team runs on the plan of its owner.** Once that is no longer Team, the team is read-only: members can see
+  and export leads, take out their own and leave, and the owner can remove people, withdraw invites and hand the
+  team over. Anything else is `402 team_plan_ended`. Nothing is deleted, there is no end date, and it all works
+  again after a renewal. The app then keeps new scans in the personal space.
+- **Handing over:** an offer ends after 7 days. Accepting it needs the new owner's own Team plan. Open invites and
+  the link of the old owner end with it. The owner cannot leave without handing over.
+- Removing someone turns the open link off. Leads they shared stay with the team.
 - A lead belongs to one team at a time. Someone who has left cannot share it with another team.
 - The kept lead of a merge must be a current member's, as it syncs to who scanned it. If that person
-  withdraws or deletes it, the merged copies of other current members return to the pool. If a manager takes
+  withdraws or deletes it, the merged copies of other current members return to the pool. If the owner takes
   out the lead of somebody else, the contact is gone from the pool as a whole.
 - A merge needs the current `version` of every lead, or answers `409`. Merged leads leave the pool but
   stay in the scanner's own list.

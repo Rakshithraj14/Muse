@@ -9,6 +9,13 @@ import type { WorkspaceMergeInput } from "@leadlens/shared/schemas";
 import { ApiError, NetworkError, type ApiClient } from "./sync/api-client";
 import { StoredValue } from "./sync/stored-value";
 
+/** `isPaused` is missing in what older versions have stored. */
+export interface Space {
+  id: string;
+  name: string;
+  isPaused?: boolean;
+}
+
 /** `offline` and `failed` say that the last try did not work. What was loaded before stays. */
 export type LoadPhase = "loading" | "ready" | "offline" | "failed";
 
@@ -21,7 +28,9 @@ export interface TeamStatus {
   /** Invites of others for this user. */
   invitations: WorkspaceInvitation[];
   /** The workspace in use, or null for the personal space. The name is known offline, too. */
-  active: { id: string; name: string } | null;
+  active: Space | null;
+  /** The Team plan of its owner has ended, so it can only be read and exported. Known offline, too. */
+  isPaused: boolean;
   /** Its details, once loaded. */
   workspace: WorkspaceDetail | null;
   leads: WorkspaceLead[] | null;
@@ -39,7 +48,7 @@ export interface TeamStatus {
 }
 
 interface Saved {
-  active: { id: string; name: string } | null;
+  active: Space | null;
   outbox: Array<{ workspaceId: string; leadId: string }>;
   keptApart: string[];
 }
@@ -117,7 +126,8 @@ export class TeamStore {
         ...(invitesOf !== active?.id && { invites: null }),
         workspaces,
         isAvailable: this.#token !== null && !isOff && (workspaces !== null || active !== null),
-        active: workspace ? { id: workspace.id, name: workspace.name } : active,
+        active: workspace ? spaceOf(workspace) : active,
+        isPaused: workspace ? isPaused(workspace) : Boolean(active?.isPaused),
         workspace,
         waiting: saved?.outbox.filter(({ workspaceId }) => workspaceId === active?.id).map(({ leadId }) => leadId) ?? [],
         keptApart: saved?.keptApart ?? [],
@@ -155,6 +165,7 @@ export class TeamStore {
       if (load !== this.#refreshes) return;
       this.#set({ workspaces, invitations, isOff: false, phase: "ready" });
       this.#checkAccess(workspaces, known);
+      this.#rememberActive(workspaces);
     } catch (error) {
       if (error instanceof TeamStopped || load !== this.#refreshes) return;
       if (error instanceof ApiError && error.code === "feature_disabled") {
@@ -175,7 +186,7 @@ export class TeamStore {
     if (workspace && leads?.some(({ scannedBy }) => scannedBy && !members.has(scannedBy))) await this.refresh();
   }
 
-  /** Only for owners and managers. Never throws. */
+  /** Only for the owner. Never throws. */
   async loadInvites(): Promise<void> {
     await this.#load("invites", "invitesPhase", () => ++this.#inviteLoads, () => this.#inviteLoads, (api, token, id) =>
       api.listInvites(token, id),
@@ -197,7 +208,7 @@ export class TeamStore {
   select(workspaceId: string | null): void {
     const before = this.#mine()?.active ?? null;
     const workspace = this.#loaded.workspaces?.find(({ id }) => id === workspaceId);
-    const active = workspace ? { id: workspace.id, name: workspace.name } : null;
+    const active = workspace ? spaceOf(workspace) : null;
     if (workspaceId === (before?.id ?? null)) {
       if (this.#loaded.lostAccessTo) this.#set({ lostAccessTo: null });
       return;
@@ -231,8 +242,8 @@ export class TeamStore {
     this.#enter(await this.#call((api, token) => api.acceptInvitation(token, workspaceId)));
   }
 
-  async invite(email: string, role: "manager" | "member"): Promise<void> {
-    await this.#act((api, token, id) => api.inviteMember(token, id, email, role), () => this.loadInvites());
+  async invite(email: string): Promise<void> {
+    await this.#act((api, token, id) => api.inviteMember(token, id, email), () => this.loadInvites());
   }
 
   async revokeInvite(inviteId: string): Promise<void> {
@@ -247,8 +258,21 @@ export class TeamStore {
     await this.#act((api, token, id) => api.removeJoinLink(token, id), () => this.loadInvites());
   }
 
-  async changeRole(userId: string, role: "manager" | "member"): Promise<void> {
-    await this.#act((api, token, id) => api.changeRole(token, id, userId, role), () => this.refresh());
+  /** Asks a member to take the team over, in place of anyone asked before. */
+  async offerTeam(userId: string): Promise<void> {
+    await this.#act((api, token, id) => api.offerTeam(token, id, userId), () => this.refresh());
+  }
+
+  /** Takes the offer back, or declines it. */
+  async endOffer(): Promise<void> {
+    await this.#act((api, token, id) => api.endTeamOffer(token, id), () => this.refresh());
+  }
+
+  /** Makes this user the owner. */
+  async acceptTeam(): Promise<void> {
+    await this.#act((api, token, id) => api.acceptTeam(token, id), () => this.refresh());
+    // A team that was paused takes leads again.
+    void this.drain();
   }
 
   /** Removing someone also turns off the open link, so the invites are loaded again. */
@@ -287,8 +311,11 @@ export class TeamStore {
     this.#set({ notice: "", lostAccessTo: null });
   }
 
-  /** The workspace that scans go to. Also known once the session has run out. */
-  destination = (): { id: string; name: string } | null => (this.#loaded.isOff ? null : (this.#mine()?.active ?? null));
+  /** The workspace that scans go to. Also known once the session has run out. None while it is paused. */
+  destination = (): Space | null => {
+    const active = this.#loaded.isOff ? null : this.#mine()?.active;
+    return active && !active.isPaused ? active : null;
+  };
 
   /**
    * Notes leads of this device for sharing with the workspace in use, then sends them. What
@@ -328,6 +355,8 @@ export class TeamStore {
     this.#followSession();
     if (!this.#token || this.#loaded.isOff) return;
     let hasShared = false;
+    /** Teams that take no leads now. Theirs stay noted, in case the plan is renewed. */
+    const paused = new Set<string>();
     try {
       for (const item of this.#mine()?.outbox ?? []) {
         const { workspaceId, leadId } = item;
@@ -335,6 +364,7 @@ export class TeamStore {
           this.#save((saved) => {
             saved.outbox = saved.outbox.filter((other) => other.workspaceId !== workspaceId || other.leadId !== leadId);
           });
+        if (paused.has(workspaceId)) continue;
         // Its workspace was left while the leads before it were sent.
         if (!this.#mine()?.outbox.some((other) => other.workspaceId === workspaceId && other.leadId === leadId)) continue;
         if (!this.#options.hasLead(leadId)) {
@@ -345,10 +375,17 @@ export class TeamStore {
           await this.#call((api, token) => api.shareLead(token, workspaceId, leadId));
           done();
           hasShared = true;
+          // Renewed since the workspaces were loaded.
+          if (this.#isKnownPaused(workspaceId)) await this.refresh();
         } catch (error) {
           if (!(error instanceof ApiError)) throw error;
           // Not in the account yet. The next sync sends it, and then this is called again.
           if (error.code === "lead_not_found") continue;
+          if (error.code === "team_plan_ended") {
+            paused.add(workspaceId);
+            if (!this.#isKnownPaused(workspaceId)) await this.refresh();
+            continue;
+          }
           // Drops the item if the user is no longer in that workspace.
           if (error.status === 404) await this.refresh();
           else if (error.code === "already_merged") done();
@@ -364,6 +401,11 @@ export class TeamStore {
         void this.loadLeads();
       }
     }
+  }
+
+  #isKnownPaused(workspaceId: string): boolean {
+    const workspace = this.#loaded.workspaces?.find(({ id }) => id === workspaceId);
+    return Boolean(workspace && isPaused(workspace));
   }
 
   #enter(workspace: WorkspaceDetail): void {
@@ -412,7 +454,7 @@ export class TeamStore {
     } catch (error) {
       if (error instanceof TeamStopped || load !== latest()) return;
       this.#set({ [phaseKey]: phaseOf(error) } as Partial<Loaded>);
-      // Removed from the workspace, or no longer a manager. The list of workspaces tells.
+      // Removed from the workspace, or no longer the owner. The list of workspaces tells.
       if (error instanceof ApiError && (error.status === 404 || error.status === 403)) await this.refresh();
     }
   }
@@ -428,6 +470,22 @@ export class TeamStore {
     if (!active || !isLost(active.id)) return;
     this.#dropWorkspace(active.id);
     this.#set({ lostAccessTo: active.name });
+  }
+
+  /** So that it is also known offline whether the workspace takes scans. */
+  #rememberActive(workspaces: WorkspaceDetail[]): void {
+    const active = this.#mine()?.active;
+    const workspace = workspaces.find(({ id }) => id === active?.id);
+    if (!active || !workspace) return;
+    const next = spaceOf(workspace);
+    if (active.name === next.name && Boolean(active.isPaused) === next.isPaused) return;
+    try {
+      this.#save((saved) => {
+        if (saved.active?.id === next.id) saved.active = next;
+      });
+    } catch (error) {
+      console.warn("The state of the team could not be stored.", error);
+    }
   }
 
   #dropWorkspace(workspaceId: string): void {
@@ -499,6 +557,15 @@ export class TeamStore {
     for (const listener of this.#listeners) listener();
   }
 }
+
+/** A team runs on the plan of its owner. */
+export const isPaused = ({ plan }: Pick<WorkspaceDetail, "plan">): boolean => plan !== "team";
+
+const spaceOf = (workspace: WorkspaceDetail) => ({
+  id: workspace.id,
+  name: workspace.name,
+  isPaused: isPaused(workspace),
+});
 
 type Loaded = Pick<
   TeamStatus,

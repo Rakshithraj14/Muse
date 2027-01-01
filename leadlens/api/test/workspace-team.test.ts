@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import migration from "../migrations/0012_team_owner_only.sql?raw";
 import { createApi, eventInput, idOf, leadInput } from "./helpers";
 
 type Api = ReturnType<typeof createApi>;
@@ -13,15 +14,15 @@ let ws: string;
 
 const run = (sql: string, ...values: string[]) => api.db.sqlite.prepare(sql).run(...values);
 const seats = (count: number) => run(`UPDATE workspaces SET seat_limit = ${count}`);
-const invite = (email: string, role = "member", by = owner) =>
-  by.send("POST", `/workspaces/${ws}/invites`, { email, role });
+const plan = (person: Person, name: string) => run("UPDATE users SET plan = ? WHERE id = ?", name, person.id);
+const invite = (email: string, by = owner) => by.send("POST", `/workspaces/${ws}/invites`, { email });
 const join = (person: Person) => person.send("POST", `/workspaces/${ws}/join`);
 const newLink = async () => (await owner.send("POST", `/workspaces/${ws}/link`)).body.link.code as string;
 const joinLink = (person: Person, code: string) => person.send("POST", `/workspace-links/${code}/join`);
 const pool = async (person = owner) => (await person.send("GET", `/workspaces/${ws}/leads`)).body.leads;
 
-async function enter(person: Person, sub: string, role = "member") {
-  expect((await invite(`${sub}@example.com`, role)).status).toBe(201);
+async function enter(person: Person, sub: string) {
+  expect((await invite(`${sub}@example.com`)).status).toBe(201);
   expect((await join(person)).status).toBe(200);
 }
 
@@ -52,7 +53,9 @@ describe("the feature flag", () => {
       ["DELETE", `/workspaces/${ws}/invites/${id}`],
       ["POST", `/workspaces/${ws}/link`],
       ["DELETE", `/workspaces/${ws}/link`],
-      ["PATCH", `/workspaces/${ws}/members/x`, { role: "member" }],
+      ["POST", `/workspaces/${ws}/transfer`, { userId: "x" }],
+      ["DELETE", `/workspaces/${ws}/transfer`],
+      ["POST", `/workspaces/${ws}/transfer/accept`],
       ["POST", `/workspaces/${ws}/merge`, {}],
       ["DELETE", `/workspaces/${ws}/leads/x/${id}`],
     ] as const) {
@@ -79,11 +82,11 @@ describe("creating a workspace", () => {
 
 describe("email invites", () => {
   it("show up for the invited person, and end after seven days", async () => {
-    const created = (await invite("Rep@Example.com", "manager")).body.invite;
+    const created = (await invite("Rep@Example.com")).body.invite;
     expect(Date.parse(created.expiresAt) - Date.parse(created.createdAt)).toBe(7 * 86_400_000);
     const { invitations } = (await rep.send("GET", "/workspace-invitations")).body;
     expect(invitations).toMatchObject([
-      { workspaceId: ws, workspaceName: "Expo", invitedBy: "owner", role: "manager", expired: false },
+      { workspaceId: ws, workspaceName: "Expo", invitedBy: "owner", expired: false },
     ]);
     expect((await other.send("GET", "/workspace-invitations")).body.invitations).toEqual([]);
 
@@ -97,10 +100,10 @@ describe("email invites", () => {
     const first = (await invite("rep@example.com")).body.invite;
     expect((await invite("rep@example.com")).body.error.code).toBe("already_invited");
     run("UPDATE workspace_invites SET expires_at = ?", PAST);
-    const again = await invite("rep@example.com", "manager");
+    const again = await invite("rep@example.com");
     expect(again.status).toBe(201);
     expect(again.body.invite.id).not.toBe(first.id);
-    expect((await join(rep)).body.workspace.members[1].role).toBe("manager");
+    expect((await join(rep)).body.workspace.members[1].role).toBe("member");
   });
 
   it("give their seat back once they have ended", async () => {
@@ -113,7 +116,7 @@ describe("email invites", () => {
     expect((await invite("rep@example.com")).body.error.code).toBe("seat_limit_reached");
   });
 
-  it("can be renewed at the same moment by two managers without a second one", async () => {
+  it("can be renewed at the same moment without a second one", async () => {
     await invite("rep@example.com");
     run("UPDATE workspace_invites SET expires_at = ?", PAST);
     const replies = await Promise.all([invite("rep@example.com"), invite("rep@example.com")]);
@@ -144,7 +147,6 @@ describe("the open link", () => {
     const first = await newLink();
     expect((await rep.send("GET", `/workspace-links/${first}`)).body.invitation).toMatchObject({
       workspaceName: "Expo",
-      role: "member",
       expired: false,
     });
     const code = await newLink();
@@ -165,65 +167,63 @@ describe("the open link", () => {
     expect(replies.map(({ status }) => status).sort()).toEqual([200, 409]);
 
     seats(3);
-    await invite("late@example.com", "manager");
+    await invite("late@example.com");
     const outsider = replies[0]!.status === 200 ? other : rep;
     expect((await joinLink(outsider, code)).body.error.code).toBe("seat_limit_reached");
-    // The invited person gets the reserved seat and the role of the invite.
+    // The invited person gets the reserved seat.
     const late = await api.signIn("late");
     const { members } = (await joinLink(late, code)).body.workspace;
-    expect(members.find((member: any) => member.userId === late.id).role).toBe("manager");
+    expect(members.find((member: any) => member.userId === late.id).role).toBe("member");
   });
 });
 
 describe("roles", () => {
   beforeEach(() => enter(rep, "rep"));
 
-  it("keep members out of what managers do", async () => {
+  it("keep members out of what the owner does", async () => {
     const lead = await share(owner, idOf(1));
     const twin = await share(owner, idOf(2));
     const merge = { keep: pick(lead), duplicates: [pick(twin)], fields: fieldsOf(lead) };
     for (const [method, path, body] of [
       ["GET", `/workspaces/${ws}/invites`],
+      ["POST", `/workspaces/${ws}/invites`, { email: "x@example.com" }],
       ["DELETE", `/workspaces/${ws}/invites/${idOf(1)}`],
       ["POST", `/workspaces/${ws}/link`],
       ["DELETE", `/workspaces/${ws}/link`],
-      ["PATCH", `/workspaces/${ws}/members/${rep.id}`, { role: "manager" }],
+      ["DELETE", `/workspaces/${ws}/members/${owner.id}`],
+      ["POST", `/workspaces/${ws}/transfer`, { userId: rep.id }],
       ["POST", `/workspaces/${ws}/merge`, merge],
       ["DELETE", `/workspaces/${ws}/leads/${owner.id}/${idOf(1)}`],
     ] as const) {
-      expect([path, (await rep.send(method, path, body)).status]).toEqual([path, 403]);
+      const isOwnerRow = method === "DELETE" && path.endsWith(`/members/${owner.id}`);
+      expect([path, (await rep.send(method, path, body)).status]).toEqual([path, isOwnerRow ? 409 : 403]);
       expect([path, (await other.send(method, path, body)).status]).toEqual([path, 404]);
     }
     expect(await pool()).toHaveLength(2);
   });
 
-  it("are changed by the owner only, and never the owner's own", async () => {
-    const change = (by: Person, id: string, role: string) =>
-      by.send("PATCH", `/workspaces/${ws}/members/${id}`, { role });
-    expect((await change(owner, rep.id, "manager")).body.workspace.members[1].role).toBe("manager");
-    expect((await change(rep, owner.id, "member")).status).toBe(403);
-    expect((await change(owner, owner.id, "member")).status).toBe(409);
-    expect((await change(owner, rep.id, "owner")).status).toBe(400);
-    expect((await change(owner, other.id, "member")).body.error.code).toBe("member_not_found");
+  it("are owner and member only", async () => {
+    const asManager = await owner.send("POST", `/workspaces/${ws}/invites`, { email: "x@example.com", role: "manager" });
+    expect(asManager.status).toBe(400);
+    // An older copy of the app still sends the role.
+    const old = await owner.send("POST", `/workspaces/${ws}/invites`, { email: "x@example.com", role: "member" });
+    expect(old.status).toBe(201);
+    const promote = await owner.send("PATCH", `/workspaces/${ws}/members/${rep.id}`, { role: "manager" });
+    expect(promote.status).toBe(405);
   });
-});
 
-describe("a manager who becomes a member", () => {
-  it("leaves no open invites or link behind, but those of others stay", async () => {
-    await enter(rep, "rep", "manager");
-    const change = (role: string) => owner.send("PATCH", `/workspaces/${ws}/members/${rep.id}`, { role });
-    await invite("other@example.com", "manager", rep);
-    await invite("kept@example.com");
-    const { code } = (await rep.send("POST", `/workspaces/${ws}/link`)).body.link;
-    expect((await change("member")).status).toBe(200);
-    expect((await join(other)).body.error?.code).toBe("invite_not_found");
-    expect((await joinLink(other, code)).body.error?.code).toBe("link_not_found");
-
-    const own = await newLink();
-    await change("member");
-    const { invites, link } = (await owner.send("GET", `/workspaces/${ws}/invites`)).body;
-    expect(invites).toMatchObject([{ email: "kept@example.com" }]);
-    expect(link.code).toBe(own);
+  it("give someone who was a manager before nothing but membership", async () => {
+    const left = () => api.db.sqlite.prepare("SELECT role FROM workspace_members ORDER BY role").all();
+    run("UPDATE workspace_members SET role = 'manager' WHERE user_id = ?", rep.id);
+    run("INSERT INTO workspace_invites VALUES ('i', ?, 'x@example.com', 'manager', ?, ?, NULL, '2999')", ws, rep.id, PAST);
+    run("INSERT INTO workspace_links VALUES (?, 'c', ?, ?, '2999')", ws, rep.id, PAST);
+    // Written by the old code after the migration ran.
+    expect((await invite("y@example.com", rep)).status).toBe(403);
+    expect((await rep.send("GET", `/workspaces/${ws}`)).body.workspace.members[1].role).toBe("member");
+    // The migration itself.
+    api.db.sqlite.exec(migration.split("-- The owner offers")[0]!);
+    expect(left()).toEqual([{ role: "member" }, { role: "owner" }]);
+    expect((await owner.send("GET", `/workspaces/${ws}/invites`)).body).toEqual({ invites: [], link: null });
   });
 });
 
@@ -245,34 +245,7 @@ describe("a removed member", () => {
     await remove();
     expect((await join(rep)).body.error.code).toBe("invite_not_found");
     expect((await joinLink(rep, code)).body.error.code).toBe("link_not_found");
-    await enter(rep, "rep", "manager");
-  });
-
-  it("cannot come back through an invite they sent to another address of theirs", async () => {
-    await owner.send("PATCH", `/workspaces/${ws}/members/${rep.id}`, { role: "manager" });
-    expect((await invite("other@example.com", "manager", rep)).status).toBe(201);
-    expect((await invite("kept@example.com")).status).toBe(201);
-    await remove();
-    expect((await join(other)).body.error?.code).toBe("invite_not_found");
-    const { invites } = (await owner.send("GET", `/workspaces/${ws}/invites`)).body;
-    expect(invites.map(({ email }: { email: string }) => email)).toEqual(["kept@example.com"]);
-  });
-
-  it.each(["removed", "made a member"])("cannot invite or make a link while being %s", async (change) => {
-    const act = () =>
-      change === "removed"
-        ? run("DELETE FROM workspace_members WHERE user_id = ?", rep.id)
-        : run("UPDATE workspace_members SET role = 'member' WHERE user_id = ?", rep.id);
-    const status = change === "removed" ? 404 : 403;
-    for (const [word, attempt] of [
-      ["INSERT INTO workspace_invites", () => invite("other@example.com", "manager", rep)],
-      ["INSERT INTO workspace_links", () => rep.send("POST", `/workspaces/${ws}/link`)],
-    ] as const) {
-      run("INSERT OR REPLACE INTO workspace_members VALUES (?, ?, 'manager', ?)", ws, rep.id, PAST);
-      api.db.before(word, act);
-      expect((await attempt()).status).toBe(status);
-    }
-    expect((await owner.send("GET", `/workspaces/${ws}/invites`)).body).toEqual({ invites: [], link: null });
+    await enter(rep, "rep");
   });
 
   it("does not turn the link off by leaving", async () => {
@@ -296,7 +269,7 @@ describe("the shared pool", () => {
     expect(await pool()).toMatchObject([{ scannedByName: "rep@example.com", eventName: "Textile Expo" }]);
   });
 
-  it("lets go of a lead by its scanner or a manager, and the scanner keeps it", async () => {
+  it("lets go of a lead by its scanner or the owner, and the scanner keeps it", async () => {
     await share(rep, idOf(1));
     await share(rep, idOf(2));
     expect((await rep.send("DELETE", `/workspaces/${ws}/leads/${rep.id}/${idOf(1)}`)).status).toBe(200);
@@ -352,11 +325,10 @@ describe("merging duplicates", () => {
     expect(await pool()).toHaveLength(1);
   });
 
-  it("does nothing for a manager who is removed at that very moment", async () => {
-    await owner.send("PATCH", `/workspaces/${ws}/members/${rep.id}`, { role: "manager" });
-    api.db.before("WITH", () => run("DELETE FROM workspace_members WHERE user_id = ?", rep.id));
-    const body = { keep: pick(theirs), duplicates: [pick(mine)], fields: fieldsOf(theirs) };
-    expect((await rep.send("POST", `/workspaces/${ws}/merge`, body)).status).toBe(409);
+  it("does nothing for an owner who hands the team over at that very moment", async () => {
+    api.db.before("WITH", () => run("UPDATE workspace_members SET role = 'member' WHERE user_id = ?", owner.id));
+    expect((await merge(mine, [theirs])).status).toBe(409);
+    run("UPDATE workspace_members SET role = 'owner' WHERE user_id = ?", owner.id);
     expect(await pool()).toHaveLength(2);
   });
 
@@ -390,7 +362,7 @@ describe("merging duplicates", () => {
     expect(await pool()).toMatchObject([{ scannedBy: owner.id }]);
   });
 
-  it("gives a teammate's copy back when a manager withdraws their own kept lead", async () => {
+  it("gives a teammate's copy back when the owner withdraws their own kept lead", async () => {
     await merge(mine, [theirs]);
     await owner.send("DELETE", `/workspaces/${ws}/leads/${owner.id}/${idOf(1)}`);
     expect(await pool()).toMatchObject([{ scannedBy: rep.id, mergedFrom: [] }]);
@@ -432,7 +404,7 @@ describe("merging duplicates", () => {
     expect(await pool()).toMatchObject([{ scannedBy: owner.id, mergedFrom: [{ userId: rep.id }] }]);
   });
 
-  it("does not bring copies back when a manager removes the contact", async () => {
+  it("does not bring copies back when the owner removes the contact", async () => {
     await merge(theirs, [mine]);
     await owner.send("DELETE", `/workspaces/${ws}/leads/${rep.id}/${idOf(1)}`);
     expect(await pool()).toEqual([]);
@@ -472,5 +444,236 @@ describe("merging duplicates", () => {
     api.db.outage = null;
     expect(await pool()).toHaveLength(2);
     expect((await merge(mine, [theirs])).status).toBe(200);
+  });
+});
+
+describe("once the owner's Team plan has ended", () => {
+  const code = async (reply: Promise<any>) => {
+    const { status, body } = await reply;
+    return [status, body.error?.code];
+  };
+  const PAUSED = [402, "team_plan_ended"];
+
+  beforeEach(async () => {
+    await enter(rep, "rep");
+    await share(rep, idOf(1));
+    await share(owner, idOf(1));
+  });
+
+  it.each(["free", "pro"])("on %s the team can be read by everyone in it, but takes nothing new", async (name) => {
+    const link = await newLink();
+    await invite("other@example.com");
+    await rep.send("POST", "/leads", leadInput(idOf(2)));
+    plan(owner, name);
+
+    expect((await rep.send("GET", "/workspaces")).body.workspaces).toMatchObject([{ id: ws, plan: name }]);
+    for (const person of [owner, rep]) expect(await pool(person)).toHaveLength(2);
+
+    const [a, b] = await pool();
+    const merge = { keep: pick(a), duplicates: [pick(b)], fields: fieldsOf(a) };
+    expect(await code(rep.send("POST", `/workspaces/${ws}/leads/${idOf(2)}/share`))).toEqual(PAUSED);
+    expect(await code(invite("new@example.com"))).toEqual(PAUSED);
+    expect(await code(owner.send("POST", `/workspaces/${ws}/link`))).toEqual(PAUSED);
+    expect(await code(join(other))).toEqual(PAUSED);
+    expect(await code(joinLink(other, link))).toEqual(PAUSED);
+    expect(await code(owner.send("POST", `/workspaces/${ws}/merge`, merge))).toEqual(PAUSED);
+    expect(await code(owner.send("DELETE", `/workspaces/${ws}/leads/${rep.id}/${idOf(1)}`))).toEqual(PAUSED);
+    expect(await pool()).toHaveLength(2);
+
+    // Strangers still learn nothing about it.
+    expect((await other.send("POST", `/workspaces/${ws}/leads/${idOf(2)}/share`)).status).toBe(404);
+  });
+
+  it("people can still withdraw their own scans, leave, and be removed", async () => {
+    const { id } = (await invite("x@example.com")).body.invite;
+    await newLink();
+    plan(owner, "free");
+    expect((await rep.send("DELETE", `/workspaces/${ws}/leads/${rep.id}/${idOf(1)}`)).status).toBe(200);
+    expect((await owner.send("DELETE", `/workspaces/${ws}/invites/${id}`)).status).toBe(200);
+    expect((await owner.send("DELETE", `/workspaces/${ws}/link`)).status).toBe(200);
+    expect((await owner.send("DELETE", `/workspaces/${ws}/members/${rep.id}`)).status).toBe(200);
+  });
+
+  it("everything works again after a renewal, with nothing lost", async () => {
+    await invite("other@example.com");
+    plan(owner, "free");
+    expect((await join(other)).status).toBe(402);
+    plan(owner, "team");
+    expect((await join(other)).status).toBe(200);
+    expect(await pool(other)).toHaveLength(2);
+  });
+
+  it("follows the paid period by the minute, and a paid plan of a member does not help", async () => {
+    const period = (end: string) =>
+      run(`INSERT OR REPLACE INTO subscriptions (user_id, plan, period_end, version, updated_at)
+           VALUES (?, 'team', ?, 1, ?)`, owner.id, end, PAST);
+    plan(owner, "free");
+    plan(rep, "team");
+    period(new Date(Date.now() + 60_000).toISOString());
+    expect((await share(rep, idOf(3))).workspaceId).toBe(ws);
+    period(new Date(Date.now() - 1).toISOString());
+    await rep.send("POST", "/leads", leadInput(idOf(4)));
+    expect(await code(rep.send("POST", `/workspaces/${ws}/leads/${idOf(4)}/share`))).toEqual(PAUSED);
+  });
+
+  it("is checked again in the write itself", async () => {
+    const link = await newLink();
+    await invite("other@example.com");
+    await rep.send("POST", "/leads", leadInput(idOf(5)));
+    const late = await api.signIn("late");
+    for (const [word, attempt] of [
+      ["INSERT INTO workspace_invites", () => invite("new@example.com")],
+      ["INSERT INTO workspace_links", () => owner.send("POST", `/workspaces/${ws}/link`)],
+      ["INSERT INTO workspace_members", () => join(other)],
+      ["INSERT INTO workspace_members", () => joinLink(late, link)],
+      ["UPDATE leads", () => rep.send("POST", `/workspaces/${ws}/leads/${idOf(5)}/share`)],
+    ] as const) {
+      plan(owner, "team");
+      api.db.before(word, () => plan(owner, "free"));
+      expect(await code(attempt())).toEqual(PAUSED);
+    }
+    expect((await owner.send("GET", `/workspaces/${ws}`)).body.workspace.memberCount).toBe(2);
+    expect(await pool()).toHaveLength(2);
+  });
+});
+
+describe("handing the team over", () => {
+  const offer = (to: Person, by = owner) => by.send("POST", `/workspaces/${ws}/transfer`, { userId: to.id });
+  const end = (by: Person) => by.send("DELETE", `/workspaces/${ws}/transfer`);
+  const accept = (by: Person) => by.send("POST", `/workspaces/${ws}/transfer/accept`);
+  const transferFor = async (person: Person) => (await person.send("GET", `/workspaces/${ws}`)).body.workspace.transfer;
+  const roles = async () => {
+    const { ownerId, members } = (await rep.send("GET", `/workspaces/${ws}`)).body.workspace;
+    return [ownerId, Object.fromEntries(members.map(({ userId, role }: any) => [userId, role]))];
+  };
+
+  beforeEach(async () => {
+    await enter(rep, "rep");
+    plan(rep, "team");
+  });
+
+  it("swaps the roles once the member accepts, and not before", async () => {
+    await enter(other, "other");
+    const offered = await offer(rep);
+    expect(offered.status).toBe(201);
+    expect(offered.body.workspace.transfer.toUserId).toBe(rep.id);
+    expect((await transferFor(rep)).toUserId).toBe(rep.id);
+    expect(await transferFor(other)).toBeNull();
+    expect((await roles())[0]).toBe(owner.id);
+
+    const taken = await accept(rep);
+    expect(taken.status).toBe(200);
+    expect(taken.body.workspace).toMatchObject({ ownerId: rep.id, plan: "team", transfer: null });
+    expect(await roles()).toEqual([rep.id, { [owner.id]: "member", [rep.id]: "owner", [other.id]: "member" }]);
+    expect((await invite("new@example.com")).status).toBe(403);
+    expect((await invite("new@example.com", rep)).status).toBe(201);
+    // The team runs on the plan of the new owner now.
+    plan(owner, "free");
+    expect((await share(owner, idOf(1))).workspaceId).toBe(ws);
+    // The old owner can leave, the new one cannot.
+    expect((await owner.send("DELETE", `/workspaces/${ws}/members/${owner.id}`)).status).toBe(200);
+    expect((await rep.send("DELETE", `/workspaces/${ws}/members/${rep.id}`)).body.error.code).toBe("cannot_remove_owner");
+  });
+
+  it("gets a team going again whose owner no longer pays", async () => {
+    plan(owner, "free");
+    expect((await offer(rep)).status).toBe(201);
+    expect((await accept(rep)).body.workspace.plan).toBe("team");
+  });
+
+  it("needs the Team plan of the member, and the offer waits for it", async () => {
+    await offer(rep);
+    for (const name of ["free", "pro"]) {
+      plan(rep, name);
+      const refused = await accept(rep);
+      expect([refused.status, refused.body.error.code]).toEqual([402, "plan_required"]);
+    }
+    expect((await roles())[0]).toBe(owner.id);
+    plan(rep, "team");
+    expect((await accept(rep)).status).toBe(200);
+  });
+
+  it("can only be offered by the owner to a member, and accepted by that member", async () => {
+    expect((await offer(other)).body.error.code).toBe("member_not_found");
+    expect((await offer(owner)).body.error.code).toBe("already_owner");
+    expect((await offer(rep, rep)).status).toBe(403);
+    expect((await offer(rep, other)).status).toBe(404);
+    expect((await accept(rep)).body.error.code).toBe("transfer_not_found");
+    await enter(other, "other");
+    plan(other, "team");
+    await offer(rep);
+    expect((await accept(other)).body.error.code).toBe("transfer_not_found");
+    // Somebody it is not for cannot end it either.
+    expect((await end(other)).status).toBe(200);
+    expect((await transferFor(rep)).toUserId).toBe(rep.id);
+  });
+
+  it("is over when taken back, declined, offered to someone else or after seven days", async () => {
+    await enter(other, "other");
+    for (const stop of [() => end(owner), () => end(rep), () => offer(other)]) {
+      await offer(rep);
+      expect((await stop()).status).toBeLessThan(300);
+      expect((await accept(rep)).body.error.code).toBe("transfer_not_found");
+    }
+    await offer(rep);
+    run("UPDATE workspace_transfers SET expires_at = ?", PAST);
+    expect(await transferFor(owner)).toBeNull();
+    expect((await accept(rep)).body.error.code).toBe("transfer_expired");
+    expect((await roles())[0]).toBe(owner.id);
+  });
+
+  it("does not survive the member leaving and coming back", async () => {
+    await offer(rep);
+    await owner.send("DELETE", `/workspaces/${ws}/members/${rep.id}`);
+    expect((await accept(rep)).status).toBe(404);
+    await enter(rep, "rep");
+    expect((await accept(rep)).body.error.code).toBe("transfer_not_found");
+  });
+
+  it("ends the invites and the link of the old owner", async () => {
+    await invite("other@example.com");
+    const link = await newLink();
+    await offer(rep);
+    await accept(rep);
+    expect((await join(other)).body.error.code).toBe("invite_not_found");
+    expect((await joinLink(other, link)).body.error.code).toBe("link_not_found");
+  });
+
+  it("makes one owner when accepted twice at once, and again after a lost answer", async () => {
+    await offer(rep);
+    const replies = await Promise.all([accept(rep), accept(rep)]);
+    expect(replies.map(({ status }) => status)).toEqual([200, 200]);
+    expect((await accept(rep)).status).toBe(200);
+    expect(await roles()).toEqual([rep.id, { [owner.id]: "member", [rep.id]: "owner" }]);
+  });
+
+  it("changes nothing when it is taken back, or the member removed, at the very moment of accepting", async () => {
+    for (const sql of ["DELETE FROM workspace_transfers", `DELETE FROM workspace_members WHERE user_id = '${rep.id}'`]) {
+      await offer(rep);
+      api.db.before("UPDATE workspaces", () => run(sql));
+      expect((await accept(rep)).status).toBe(404);
+      const { ownerId, members } = (await owner.send("GET", `/workspaces/${ws}`)).body.workspace;
+      expect([ownerId, members[0].role]).toEqual([owner.id, "owner"]);
+    }
+  });
+
+  it("is never undone by a removal that was on its way", async () => {
+    await offer(rep);
+    // The member accepts just before the owner's removal of them is written.
+    api.db.before("DELETE FROM workspace_members", () => {
+      run("UPDATE workspaces SET owner_id = ?", rep.id);
+      run("UPDATE workspace_members SET role = CASE WHEN user_id = ? THEN 'owner' ELSE 'member' END", rep.id);
+    });
+    expect((await owner.send("DELETE", `/workspaces/${ws}/members/${rep.id}`)).status).toBe(403);
+    expect((await roles())[0]).toBe(rep.id);
+  });
+
+  it("answers 503 and changes nothing while the database is away", async () => {
+    await offer(rep);
+    api.db.outage = new Error("D1_ERROR: Network connection lost.");
+    expect((await accept(rep)).status).toBe(503);
+    api.db.outage = null;
+    expect((await roles())[0]).toBe(owner.id);
+    expect((await accept(rep)).status).toBe(200);
   });
 });

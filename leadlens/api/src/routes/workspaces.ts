@@ -3,15 +3,16 @@ import {
   workspaceCreateSchema,
   workspaceInviteSchema,
   workspaceMergeSchema,
-  workspaceRoleSchema,
+  workspaceTransferSchema,
 } from "@leadlens/shared/schemas";
 import { signedIn } from "../auth/session";
 import { HttpError, json, parse, readBody } from "../http";
 import type { Env, Route } from "../router";
 import {
   acceptInvite,
-  changeRole,
+  acceptTeam,
   createWorkspace,
+  endOffer,
   getWorkspace,
   inviteMember,
   joinByLink,
@@ -20,6 +21,7 @@ import {
   listWorkspaceLeads,
   listWorkspaces,
   mergeLeads,
+  offerTeam,
   readLink,
   removeLink,
   removeMember,
@@ -68,8 +70,8 @@ export const workspaceRoutes: Route[] = [
     handler: signedIn(async ({ request, env, params }, user) => {
       requireEnabled(env);
       const id = parse(idSchema, params.id);
-      const { email, role } = await readBody(request, workspaceInviteSchema);
-      return json({ invite: await inviteMember(env.DB, user.id, id, email, role) }, { status: 201 });
+      const { email } = await readBody(request, workspaceInviteSchema);
+      return json({ invite: await inviteMember(env.DB, user.id, id, email) }, { status: 201 });
     }),
   },
   {
@@ -133,13 +135,29 @@ export const workspaceRoutes: Route[] = [
     }),
   },
   {
-    method: "PATCH",
-    path: "/workspaces/:id/members/:userId",
+    method: "POST",
+    path: "/workspaces/:id/transfer",
     handler: signedIn(async ({ request, env, params }, user) => {
       requireEnabled(env);
       const id = parse(idSchema, params.id);
-      const { role } = await readBody(request, workspaceRoleSchema);
-      return json({ workspace: await changeRole(env.DB, user.id, id, params.userId!, role) });
+      const { userId } = await readBody(request, workspaceTransferSchema);
+      return json({ workspace: await offerTeam(env.DB, user.id, id, userId) }, { status: 201 });
+    }),
+  },
+  {
+    method: "DELETE",
+    path: "/workspaces/:id/transfer",
+    handler: signedIn(async ({ env, params }, user) => {
+      requireEnabled(env);
+      return json({ workspace: await endOffer(env.DB, user.id, parse(idSchema, params.id)) });
+    }),
+  },
+  {
+    method: "POST",
+    path: "/workspaces/:id/transfer/accept",
+    handler: signedIn(async ({ env, params }, user) => {
+      requireEnabled(env);
+      return json({ workspace: await acceptTeam(env.DB, user, parse(idSchema, params.id)) });
     }),
   },
   {

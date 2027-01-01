@@ -9,11 +9,13 @@ import type {
   WorkspaceMember,
 } from "@leadlens/shared";
 import type { WorkspaceMergeInput } from "@leadlens/shared/schemas";
+import { planAt, teamRuns } from "../billing/entitlement";
 import { HttpError } from "../http";
 import { leads, returnMergedLeads } from "../routes/leads";
 import { nextVersion, type SyncRow } from "../sync/store";
 
 export const DEFAULT_SEAT_LIMIT = 5;
+/** For invites, the open link and the offer to take over a team. */
 export const INVITE_DAYS = 7;
 
 type Role = WorkspaceMember["role"];
@@ -29,7 +31,8 @@ interface WorkspaceRow {
   id: string;
   name: string;
   owner_id: string;
-  plan: WorkspaceDetail["plan"];
+  /** What the owner has right now. The column of the same name in the table is not used. */
+  owner_plan: WorkspaceDetail["plan"];
   seat_limit: number;
   created_at: string;
   updated_at: string;
@@ -48,7 +51,7 @@ function toMember(row: MemberRow): WorkspaceMember {
     userId: row.user_id,
     email: row.email,
     name: row.name,
-    role: row.role,
+    role: row.role === "owner" ? "owner" : "member",
     joinedAt: row.joined_at,
   };
 }
@@ -56,16 +59,16 @@ function toMember(row: MemberRow): WorkspaceMember {
 export async function listWorkspaces(db: D1Database, userId: string): Promise<WorkspaceDetail[]> {
   const { results: rows } = await db
     .prepare(
-      `SELECT w.* FROM workspaces w
+      `SELECT w.*, ${planAt("?2", "w.owner_id")} AS owner_plan FROM workspaces w
        JOIN workspace_members m ON m.workspace_id = w.id
        WHERE m.user_id = ?1
        ORDER BY w.created_at DESC`,
     )
-    .bind(userId)
+    .bind(userId, new Date().toISOString())
     .all<WorkspaceRow>();
   if (rows.length === 0) return [];
   const details: WorkspaceDetail[] = [];
-  for (const row of rows) details.push(await hydrateWorkspace(db, row));
+  for (const row of rows) details.push(await hydrateWorkspace(db, row, userId));
   return details;
 }
 
@@ -76,14 +79,14 @@ export async function getWorkspace(
 ): Promise<WorkspaceDetail> {
   const row = await db
     .prepare(
-      `SELECT w.* FROM workspaces w
+      `SELECT w.*, ${planAt("?3", "w.owner_id")} AS owner_plan FROM workspaces w
        JOIN workspace_members m ON m.workspace_id = w.id
        WHERE w.id = ?1 AND m.user_id = ?2`,
     )
-    .bind(workspaceId, userId)
+    .bind(workspaceId, userId, new Date().toISOString())
     .first<WorkspaceRow>();
   if (!row) throw new HttpError(404, "not_found", "Workspace not found.");
-  return hydrateWorkspace(db, row);
+  return hydrateWorkspace(db, row, userId);
 }
 
 export async function createWorkspace(
@@ -128,28 +131,29 @@ async function roleOf(db: D1Database, userId: string, workspaceId: string): Prom
   return row.role;
 }
 
-async function requireManager(db: D1Database, userId: string, workspaceId: string, action: string): Promise<void> {
-  if ((await roleOf(db, userId, workspaceId)) === "member") {
-    throw new HttpError(403, "forbidden", `Only owners and managers can ${action}.`);
+async function requireOwner(db: D1Database, userId: string, workspaceId: string, action: string): Promise<void> {
+  if ((await roleOf(db, userId, workspaceId)) !== "owner") {
+    throw new HttpError(403, "forbidden", `Only the owner of the team can ${action}.`);
   }
 }
 
-/** SQL for the same check inside a write, for someone who loses the role at that very moment. */
-const isManager = (workspace: string, user: string) => `EXISTS (SELECT 1 FROM workspace_members
-  WHERE workspace_id = ${workspace} AND user_id = ${user} AND role != 'member')`;
-
-/**
- * Withdraws the open invites of someone who may not invite any more. They could have sent one to
- * another address of their own.
- */
-function withdrawInvitesBy(db: D1Database, workspaceId: string, userId: string): D1PreparedStatement {
-  return db
-    .prepare(
-      `DELETE FROM workspace_invites
-       WHERE workspace_id = ?1 AND invited_by = ?2 AND accepted_at IS NULL AND NOT ${isManager("?1", "?2")}`,
-    )
-    .bind(workspaceId, userId);
+/** Call after the check that the user is in the team, as the answer tells about it. */
+async function requireRunning(db: D1Database, workspaceId: string): Promise<void> {
+  const row = await db
+    .prepare(`SELECT ${teamRuns("?1", "?2")} AS runs`)
+    .bind(workspaceId, new Date().toISOString())
+    .first<{ runs: number }>();
+  if (row?.runs) return;
+  throw new HttpError(
+    402,
+    "team_plan_ended",
+    "This team is read-only, because the Team plan of its owner has ended. Leads can still be seen and exported.",
+  );
 }
+
+/** SQL for the same check inside a write, for someone who loses the role at that very moment. */
+const isOwner = (workspace: string, user: string) => `EXISTS (SELECT 1 FROM workspace_members
+  WHERE workspace_id = ${workspace} AND user_id = ${user} AND role = 'owner')`;
 
 function seatsTaken(): HttpError {
   return new HttpError(409, "seat_limit_reached", "All seats in this workspace are in use or invited.");
@@ -158,7 +162,6 @@ function seatsTaken(): HttpError {
 interface InviteRow {
   id: string;
   email: string;
-  role: "manager" | "member";
   created_at: string;
   expires_at: string;
 }
@@ -167,7 +170,6 @@ function toInvite(row: InviteRow, now: string): WorkspaceInvite {
   return {
     id: row.id,
     email: row.email,
-    role: row.role,
     createdAt: row.created_at,
     expiresAt: row.expires_at,
     expired: row.expires_at <= now,
@@ -180,9 +182,9 @@ export async function inviteMember(
   actorId: string,
   workspaceId: string,
   email: string,
-  role: "manager" | "member",
 ): Promise<WorkspaceInvite> {
-  await requireManager(db, actorId, workspaceId, "invite members");
+  await requireOwner(db, actorId, workspaceId, "invite people");
+  await requireRunning(db, workspaceId);
 
   const normalized = email.trim().toLowerCase();
   const existingMember = await db
@@ -198,24 +200,25 @@ export async function inviteMember(
   }
 
   const now = new Date();
-  // Checks the seats (members and open invites) and the inviter's role, and writes, in one statement.
+  // Checks the seats (members and open invites), the owner and the plan, and writes, in one statement.
   const row = await db
     .prepare(
       `INSERT INTO workspace_invites (id, workspace_id, email, role, invited_by, created_at, expires_at)
-       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
-       WHERE (SELECT COUNT(*) FROM workspace_members WHERE workspace_id = ?2) + ${RESERVED_SEATS("?6")}
+       SELECT ?1, ?2, ?3, 'member', ?4, ?5, ?6
+       WHERE (SELECT COUNT(*) FROM workspace_members WHERE workspace_id = ?2) + ${RESERVED_SEATS("?5")}
            < (SELECT seat_limit FROM workspaces WHERE id = ?2)
-         AND ${isManager("?2", "?5")}
+         AND ${isOwner("?2", "?4")} AND ${teamRuns("?2", "?5")}
        ON CONFLICT (workspace_id, email) DO UPDATE SET
          id = excluded.id, role = excluded.role, invited_by = excluded.invited_by,
          created_at = excluded.created_at, expires_at = excluded.expires_at, accepted_at = NULL
          WHERE accepted_at IS NOT NULL OR expires_at IS NULL OR expires_at <= excluded.created_at
        RETURNING *`,
     )
-    .bind(newId(), workspaceId, normalized, role, actorId, now.toISOString(), inviteEnd(now))
+    .bind(newId(), workspaceId, normalized, actorId, now.toISOString(), inviteEnd(now))
     .first<InviteRow>();
   if (row) return toInvite(row, now.toISOString());
-  await requireManager(db, actorId, workspaceId, "invite members");
+  await requireOwner(db, actorId, workspaceId, "invite people");
+  await requireRunning(db, workspaceId);
 
   const open = await db
     .prepare(
@@ -234,7 +237,7 @@ export async function listInvites(
   actorId: string,
   workspaceId: string,
 ): Promise<{ invites: WorkspaceInvite[]; link: WorkspaceLink | null }> {
-  await requireManager(db, actorId, workspaceId, "see invites");
+  await requireOwner(db, actorId, workspaceId, "see invites");
   const now = new Date().toISOString();
   const { results } = await db
     .prepare(
@@ -260,7 +263,7 @@ export async function revokeInvite(
   workspaceId: string,
   inviteId: string,
 ): Promise<void> {
-  await requireManager(db, actorId, workspaceId, "revoke invites");
+  await requireOwner(db, actorId, workspaceId, "withdraw invites");
   await db
     .prepare("DELETE FROM workspace_invites WHERE workspace_id = ?1 AND id = ?2 AND accepted_at IS NULL")
     .bind(workspaceId, inviteId)
@@ -269,14 +272,15 @@ export async function revokeInvite(
 
 /** Makes a new open link. The one before stops working. */
 export async function replaceLink(db: D1Database, actorId: string, workspaceId: string): Promise<WorkspaceLink> {
-  await requireManager(db, actorId, workspaceId, "create an invite link");
+  await requireOwner(db, actorId, workspaceId, "create an invite link");
+  await requireRunning(db, workspaceId);
   const now = new Date();
   const code = newId();
   const expiresAt = inviteEnd(now);
   const saved = await db
     .prepare(
       `INSERT INTO workspace_links (workspace_id, code, created_by, created_at, expires_at)
-       SELECT ?1, ?2, ?3, ?4, ?5 WHERE ${isManager("?1", "?3")}
+       SELECT ?1, ?2, ?3, ?4, ?5 WHERE ${isOwner("?1", "?3")} AND ${teamRuns("?1", "?4")}
        ON CONFLICT (workspace_id) DO UPDATE SET code = excluded.code, created_by = excluded.created_by,
          created_at = excluded.created_at, expires_at = excluded.expires_at
        RETURNING code`,
@@ -284,14 +288,15 @@ export async function replaceLink(db: D1Database, actorId: string, workspaceId: 
     .bind(workspaceId, code, actorId, now.toISOString(), expiresAt)
     .first();
   if (!saved) {
-    await requireManager(db, actorId, workspaceId, "create an invite link");
+    await requireOwner(db, actorId, workspaceId, "create an invite link");
+    await requireRunning(db, workspaceId);
     throw new HttpError(503, "busy", "Please try again shortly.", {}, { "Retry-After": "1" });
   }
   return { code, expiresAt, expired: false };
 }
 
 export async function removeLink(db: D1Database, actorId: string, workspaceId: string): Promise<void> {
-  await requireManager(db, actorId, workspaceId, "turn off the invite link");
+  await requireOwner(db, actorId, workspaceId, "turn off the invite link");
   await db.prepare("DELETE FROM workspace_links WHERE workspace_id = ?1").bind(workspaceId).run();
 }
 
@@ -299,7 +304,6 @@ interface InvitationRow {
   workspace_id: string;
   workspace_name: string;
   invited_by: string;
-  role: "manager" | "member";
   expires_at: string;
 }
 
@@ -308,7 +312,6 @@ function toInvitation(row: InvitationRow, now: string): WorkspaceInvitation {
     workspaceId: row.workspace_id,
     workspaceName: row.workspace_name,
     invitedBy: row.invited_by,
-    role: row.role,
     expiresAt: row.expires_at,
     expired: row.expires_at <= now,
   };
@@ -319,7 +322,7 @@ export async function listInvitations(db: D1Database, user: User): Promise<Works
   const { results } = await db
     .prepare(
       `SELECT i.workspace_id, w.name AS workspace_name, COALESCE(NULLIF(u.name, ''), u.email) AS invited_by,
-         i.role, i.expires_at
+         i.expires_at
        FROM workspace_invites i
        JOIN workspaces w ON w.id = i.workspace_id
        JOIN users u ON u.id = i.invited_by
@@ -337,7 +340,7 @@ export async function readLink(db: D1Database, code: string): Promise<WorkspaceI
   const row = await db
     .prepare(
       `SELECT l.workspace_id, w.name AS workspace_name, COALESCE(NULLIF(u.name, ''), u.email) AS invited_by,
-         'member' AS role, l.expires_at
+         l.expires_at
        FROM workspace_links l
        JOIN workspaces w ON w.id = l.workspace_id
        JOIN users u ON u.id = l.created_by
@@ -353,10 +356,11 @@ export async function joinByLink(db: D1Database, user: User, code: string): Prom
   const { workspaceId, expired } = await readLink(db, code);
   if (await isMember(db, user.id, workspaceId)) return getWorkspace(db, user.id, workspaceId);
 
-  // Their own invite has a seat reserved, and may give them another role.
+  // Their own invite has a seat reserved.
   const own = (await listInvitations(db, user)).find((invite) => invite.workspaceId === workspaceId);
   if (own && !own.expired) return acceptInvite(db, user, workspaceId);
   if (expired) throw new HttpError(410, "invite_expired", "This invite link has expired. Ask for a new one.");
+  await requireRunning(db, workspaceId);
 
   const now = new Date().toISOString();
   const joined = await db
@@ -366,6 +370,7 @@ export async function joinByLink(db: D1Database, user: User, code: string): Prom
        WHERE EXISTS (SELECT 1 FROM workspace_links WHERE workspace_id = ?2 AND code = ?5 AND expires_at > ?4)
          AND (SELECT COUNT(*) FROM workspace_members WHERE workspace_id = ?2) + ${RESERVED_SEATS("?4")}
            < (SELECT seat_limit FROM workspaces WHERE id = ?2)
+         AND ${teamRuns("?2", "?4")}
        ON CONFLICT (workspace_id, user_id) DO NOTHING
        RETURNING user_id`,
     )
@@ -373,6 +378,7 @@ export async function joinByLink(db: D1Database, user: User, code: string): Prom
     .first();
   if (!joined && !(await isMember(db, user.id, workspaceId))) {
     await readLink(db, code);
+    await requireRunning(db, workspaceId);
     throw new HttpError(409, "seat_limit_reached", "This workspace has no open seats left.");
   }
   return getWorkspace(db, user.id, workspaceId);
@@ -407,16 +413,18 @@ export async function acceptInvite(
   if (invite.expires_at <= now) {
     throw new HttpError(410, "invite_expired", "This invite has expired. Ask for a new one.");
   }
+  await requireRunning(db, workspaceId);
 
   // The invite is checked again here, as it may be revoked at this very moment.
   const [inserted] = await db.batch([
     db
       .prepare(
         `INSERT INTO workspace_members (workspace_id, user_id, role, joined_at)
-         SELECT ?1, ?2, i.role, ?4 FROM workspace_invites i
+         SELECT ?1, ?2, 'member', ?4 FROM workspace_invites i
          WHERE i.id = ?3 AND i.accepted_at IS NULL AND i.expires_at > ?4
            AND (SELECT COUNT(*) FROM workspace_members WHERE workspace_id = ?1)
              < (SELECT seat_limit FROM workspaces WHERE id = ?1)
+           AND ${teamRuns("?1", "?4")}
          ON CONFLICT (workspace_id, user_id) DO NOTHING
          RETURNING user_id`,
       )
@@ -432,40 +440,111 @@ export async function acceptInvite(
 
   if (!inserted?.results[0] && !(await isMember(db, user.id, workspaceId))) {
     if (!(await findInvite())) throw new HttpError(404, "invite_not_found", "This invite was withdrawn.");
+    await requireRunning(db, workspaceId);
     throw new HttpError(409, "seat_limit_reached", "This workspace has no open seats left.");
   }
   return getWorkspace(db, user.id, workspaceId);
 }
 
-export async function changeRole(
+/**
+ * Offers the team to a member, in place of any offer before. Nothing changes until they accept.
+ * Also possible once the plan has ended, as a new owner with the Team plan gets the team going again.
+ */
+export async function offerTeam(
   db: D1Database,
   actorId: string,
   workspaceId: string,
   targetUserId: string,
-  role: "manager" | "member",
 ): Promise<WorkspaceDetail> {
-  if ((await roleOf(db, actorId, workspaceId)) !== "owner") {
-    throw new HttpError(403, "forbidden", "Only the owner can change roles.");
+  await requireOwner(db, actorId, workspaceId, "hand it over");
+  if (targetUserId === actorId) throw new HttpError(409, "already_owner", "You already own this team.");
+  const now = new Date();
+  const saved = await db
+    .prepare(
+      `INSERT INTO workspace_transfers (workspace_id, from_user_id, to_user_id, created_at, expires_at)
+       SELECT ?1, ?2, ?3, ?4, ?5
+       WHERE ${isOwner("?1", "?2")}
+         AND EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = ?1 AND user_id = ?3)
+       ON CONFLICT (workspace_id) DO UPDATE SET from_user_id = excluded.from_user_id,
+         to_user_id = excluded.to_user_id, created_at = excluded.created_at, expires_at = excluded.expires_at
+       RETURNING workspace_id`,
+    )
+    .bind(workspaceId, actorId, targetUserId, now.toISOString(), inviteEnd(now))
+    .first();
+  if (!saved) {
+    await requireOwner(db, actorId, workspaceId, "hand it over");
+    throw new HttpError(404, "member_not_found", "This person is no longer in the workspace.");
   }
-  if (targetUserId === actorId) {
-    throw new HttpError(409, "cannot_change_owner", "The role of the workspace owner cannot be changed.");
-  }
-  const [changed] = await db.batch([
-    db
-      .prepare(
-        `UPDATE workspace_members SET role = ?3
-         WHERE workspace_id = ?1 AND user_id = ?2 AND role != 'owner' RETURNING user_id`,
-      )
-      .bind(workspaceId, targetUserId, role),
-    withdrawInvitesBy(db, workspaceId, targetUserId),
-    db
-      .prepare(
-        `DELETE FROM workspace_links WHERE workspace_id = ?1 AND created_by = ?2 AND NOT ${isManager("?1", "?2")}`,
-      )
-      .bind(workspaceId, targetUserId),
-  ]);
-  if (!changed?.results[0]) throw new HttpError(404, "member_not_found", "This person is no longer in the workspace.");
   return getWorkspace(db, actorId, workspaceId);
+}
+
+/** The owner takes the offer back, or the member declines it. Repeating this is fine. */
+export async function endOffer(db: D1Database, actorId: string, workspaceId: string): Promise<WorkspaceDetail> {
+  await roleOf(db, actorId, workspaceId);
+  await db
+    .prepare("DELETE FROM workspace_transfers WHERE workspace_id = ?1 AND ?2 IN (from_user_id, to_user_id)")
+    .bind(workspaceId, actorId)
+    .run();
+  return getWorkspace(db, actorId, workspaceId);
+}
+
+/**
+ * Makes the member the owner, and the owner a member. Needs the member's own Team plan, as the team
+ * runs on the plan of its owner. What the old owner sent out ends, as they may not invite any more:
+ * they could have sent an invite to another address of their own.
+ */
+export async function acceptTeam(db: D1Database, user: User, workspaceId: string): Promise<WorkspaceDetail> {
+  // Also the answer to a request that is repeated because its response got lost.
+  if ((await roleOf(db, user.id, workspaceId)) === "owner") return getWorkspace(db, user.id, workspaceId);
+  const now = new Date().toISOString();
+  const offer = await db
+    .prepare("SELECT * FROM workspace_transfers WHERE workspace_id = ?1 AND to_user_id = ?2")
+    .bind(workspaceId, user.id)
+    .first<TransferRow>();
+  if (!offer) throw noOffer();
+  if (offer.expires_at <= now) {
+    throw new HttpError(410, "transfer_expired", "This offer has expired. Ask the owner to make it again.");
+  }
+  if (user.plan !== "team") {
+    throw new HttpError(402, "plan_required", "Owning a team needs the Team plan. Get it first, then accept.");
+  }
+
+  const isNowOwner = "EXISTS (SELECT 1 FROM workspaces WHERE id = ?1 AND owner_id = ?2)";
+  const [changed] = await db.batch([
+    // The offer is checked again here, as it may be taken back at this very moment.
+    db
+      .prepare(
+        `UPDATE workspaces SET owner_id = ?2, updated_at = ?3
+         WHERE id = ?1 AND ${planAt("?3", "?2")} = 'team'
+           AND EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = ?1 AND user_id = ?2)
+           AND EXISTS (SELECT 1 FROM workspace_transfers o WHERE o.workspace_id = ?1
+             AND o.from_user_id = workspaces.owner_id AND o.to_user_id = ?2 AND o.expires_at > ?3)
+         RETURNING id`,
+      )
+      .bind(workspaceId, user.id, now),
+    db
+      .prepare(
+        `UPDATE workspace_members SET role = CASE WHEN user_id = ?2 THEN 'owner' ELSE 'member' END
+         WHERE workspace_id = ?1 AND ${isNowOwner}`,
+      )
+      .bind(workspaceId, user.id),
+    db
+      .prepare(
+        `DELETE FROM workspace_invites
+         WHERE workspace_id = ?1 AND invited_by != ?2 AND accepted_at IS NULL AND ${isNowOwner}`,
+      )
+      .bind(workspaceId, user.id),
+    db
+      .prepare(`DELETE FROM workspace_links WHERE workspace_id = ?1 AND created_by != ?2 AND ${isNowOwner}`)
+      .bind(workspaceId, user.id),
+    db.prepare(`DELETE FROM workspace_transfers WHERE workspace_id = ?1 AND ${isNowOwner}`).bind(workspaceId, user.id),
+  ]);
+  if (!changed?.results[0] && (await roleOf(db, user.id, workspaceId)) !== "owner") throw noOffer();
+  return getWorkspace(db, user.id, workspaceId);
+}
+
+function noOffer(): HttpError {
+  return new HttpError(404, "transfer_not_found", "The owner took this offer back.");
 }
 
 /** Leads they shared stay in the pool. */
@@ -482,32 +561,43 @@ export async function removeMember(
     .first<{ role: Role }>();
   if (!target) throw new HttpError(404, "member_not_found", "This person is no longer in the workspace.");
   if (target.role === "owner") {
-    throw new HttpError(409, "cannot_remove_owner", "The workspace owner cannot be removed.");
+    throw new HttpError(409, "cannot_remove_owner", "The owner cannot leave the team. Hand it over to a member first.");
   }
   const isLeaving = actorId === targetUserId;
-  if (!isLeaving && actorRole === "member") {
-    throw new HttpError(403, "forbidden", "Only owners and managers can remove other members.");
+  if (!isLeaving && actorRole !== "owner") {
+    throw new HttpError(403, "forbidden", "Only the owner of the team can remove other members.");
   }
 
+  const isGone = "NOT EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = ?1 AND user_id = ?2)";
   const statements = [
-    db
-      .prepare("DELETE FROM workspace_members WHERE workspace_id = ?1 AND user_id = ?2")
-      .bind(workspaceId, targetUserId),
+    // The roles are checked again here, as the team may be handed over at this very moment.
     db
       .prepare(
-        `DELETE FROM workspace_invites WHERE workspace_id = ?1
+        `DELETE FROM workspace_members WHERE workspace_id = ?1 AND user_id = ?2 AND role != 'owner'
+           AND (?2 = ?3 OR ${isOwner("?1", "?3")})`,
+      )
+      .bind(workspaceId, targetUserId, actorId),
+    db
+      .prepare(
+        `DELETE FROM workspace_invites WHERE workspace_id = ?1 AND ${isGone}
            AND email = (SELECT lower(email) FROM users WHERE id = ?2)`,
       )
+      .bind(workspaceId, targetUserId),
+    db
+      .prepare(`DELETE FROM workspace_transfers WHERE workspace_id = ?1 AND to_user_id = ?2 AND ${isGone}`)
       .bind(workspaceId, targetUserId),
   ];
   // Someone who was removed may know the open link, and could come straight back with it.
   if (!isLeaving) {
     statements.push(
-      db.prepare("DELETE FROM workspace_links WHERE workspace_id = ?1").bind(workspaceId),
-      withdrawInvitesBy(db, workspaceId, targetUserId),
+      db.prepare(`DELETE FROM workspace_links WHERE workspace_id = ?1 AND ${isGone}`).bind(workspaceId, targetUserId),
     );
   }
   await db.batch(statements);
+  if (await isMember(db, targetUserId, workspaceId)) {
+    if (!isLeaving) await requireOwner(db, actorId, workspaceId, "remove other members");
+    throw new HttpError(409, "cannot_remove_owner", "The owner cannot leave the team. Hand it over to a member first.");
+  }
 
   return isLeaving ? null : getWorkspace(db, actorId, workspaceId);
 }
@@ -520,6 +610,7 @@ export async function shareLeadWithWorkspace(
   leadId: string,
 ): Promise<SyncedLead> {
   await roleOf(db, userId, workspaceId);
+  await requireRunning(db, workspaceId);
 
   const [updated] = await db.batch<SyncRow>([
     db
@@ -531,6 +622,7 @@ export async function shareLeadWithWorkspace(
          WHERE user_id = ?1 AND id = ?2 AND deleted_at IS NULL
            AND (workspace_id IS NULL OR workspace_id = ?3)
            AND EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = ?3 AND user_id = ?1)
+           AND ${teamRuns("?3", "?4")}
            AND NOT EXISTS (
              SELECT 1 FROM workspace_lead_merges m
              JOIN leads k ON k.user_id = m.kept_user_id AND k.id = m.kept_lead_id
@@ -538,7 +630,7 @@ export async function shareLeadWithWorkspace(
                AND k.workspace_id = ?3 AND k.deleted_at IS NULL)
          RETURNING *`,
       )
-      .bind(userId, leadId, workspaceId),
+      .bind(userId, leadId, workspaceId, new Date().toISOString()),
     // Back in the pool on its own, after the lead it was merged into has gone.
     db
       .prepare(
@@ -557,6 +649,7 @@ export async function shareLeadWithWorkspace(
     .first<{ workspace_id: string | null }>();
   if (!lead) throw new HttpError(404, "lead_not_found", "Lead not found.");
   await roleOf(db, userId, workspaceId);
+  await requireRunning(db, workspaceId);
   if (lead.workspace_id) {
     throw new HttpError(409, "shared_elsewhere", "This lead is already shared with another workspace.");
   }
@@ -566,37 +659,40 @@ export async function shareLeadWithWorkspace(
 /**
  * Takes a lead out of the pool. It stays in the list of the person who scanned it. Whoever
  * scanned it only withdraws their own scan, so copies of teammates that were merged into it come
- * back. A manager who removes the lead of somebody else removes the contact as a whole.
+ * back. An owner who removes the lead of somebody else removes the contact as a whole, which needs a
+ * running team. One's own scan can always be withdrawn.
  */
 export async function unshareLead(
   db: D1Database,
   actorId: string,
   workspaceId: string,
-  ownerId: string,
+  scannerId: string,
   leadId: string,
 ): Promise<void> {
-  const role = await roleOf(db, actorId, workspaceId);
-  if (role === "member" && actorId !== ownerId) {
-    throw new HttpError(403, "forbidden", "Only owners and managers can remove leads of others.");
+  const isOwn = actorId === scannerId;
+  if (isOwn) await roleOf(db, actorId, workspaceId);
+  else {
+    await requireOwner(db, actorId, workspaceId, "remove leads of others");
+    await requireRunning(db, workspaceId);
   }
   const isInPool = "EXISTS (SELECT 1 FROM leads WHERE user_id = ?1 AND id = ?2 AND workspace_id = ?3)";
   const withdrawal = [
-    returnMergedLeads(db, ownerId, leadId, { workspaceId }),
+    returnMergedLeads(db, scannerId, leadId, { workspaceId }),
     db
       .prepare(
         `DELETE FROM workspace_lead_merges
          WHERE kept_user_id = ?1 AND kept_lead_id = ?2 AND workspace_id = ?3 AND ${isInPool}`,
       )
-      .bind(ownerId, leadId, workspaceId),
+      .bind(scannerId, leadId, workspaceId),
   ];
   await db.batch([
-    ...(actorId === ownerId ? withdrawal : []),
+    ...(isOwn ? withdrawal : []),
     db
       .prepare(
         `UPDATE leads SET workspace_id = NULL, version = ${nextVersion("leads")}
          WHERE user_id = ?1 AND id = ?2 AND workspace_id = ?3`,
       )
-      .bind(ownerId, leadId, workspaceId),
+      .bind(scannerId, leadId, workspaceId),
   ]);
 }
 
@@ -613,7 +709,8 @@ export async function mergeLeads(
   workspaceId: string,
   { keep, duplicates, fields }: WorkspaceMergeInput,
 ): Promise<void> {
-  await requireManager(db, actorId, workspaceId, "merge leads");
+  await requireOwner(db, actorId, workspaceId, "merge leads");
+  await requireRunning(db, workspaceId);
   leads.check?.(fields);
   if (!(await isMember(db, keep.scannedBy, workspaceId))) {
     throw new HttpError(409, "scanner_left", "Keep a lead of someone who is still in the team.");
@@ -635,8 +732,7 @@ export async function mergeLeads(
            (workspace_id, user_id, lead_id, kept_user_id, kept_lead_id, merge_id, merged_by, merged_at)
          SELECT ?1, user_id, id, ?2, ?3, ?4, ?5, ?6 FROM given
          WHERE (SELECT COUNT(*) FROM given) = ?8 AND NOT (user_id = ?2 AND id = ?3)
-           AND EXISTS (SELECT 1 FROM workspace_members
-             WHERE workspace_id = ?1 AND user_id = ?5 AND role != 'member')
+           AND ${isOwner("?1", "?5")} AND ${teamRuns("?1", "?6")}
            AND EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = ?1 AND user_id = ?2)
          ON CONFLICT (workspace_id, user_id, lead_id) DO UPDATE SET kept_user_id = excluded.kept_user_id,
            kept_lead_id = excluded.kept_lead_id, merge_id = excluded.merge_id,
@@ -718,7 +814,14 @@ export async function listWorkspaceLeads(
   }));
 }
 
-async function hydrateWorkspace(db: D1Database, row: WorkspaceRow): Promise<WorkspaceDetail> {
+interface TransferRow {
+  from_user_id: string;
+  to_user_id: string;
+  expires_at: string;
+}
+
+/** `viewerId` gets to see an open offer of the team only if they made it or it is for them. */
+async function hydrateWorkspace(db: D1Database, row: WorkspaceRow, viewerId: string): Promise<WorkspaceDetail> {
   const { results: members } = await db
     .prepare(
       `SELECT m.user_id, u.email, u.name, m.role, m.joined_at
@@ -729,14 +832,22 @@ async function hydrateWorkspace(db: D1Database, row: WorkspaceRow): Promise<Work
     )
     .bind(row.id)
     .all<MemberRow>();
+  const offer = await db
+    .prepare(
+      `SELECT to_user_id, expires_at FROM workspace_transfers
+       WHERE workspace_id = ?1 AND from_user_id = ?2 AND expires_at > ?3 AND ?4 IN (from_user_id, to_user_id)`,
+    )
+    .bind(row.id, row.owner_id, new Date().toISOString(), viewerId)
+    .first<TransferRow>();
   return {
     id: row.id,
     name: row.name,
     ownerId: row.owner_id,
-    plan: row.plan,
+    plan: row.owner_plan,
     seatLimit: row.seat_limit,
     memberCount: members.length,
     members: members.map(toMember),
+    transfer: offer && { toUserId: offer.to_user_id, expiresAt: offer.expires_at },
     createdAt: row.created_at,
   };
 }
