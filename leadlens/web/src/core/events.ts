@@ -1,4 +1,4 @@
-import type { Lead, LeadEvent } from "@leadlens/shared";
+import type { EventAiSummary, Lead, LeadEvent } from "@leadlens/shared";
 import { createId, LocalList } from "./local-list";
 
 /** Longest poster kept with an event, as a data URL in characters. */
@@ -8,6 +8,7 @@ export const POSTER_BUDGET = 400_000;
 
 export type EventFields = Pick<LeadEvent, "name" | "date" | "location"> & {
   poster?: string | undefined;
+  aiSummary?: EventAiSummary | null | undefined;
 };
 
 /** Events live in this browser, like leads. */
@@ -17,7 +18,11 @@ export class EventStore extends LocalList<LeadEvent> {
       key: "leadlens.events.v1",
       recoveryKey: "leadlens.events.unreadable",
       // Events saved before edits were timed have not changed since, as far as anyone knows.
-      upgrade: (event) => ({ ...event, updatedAt: event.updatedAt ?? event.createdAt }),
+      upgrade: (event) => ({
+        ...event,
+        updatedAt: event.updatedAt ?? event.createdAt,
+        aiSummary: event.aiSummary ?? null,
+      }),
     });
   }
 
@@ -32,20 +37,35 @@ export class EventStore extends LocalList<LeadEvent> {
   update(id: string, fields: EventFields): LeadEvent | null {
     const event = this.list().find((item) => item.id === id);
     if (!event) return null;
+    const nextSummary = fields.aiSummary === undefined ? event.aiSummary ?? null : fields.aiSummary;
     const changed =
       fields.name.trim() !== event.name ||
       fields.date !== event.date ||
       fields.location.trim() !== event.location ||
-      fields.poster !== event.poster;
+      fields.poster !== event.poster ||
+      JSON.stringify(nextSummary) !== JSON.stringify(event.aiSummary ?? null);
     const updatedAt = changed ? new Date().toISOString() : event.updatedAt;
-    return this.#save({ ...event, updatedAt }, fields, (next) =>
+    return this.#save({ ...event, updatedAt }, { ...fields, aiSummary: nextSummary }, (next) =>
       this.list().map((item) => (item.id === id ? next : item)),
     );
   }
 
+  /** Saves an AI-generated post-event summary without touching the poster or metadata. */
+  setSummary(id: string, summary: EventAiSummary | null): LeadEvent | null {
+    const event = this.list().find((item) => item.id === id);
+    if (!event) return null;
+    const updated: LeadEvent = {
+      ...event,
+      aiSummary: summary,
+      updatedAt: new Date().toISOString(),
+    };
+    this.write(this.list().map((item) => (item.id === id ? updated : item)));
+    return updated;
+  }
+
   #save(
     { id, createdAt, updatedAt }: Pick<LeadEvent, "id" | "createdAt" | "updatedAt">,
-    { name, date, location, poster }: EventFields,
+    { name, date, location, poster, aiSummary }: EventFields,
     place: (event: LeadEvent) => LeadEvent[],
   ): LeadEvent {
     const event: LeadEvent = {
@@ -55,6 +75,7 @@ export class EventStore extends LocalList<LeadEvent> {
       name: name.trim(),
       date,
       location: location.trim(),
+      aiSummary: aiSummary ?? null,
     };
     const kept = this.writeWithPhoto(
       (photo) => place(photo ? { ...event, poster: photo } : event),

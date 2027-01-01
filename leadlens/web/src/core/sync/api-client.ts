@@ -1,4 +1,6 @@
 import type {
+  AiEventPoster,
+  AiEventSummaryResult,
   AiScan,
   AiScoreLead,
   AnalyticsSummary,
@@ -196,6 +198,32 @@ export class ApiClient {
 
   async aiScan(token: string, id: string, image: { mimeType: "image/jpeg" | "image/png" | "image/webp"; data: string }): Promise<AiScan> {
     return (await this.#send("POST", "/ai/scan", { token, body: { id, image } })) as AiScan;
+  }
+
+  async extractEventPoster(
+    token: string,
+    id: string,
+    image: { mimeType: "image/jpeg" | "image/png" | "image/webp"; data: string },
+  ): Promise<AiEventPoster> {
+    const data = (await this.#send("POST", "/ai/event-poster", {
+      token,
+      body: { id, image },
+    })) as AiEventPoster | null;
+    if (!data?.event || typeof data.event.name !== "string" || !data.quota) {
+      throw new NetworkError("Not an event poster result.");
+    }
+    return data;
+  }
+
+  async summarizeEvent(token: string, id: string, eventId: string): Promise<AiEventSummaryResult> {
+    const data = (await this.#send("POST", "/ai/event-summary", {
+      token,
+      body: { id, eventId },
+    })) as AiEventSummaryResult | null;
+    if (!data?.summary || typeof data.summary.overview !== "string" || !data.quota) {
+      throw new NetworkError("Not an event summary result.");
+    }
+    return data;
   }
 
   async scoreLead(token: string, id: string, contact: ContactFields): Promise<AiScoreLead> {

@@ -25,7 +25,10 @@ const LEAD_KEYS = [
   "scorePitch",
   "scoreBreakdown",
   "scoreProfileHash",
+  "isFavorite",
+  "archivedAt",
 ] as const satisfies ReadonlyArray<keyof Lead>;
+const BOOLEAN_KEYS = new Set(["isFavorite"]);
 const NULLABLE_KEYS = new Set([
   "eventId",
   "followUpDate",
@@ -35,6 +38,8 @@ const NULLABLE_KEYS = new Set([
   "scorePitch",
   "scoreBreakdown",
   "scoreProfileHash",
+  "archivedAt",
+  "aiSummary",
 ]);
 const OPTIONAL_KEYS = new Set([
   "followUpDate",
@@ -44,10 +49,13 @@ const OPTIONAL_KEYS = new Set([
   "scorePitch",
   "scoreBreakdown",
   "scoreProfileHash",
+  "isFavorite",
+  "archivedAt",
+  "aiSummary",
 ]);
 /** Made by the AI. Losing one is no question for the user: the leads page fetches it again. */
 const isScoreKey = (key: string) => key.startsWith("score");
-const EVENT_KEYS = ["name", "date", "location"] as const satisfies ReadonlyArray<keyof LeadEvent>;
+const EVENT_KEYS = ["name", "date", "location", "aiSummary"] as const satisfies ReadonlyArray<keyof LeadEvent>;
 
 const PAGE_SIZE = 200;
 /** A record can need a second request, for example after a conflict. More is left for later. */
@@ -579,6 +587,7 @@ function sameValue(a: unknown, b: unknown): boolean {
 
 /** Very old records may lack a field. */
 function valueOf(record: Fields, key: string): Fields[string] {
+  if (BOOLEAN_KEYS.has(key)) return Boolean(record[key]);
   return record[key] ?? (NULLABLE_KEYS.has(key) ? null : "");
 }
 
