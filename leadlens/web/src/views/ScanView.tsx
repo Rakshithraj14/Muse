@@ -193,7 +193,9 @@ export function ScanView() {
       setInterrupted({ draft: { ...draft, ...edits }, photo, adjustable });
       setDraft(null);
     }
-    leaveAiReview();
+    // The review stays until there is a new reading, as cancelling goes back to this form. What it
+    // has filled in so far is in the draft above.
+    setAiPatch(null);
     setPhoto(next);
   }
 
@@ -245,6 +247,7 @@ export function ScanView() {
 
   function reviewFields(fields: ContactFields, notes = "", kept = typed) {
     const next = { ...EMPTY_FIELDS, ...fields, notes, eventId: suggestedEventId(), ...kept };
+    leaveAiReview();
     setTyped(kept);
     setInterrupted(null);
     setStatus("");
