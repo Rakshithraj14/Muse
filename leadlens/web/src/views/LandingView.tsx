@@ -56,8 +56,8 @@ export function LandingView() {
           </div>
 
           <div className="grid grid-cols-3 gap-2.5 pt-2 sm:gap-3">
-            <MetricTile value="0" label="Cloud uploads" highlight />
-            <MetricTile value="100%" label="On device" />
+            <MetricTile value="0" label="Accounts needed" highlight />
+            <MetricTile value="100%" label="Free OCR on device" />
             <MetricTile value="CSV" label="Ready export" />
           </div>
         </div>

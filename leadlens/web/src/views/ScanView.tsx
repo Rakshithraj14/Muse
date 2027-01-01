@@ -401,7 +401,8 @@ export function ScanView() {
         <div>
           <h1>Scan</h1>
           <p className="mt-1.5 text-[0.9375rem] text-muted">
-            Cards, badges and QR codes are read on this device and never uploaded.
+            Free scans read cards, badges and QR codes on this device. AI review, when you use
+            it, sends the card photo to be read.
           </p>
         </div>
         {quota && quota.limit > 0 && (

@@ -252,7 +252,7 @@ const SCANNING_ITEMS: ReadonlyArray<{ icon: IconName; num: string; title: string
     icon: "lock",
     num: "01",
     title: "Your photos stay here",
-    body: "Cards and badges are processed right on this device. Images are never uploaded to a server.",
+    body: "Free scans process cards and badges right on this device. Only AI review sends a card photo to be read, and only when you ask for it.",
   },
   {
     icon: "wifi",
