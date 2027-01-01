@@ -72,3 +72,53 @@ function parsed(text: string): unknown {
     return text;
   }
 }
+
+/**
+ * Formats an account export object as a UTF-8 RFC 4180 CSV spreadsheet with formula-injection
+ * protection. Uses a tidy Section/Record/Field/Value layout so every table and nested value exports
+ * without losing fields or colliding across unrelated columns.
+ */
+export function exportAccountCsv(data: Row): string {
+  const rows: string[][] = [["Section", "Record", "Field", "Value"]];
+  const pushRow = (section: string, record: number, field: string, value: unknown) => {
+    const text =
+      value === null || value === undefined
+        ? ""
+        : typeof value === "string"
+          ? value
+          : typeof value === "object"
+            ? JSON.stringify(value)
+            : String(value);
+    rows.push([section, String(record), field, text]);
+  };
+
+  for (const [section, value] of Object.entries(data)) {
+    if (section === "format" || section === "version" || section === "exportedAt") {
+      pushRow("metadata", 1, section, value);
+    } else if (Array.isArray(value)) {
+      value.forEach((item, index) => {
+        if (item && typeof item === "object" && !Array.isArray(item)) {
+          for (const [field, cell] of Object.entries(item as Row)) {
+            pushRow(section, index + 1, field, cell);
+          }
+        } else {
+          pushRow(section, index + 1, "value", item);
+        }
+      });
+    } else if (value && typeof value === "object") {
+      for (const [field, cell] of Object.entries(value as Row)) {
+        pushRow(section, 1, field, cell);
+      }
+    }
+  }
+
+  // Leading BOM lets Excel open UTF-8 characters properly.
+  return "\uFEFF" + rows.map((row) => row.map(csvCell).join(",")).join("\r\n") + "\r\n";
+}
+
+function csvCell(value: string): string {
+  // Card text is untrusted: neutralize spreadsheet formulas and leading control characters.
+  const isFormula = /^[=@\t\r+-]/.test(value) && !/^\+\d+(?: \d+)+$/.test(value);
+  const safe = isFormula ? `'${value}` : value;
+  return /[",\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
+}

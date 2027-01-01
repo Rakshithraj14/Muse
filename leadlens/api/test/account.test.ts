@@ -154,6 +154,29 @@ describe("GET /account/export", () => {
     });
     expect((await asha.send("GET", "/account/export")).status).toBe(401);
   });
+
+  it("exports CSV with BOM, formula neutralization, no other users, and rejects unknown formats", async () => {
+    await fillEverything();
+    await asha.send("POST", "/leads", leadInput(idOf(10), { name: "=SUM(A1)", phone: "+91-98450-12345", notes: 'Line 1\n"Quote"' }));
+
+    const bad = await asha.send("GET", "/account/export?format=xml");
+    expect(bad.status).toBe(400);
+
+    const csvRes = await asha.sendRaw("GET", "/account/export?format=csv");
+    expect(csvRes.status).toBe(200);
+    expect(csvRes.headers.get("Content-Type")).toContain("text/csv");
+    expect(csvRes.headers.get("Content-Disposition")).toContain("leadlens-account.csv");
+    const csv = new TextDecoder("utf-8", { ignoreBOM: true }).decode(csvRes.body as Uint8Array);
+    expect(csv.startsWith("\uFEFFSection,Record,Field,Value\r\n")).toBe(true);
+    expect(csv).toContain("account,1,email,asha@example.com");
+    expect(csv).toContain("leads,");
+    expect(csv).toContain("'=SUM(A1)");
+    expect(csv).toContain("'+91-98450-12345");
+    expect(csv).toContain('"Line 1\n""Quote"""');
+    expect(csv).not.toContain(ravi.id);
+    expect(csv).not.toContain("ravi@example.com");
+    expect(csv).not.toContain("hash-of-address");
+  });
 });
 
 describe("DELETE /account", () => {

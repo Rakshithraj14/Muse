@@ -1,19 +1,31 @@
 import { idSchema, z } from "@leadlens/shared/schemas";
 import { deleteAccount } from "../account/delete";
-import { exportAccount } from "../account/export";
+import { exportAccount, exportAccountCsv } from "../account/export";
 import { notSignedIn, sessionUserId, signedIn } from "../auth/session";
 import { json, parse } from "../http";
 import type { Route } from "../router";
 
+const exportQuery = z.object({ format: z.enum(["json", "csv"]).default("json") });
 const deleteQuery = z.object({ deleteTeams: z.array(idSchema).max(100) });
 
 export const accountRoutes: Route[] = [
   {
     method: "GET",
     path: "/account/export",
-    handler: signedIn(async ({ env }, user) => {
+    handler: signedIn(async ({ request, env }, user) => {
+      const rawFormat = new URL(request.url).searchParams.get("format") ?? undefined;
+      const { format } = parse(exportQuery, { format: rawFormat });
       const data = await exportAccount(env.DB, user.id);
       if (!data) throw notSignedIn();
+      if (format === "csv") {
+        return new Response(exportAccountCsv(data), {
+          status: 200,
+          headers: {
+            "Content-Type": "text/csv; charset=utf-8",
+            "Content-Disposition": 'attachment; filename="leadlens-account.csv"',
+          },
+        });
+      }
       return json(data, {
         headers: { "Content-Disposition": 'attachment; filename="leadlens-account.json"' },
       });
