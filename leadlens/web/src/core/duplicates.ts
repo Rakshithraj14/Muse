@@ -55,5 +55,8 @@ export function combineLead(saved: Lead, incoming: LeadFields): LeadFields {
   // The default was probably not chosen, so it does not undo progress.
   if (newer.status !== DEFAULT_STATUS) combined.status = newer.status;
   combined.eventId = newer.eventId ?? combined.eventId;
+  combined.isFavorite = Boolean(combined.isFavorite || newer.isFavorite);
+  // Combining fresh details into a contact keeps an active lead active.
+  combined.archivedAt = combined.archivedAt && newer.archivedAt ? combined.archivedAt : null;
   return combined;
 }

@@ -22,7 +22,14 @@ import { AutoScoreVisit } from "../core/auto-score";
 import { sortEvents } from "../core/events";
 import { contactLinks, greetingName, introMessage, introSubject } from "../core/lead-actions";
 import { changedFields, type LeadFields } from "../core/lead-fields";
-import { filterLeads, missingContact, type LeadFilter } from "../core/lead-filter";
+import {
+  filterLeadsByScope,
+  isArchived,
+  isFavorite,
+  missingContact,
+  type LeadFilter,
+  type LeadScope,
+} from "../core/lead-filter";
 import { STATUS_LABELS, STATUS_OPTIONS, STATUSES } from "../core/lead-status";
 import { renderLeadMatrixMessage } from "../core/message-store";
 import { whatsappNumber } from "../core/phone";
@@ -35,11 +42,19 @@ import { usePlan } from "../plan";
 import { leadsLink, useRoute } from "../route";
 import { sync, useSyncStatus } from "../sync";
 
-const FILTERS: ReadonlyArray<{ value: LeadFilter; label: string }> = [
+type SubFilter = Exclude<LeadFilter, "favorites" | "archived">;
+
+const FILTERS: ReadonlyArray<{ value: SubFilter; label: string }> = [
   { value: "all", label: "All" },
   ...STATUSES.map((status) => ({ value: status, label: STATUS_LABELS[status] })),
   { value: "phone", label: "Has phone" },
   { value: "email", label: "Has email" },
+];
+
+const SCOPES: ReadonlyArray<{ value: LeadScope; label: string }> = [
+  { value: "active", label: "Active" },
+  { value: "favorites", label: "Starred" },
+  { value: "archived", label: "Archived" },
 ];
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
@@ -84,7 +99,8 @@ export function LeadsView() {
   const eventId = useRoute().options.get("event");
   const event = events.find(({ id }) => id === eventId);
   const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState<LeadFilter>("all");
+  const [scope, setScope] = useState<LeadScope>("active");
+  const [filter, setFilter] = useState<SubFilter>("all");
   const [filtersOpen, setFiltersOpen] = useState(false);
   /** As it was when opened. The form stays open even if the lead is deleted elsewhere. */
   const [editing, setEditing] = useState<Lead | null>(null);
@@ -185,10 +201,22 @@ export function LeadsView() {
   if (allLeads.length === 0) return <NoLeads />;
 
   const leads = event ? allLeads.filter((lead) => lead.eventId === event.id) : allLeads;
+  const activeLeads = leads.filter((lead) => !isArchived(lead));
+  const favoriteLeads = activeLeads.filter((lead) => isFavorite(lead));
+  const archivedLeads = leads.filter((lead) => isArchived(lead));
+  const scopeCounts: Record<LeadScope, number> = {
+    active: activeLeads.length,
+    favorites: favoriteLeads.length,
+    archived: archivedLeads.length,
+  };
 
-  const visible = filterLeads(leads, search, filter);
-  const readyCount = leads.filter((lead) => missingContact(lead).length === 0).length;
-  const incompleteCount = leads.length - readyCount;
+  const visible = filterLeadsByScope(leads, search, scope, filter);
+  const archivedMatches =
+    scope !== "archived" && search.trim().length > 0
+      ? filterLeadsByScope(leads, search, "archived", "all").length
+      : 0;
+  const readyCount = activeLeads.filter((lead) => missingContact(lead).length === 0).length;
+  const incompleteCount = activeLeads.length - readyCount;
   // Shown on the button, as the filters themselves may be hidden.
   const filterCount = Number(filter !== "all") + Number(Boolean(event));
   const hasActiveFilter = search.trim().length > 0 || filter !== "all";
@@ -210,10 +238,10 @@ export function LeadsView() {
         <div className="stat-hero flex flex-col justify-between p-4 sm:p-5">
           <span className="inline-flex w-fit items-center gap-1.5 rounded-full bg-white/10 px-2.5 py-0.5 text-[0.6875rem] font-bold tracking-[0.04em] text-[#dfe4d5] uppercase">
             <span aria-hidden="true" className="size-1.5 rounded-full bg-lime-frame" />
-            Total
+            Active
           </span>
           <p className="numeral mt-3 text-[2.75rem] text-lime-frame sm:text-[3.5rem]">
-            {leads.length}
+            {activeLeads.length}
           </p>
         </div>
         <div className="panel flex flex-col justify-between p-4 sm:p-5">
@@ -230,6 +258,41 @@ export function LeadsView() {
             {incompleteCount}
           </p>
         </div>
+      </div>
+
+      <div
+        role="tablist"
+        aria-label="Contact views"
+        className="flex gap-1 rounded-full border border-hairline bg-input p-1"
+      >
+        {SCOPES.map(({ value, label }) => {
+          const selected = scope === value;
+          return (
+            <button
+              key={value}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              onClick={() => setScope(value)}
+              className="group inline-flex min-h-10 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-full px-3 text-[0.8125rem] font-semibold whitespace-nowrap text-muted transition-[background-color,color,box-shadow] duration-150 hover:text-text aria-selected:bg-thumb aria-selected:font-bold aria-selected:text-text aria-selected:shadow-(--thumb-shadow) sm:text-[0.875rem]"
+            >
+              {value === "favorites" && (
+                <Icon
+                  name="star"
+                  className={`size-3.5 ${selected ? "text-warning" : ""}`}
+                  strokeWidth={2.2}
+                />
+              )}
+              {value === "archived" && (
+                <Icon name="archive" className="size-3.5" strokeWidth={2} />
+              )}
+              <span>{label}</span>
+              <span className="rounded-full bg-pill px-1.5 py-0.5 text-[0.6875rem] leading-none font-bold text-text tabular-nums">
+                {scopeCounts[value]}
+              </span>
+            </button>
+          );
+        })}
       </div>
 
       <div className="flex items-center gap-2">
@@ -308,7 +371,7 @@ export function LeadsView() {
             />
           )}
           {FILTERS.map(({ value, label }) => {
-            const count = filterLeads(leads, "", value).length;
+            const count = filterLeadsByScope(leads, "", scope, value).length;
             return (
               <button
                 key={value}
@@ -330,36 +393,88 @@ export function LeadsView() {
       {visible.length === 0 ? (
         <div role="status" className="panel flex flex-col items-center px-6 py-12 text-center">
           <span className="flex size-13 items-center justify-center rounded-full border border-hairline bg-panel-subtle text-muted">
-            <Icon name="search" className="size-5.5" />
+            <Icon
+              name={scope === "favorites" ? "star" : scope === "archived" ? "archive" : "search"}
+              className="size-5.5"
+            />
           </span>
           <h2 className="mt-4">
-            {hasActiveFilter ? "No matching leads" : `No leads from ${event?.name} yet`}
+            {hasActiveFilter
+              ? "No matching leads"
+              : event
+                ? `No ${scope === "active" ? "" : `${scope} `}leads from ${event.name} yet`
+                : scope === "favorites"
+                  ? "No starred contacts yet"
+                  : scope === "archived"
+                    ? "No archived contacts"
+                    : "No active leads"}
           </h2>
           <p className="mt-1 max-w-[20rem] text-[0.9375rem] text-muted">
-            {!hasActiveFilter
-              ? "Scan a card, or edit a lead and choose this event."
-              : filter === "all"
+            {hasActiveFilter
+              ? filter === "all"
                 ? "Try another word or clear your search."
-                : "Try another word or clear the filters."}
+                : "Try another word or clear the filters."
+              : scope === "favorites"
+                ? "Tap the star on any contact to keep your top prospects handy."
+                : scope === "archived"
+                  ? "Contacts you archive stay here until you restore them."
+                  : archivedLeads.length > 0
+                    ? `All ${archivedLeads.length} ${archivedLeads.length === 1 ? "contact is" : "contacts are"} archived.`
+                    : "Scan a card, or edit a lead and choose this event."}
           </p>
-          {hasActiveFilter && (
-            <button
-              type="button"
-              className="btn mt-5 min-h-11 px-5 text-sm"
-              onClick={() => {
-                setSearch("");
-                setFilter("all");
-              }}
-            >
-              Clear filters
-            </button>
-          )}
+          <div className="mt-5 flex flex-wrap justify-center gap-2">
+            {hasActiveFilter && (
+              <button
+                type="button"
+                className="btn min-h-11 px-5 text-sm"
+                onClick={() => {
+                  setSearch("");
+                  setFilter("all");
+                }}
+              >
+                Clear filters
+              </button>
+            )}
+            {!hasActiveFilter && scope === "active" && archivedLeads.length > 0 && (
+              <button
+                type="button"
+                className="btn min-h-11 px-5 text-sm"
+                onClick={() => setScope("archived")}
+              >
+                View archived ({archivedLeads.length})
+              </button>
+            )}
+            {archivedMatches > 0 && (
+              <button
+                type="button"
+                className="btn min-h-11 px-5 text-sm"
+                onClick={() => setScope("archived")}
+              >
+                View {archivedMatches} archived match{archivedMatches === 1 ? "" : "es"}
+              </button>
+            )}
+          </div>
         </div>
       ) : (
         <>
           <p role="status" className="sr-only">
-            {`${visible.length} of ${leads.length} leads shown`}
+            {`${visible.length} of ${scopeCounts[scope]} leads shown`}
           </p>
+          {archivedMatches > 0 && (
+            <div className="fade flex flex-wrap items-center justify-between gap-2 rounded-[18px] border border-hairline bg-panel-subtle px-4 py-2.5 text-[0.8125rem]">
+              <span className="font-medium text-muted">
+                {archivedMatches} archived contact{archivedMatches === 1 ? "" : "s"} also match
+                &ldquo;{search.trim()}&rdquo;.
+              </span>
+              <button
+                type="button"
+                className="font-bold text-accent-text underline underline-offset-2"
+                onClick={() => setScope("archived")}
+              >
+                Show archived
+              </button>
+            </div>
+          )}
           <ul className="space-y-3.5">
             {visible.map((lead) => (
               <LeadCard
@@ -501,6 +616,8 @@ function LeadCard({ lead, event, quota, onEdit }: LeadCardProps) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [statusError, setStatusError] = useState("");
+  const favorite = isFavorite(lead);
+  const archived = isArchived(lead);
 
   function changeStatus(status: LeadStatus) {
     try {
@@ -508,6 +625,26 @@ function LeadCard({ lead, event, quota, onEdit }: LeadCardProps) {
       setStatusError("");
     } catch {
       setStatusError("The status could not be saved. Browser storage may be full or blocked.");
+    }
+  }
+
+  function toggleStar() {
+    try {
+      leadStore.toggleFavorite(lead.id);
+      setStatusError("");
+    } catch {
+      setStatusError("Could not update favourite. Browser storage may be full or blocked.");
+    }
+  }
+
+  function toggleArchive() {
+    try {
+      leadStore.setArchived(lead.id, !archived);
+      setStatusError("");
+    } catch {
+      setStatusError(
+        `Could not ${archived ? "restore" : "archive"} this contact. Browser storage may be full or blocked.`,
+      );
     }
   }
 
@@ -554,6 +691,29 @@ function LeadCard({ lead, event, quota, onEdit }: LeadCardProps) {
             </p>
           )}
         </div>
+        <button
+          type="button"
+          className={`icon-btn -mt-1 -mr-1.5 size-11 ${
+            favorite ? "text-warning hover:text-warning" : "text-muted hover:text-text"
+          }`}
+          aria-pressed={favorite}
+          aria-label={favorite ? `Remove ${title} from favourites` : `Add ${title} to favourites`}
+          title={favorite ? "Starred" : "Star contact"}
+          onClick={toggleStar}
+        >
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            className="size-5 shrink-0"
+            fill={favorite ? "currentColor" : "none"}
+            stroke="currentColor"
+            strokeWidth={2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="m12 2 3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
+          </svg>
+        </button>
       </div>
 
       {sharing && (
@@ -681,6 +841,12 @@ function LeadCard({ lead, event, quota, onEdit }: LeadCardProps) {
             </a>
           );
         })()}
+        {archived && (
+          <span className="chip border-border bg-pill text-muted">
+            <Icon name="archive" className="size-3.5" strokeWidth={2} />
+            Archived
+          </span>
+        )}
         {missing.map((label) => (
           <span key={label} className="chip border-hairline text-muted">
             {label}
@@ -689,10 +855,10 @@ function LeadCard({ lead, event, quota, onEdit }: LeadCardProps) {
       </div>
 
       <div className="flex items-center justify-between gap-2 border-t border-hairline pt-2">
-        <span className="text-[0.8125rem] font-medium text-muted tabular-nums">
-          Added {dateFormat.format(new Date(lead.createdAt))}
+        <span className="truncate text-[0.8125rem] font-medium whitespace-nowrap text-muted tabular-nums">
+          {dateFormat.format(new Date(lead.createdAt))}
         </span>
-        <div className="-mr-1.5 flex items-center gap-0.5">
+        <div className="-mr-1.5 flex shrink-0 items-center gap-0">
           <a
             href={`#/reminders?lead=${encodeURIComponent(lead.id)}`}
             className="icon-btn"
@@ -710,6 +876,15 @@ function LeadCard({ lead, event, quota, onEdit }: LeadCardProps) {
             onClick={() => setSharing((open) => !open)}
           >
             <Icon name="share" className="size-4.5" strokeWidth={2} />
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label={archived ? `Restore ${title}` : `Archive ${title}`}
+            title={archived ? "Restore" : "Archive"}
+            onClick={toggleArchive}
+          >
+            <Icon name={archived ? "rotateCcw" : "archive"} className="size-4.5" strokeWidth={2} />
           </button>
           <button
             type="button"

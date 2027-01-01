@@ -7,6 +7,8 @@ export type LeadFields = ContactFields & {
   status: LeadStatus;
   eventId: string | null;
   followUpDate?: string | null;
+  isFavorite?: boolean;
+  archivedAt?: string | null;
 };
 
 export const CONTACT_KEYS = ["name", "phone", "email", "company", "website"] as const;
@@ -21,12 +23,17 @@ export const EMPTY_FIELDS: LeadFields = {
   status: DEFAULT_STATUS,
   eventId: null,
   followUpDate: null,
+  isFavorite: false,
+  archivedAt: null,
 };
 
 /** Copies only the editable fields, without surrounding spaces. */
 export function cleanFields(input: LeadFields): LeadFields {
   const followUpDate = typeof input.followUpDate === "string" && input.followUpDate.trim()
     ? input.followUpDate.trim()
+    : null;
+  const archivedAt = typeof input.archivedAt === "string" && input.archivedAt.trim()
+    ? input.archivedAt.trim()
     : null;
   return {
     name: input.name.trim(),
@@ -38,6 +45,8 @@ export function cleanFields(input: LeadFields): LeadFields {
     status: input.status,
     eventId: input.eventId,
     followUpDate,
+    isFavorite: Boolean(input.isFavorite),
+    archivedAt,
   };
 }
 
@@ -46,11 +55,21 @@ export function hasContactField(fields: ContactFields & { notes?: string }): boo
   return CONTACT_KEYS.some((key) => fields[key].trim());
 }
 
+function normalizedFieldValue(fields: LeadFields, key: keyof LeadFields): unknown {
+  if (key === "isFavorite") return Boolean(fields.isFavorite);
+  if (key === "archivedAt" || key === "followUpDate" || key === "eventId") {
+    return fields[key] ?? null;
+  }
+  return fields[key];
+}
+
 /** What the user changed in a form, so that saving leaves everything else as it is by then. */
 export function changedFields(before: LeadFields, after: LeadFields): Partial<LeadFields> {
   const keys = Object.keys(EMPTY_FIELDS) as Array<keyof LeadFields>;
   return Object.fromEntries(
-    keys.filter((key) => after[key] !== before[key]).map((key) => [key, after[key]]),
+    keys
+      .filter((key) => normalizedFieldValue(after, key) !== normalizedFieldValue(before, key))
+      .map((key) => [key, after[key]]),
   );
 }
 
@@ -58,7 +77,7 @@ export function changedFields(before: LeadFields, after: LeadFields): Partial<Le
 export function mergeLead(lead: Lead, edits: Partial<LeadFields>, now: string): Lead {
   const next = cleanFields({ ...lead, ...edits });
   const changed = (Object.keys(next) as Array<keyof LeadFields>).some(
-    (key) => next[key] !== lead[key],
+    (key) => normalizedFieldValue(next, key) !== normalizedFieldValue(lead, key),
   );
   return changed ? { ...lead, ...next, updatedAt: now } : lead;
 }

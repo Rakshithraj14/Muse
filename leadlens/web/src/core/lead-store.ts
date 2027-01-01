@@ -30,6 +30,8 @@ export class LeadStore extends LocalList<Lead> {
         scorePitch: lead.scorePitch ?? null,
         scoreBreakdown: lead.scoreBreakdown ?? null,
         scoreProfileHash: lead.scoreProfileHash ?? null,
+        isFavorite: Boolean(lead.isFavorite),
+        archivedAt: lead.archivedAt ?? null,
       }),
     });
   }
@@ -57,6 +59,24 @@ export class LeadStore extends LocalList<Lead> {
   update(id: string, edits: Partial<LeadFields>): void {
     const now = new Date().toISOString();
     this.write(this.list().map((lead) => (lead.id === id ? mergeLead(lead, edits, now) : lead)));
+  }
+
+  /** Toggles favourite state on a saved lead. Throws if storage refuses the write. */
+  toggleFavorite(id: string): boolean | null {
+    const target = this.list().find((lead) => lead.id === id);
+    if (!target) return null;
+    const next = !target.isFavorite;
+    this.update(id, { isFavorite: next });
+    return next;
+  }
+
+  /** Archives or restores a saved lead. Throws if storage refuses the write. */
+  setArchived(id: string, archived: boolean): string | null {
+    const target = this.list().find((lead) => lead.id === id);
+    if (!target) return null;
+    const archivedAt = archived ? target.archivedAt ?? new Date().toISOString() : null;
+    this.update(id, { archivedAt });
+    return archivedAt;
   }
 
   /**
