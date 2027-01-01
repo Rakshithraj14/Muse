@@ -13,6 +13,41 @@ export interface ContactFields {
 /** Where a lead stands after the first meeting. */
 export type LeadStatus = "follow-up" | "contacted" | "connected";
 
+/** AI-generated post-event summary built from an event's captured leads. */
+export interface EventAiSummary {
+  overview: string;
+  highlights: string[];
+  followUpFocus: string;
+  generatedAt: IsoDateTime;
+  leadCount: number;
+  hotCount: number;
+  warmCount: number;
+  coldCount: number;
+}
+
+/** Event details read from a poster or banner photo. Empty string means not found or unclear. */
+export interface EventPosterExtraction {
+  name: string;
+  /** Calendar day without a time zone, e.g. "2027-02-14", or "". */
+  date: string;
+  location: string;
+}
+
+/** The answer of `POST /ai/event-poster`. */
+export interface AiEventPoster {
+  id: string;
+  event: EventPosterExtraction;
+  unclear: Array<keyof EventPosterExtraction>;
+  quota: ScanQuota;
+}
+
+/** The answer of `POST /ai/event-summary`. */
+export interface AiEventSummaryResult {
+  id: string;
+  summary: EventAiSummary;
+  quota: ScanQuota;
+}
+
 /** A trade show, conference or meeting where leads are collected. */
 export interface LeadEvent {
   id: string;
@@ -22,6 +57,8 @@ export interface LeadEvent {
   location: string;
   /** Small JPEG of the poster as a data URL. Missing when there is none. */
   poster?: string;
+  /** Optional AI-generated post-event summary of leads from this event. */
+  aiSummary?: EventAiSummary | null;
   createdAt: IsoDateTime;
   updatedAt: IsoDateTime;
 }
@@ -49,6 +86,10 @@ export interface Lead extends ContactFields {
   scoreBreakdown?: ScoringBreakdownItem[] | null;
   /** Deterministic fingerprint of the company profile used to compute the current score. */
   scoreProfileHash?: string | null;
+  /** Starred / favourite contact for quick triage. */
+  isFavorite?: boolean;
+  /** ISO UTC timestamp when archived; null or omitted while active. */
+  archivedAt?: IsoDateTime | null;
 }
 
 export type Plan = "free" | "pro" | "team";
@@ -296,6 +337,10 @@ export interface CardFields {
   bio: string;
   /** Optional LinkedIn URL or handle, shown as the IN chip on the visiting card. */
   linkedin?: string | undefined;
+  /** Optional Calendly booking link, shown as a booking button and chip on the visiting card. */
+  calendly?: string | undefined;
+  /** Optional profile photo / headshot URL (https:// or small raster image data URL). */
+  photoUrl?: string | undefined;
   /** Optional hex brand colour override (e.g. "#ff6a00"). Falls back to company brand colour. */
   brandColor?: string | undefined;
   /** Optional company logo URL (https:// or small raster image data URL). */

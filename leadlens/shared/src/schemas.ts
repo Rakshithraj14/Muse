@@ -3,6 +3,7 @@ import type {
   Card,
   CompanyProfile,
   CompanyProfileDraft,
+  EventAiSummary,
   Lead,
   LeadEvent,
   LeadStatus,
@@ -65,12 +66,36 @@ const leadFields = z.strictObject({
   scorePitch: text(1000).nullable().optional(),
   scoreBreakdown: z.array(scoringBreakdownItemSchema).max(12).nullable().optional(),
   scoreProfileHash: text(64).nullable().optional(),
+  isFavorite: z.boolean().optional(),
+  archivedAt: time.nullable().optional(),
 });
+
+export const eventAiSummarySchema = z.strictObject({
+  overview: text(1500).min(1),
+  highlights: z.array(text(300).min(1)).max(8),
+  followUpFocus: text(1000).min(1),
+  generatedAt: time,
+  leadCount: z.number().int().min(0),
+  hotCount: z.number().int().min(0),
+  warmCount: z.number().int().min(0),
+  coldCount: z.number().int().min(0),
+});
+
+export function safeParseEventSummary(raw: string | null | undefined): EventAiSummary | null {
+  if (!raw) return null;
+  try {
+    const parsed = eventAiSummarySchema.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
 
 const eventFields = z.strictObject({
   name: text(500).min(1),
   date: z.iso.date(),
   location: text(500),
+  aiSummary: eventAiSummarySchema.nullable().optional(),
 });
 
 export const reminderTimeSchema = z
@@ -267,6 +292,14 @@ export const scanSchema = z.strictObject({
     .refine(({ mimeType, data }) => data.startsWith(IMAGE_STARTS[mimeType]), "Not an image of this type"),
 });
 
+/** Poster photo sent to `POST /ai/event-poster`. Reuses the same magic-byte and size checks. */
+export const eventPosterSchema = scanSchema;
+
+export const eventSummaryRequestSchema = z.strictObject({
+  id: idSchema,
+  eventId: idSchema,
+});
+
 /** A photo that was read on the device. Made once per photo, so that sending it again counts once. */
 export const ocrScanSchema = z.strictObject({ id: idSchema });
 
@@ -283,21 +316,43 @@ const website = text(500).regex(
 );
 const email = z.union([z.literal(""), z.email("Enter a full email address").max(320)]);
 
-const HIDEABLE = ["title", "company", "phone", "email", "website", "location", "bio", "linkedin"] as const;
+const HIDEABLE = [
+  "title",
+  "company",
+  "phone",
+  "email",
+  "website",
+  "location",
+  "bio",
+  "linkedin",
+  "calendly",
+  "photoUrl",
+] as const;
 
 const SAFE_LOGO_DATA_URL = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
 
 /** "" or a safe https:// URL or small base64 raster data URL (no SVG/script). */
-const logoUrlSchema = z
-  .string()
-  .trim()
-  .max(140_000, "Logo image is too large (max ~100 KB)")
-  .refine(
-    (value) => value === "" || isHttpsWebsiteUrl(value) || SAFE_LOGO_DATA_URL.test(value),
-    "Use an https:// image URL or upload a PNG/JPEG/WebP logo",
-  )
-  .transform((value) => (value ? value : undefined))
-  .optional();
+const safeImageUrlSchema = (tooLargeMessage: string, invalidMessage: string) =>
+  z
+    .string()
+    .trim()
+    .max(140_000, tooLargeMessage)
+    .refine(
+      (value) => value === "" || isHttpsWebsiteUrl(value) || SAFE_LOGO_DATA_URL.test(value),
+      invalidMessage,
+    )
+    .transform((value) => (value ? value : undefined))
+    .optional();
+
+const logoUrlSchema = safeImageUrlSchema(
+  "Logo image is too large (max ~100 KB)",
+  "Use an https:// image URL or upload a PNG/JPEG/WebP logo",
+);
+
+const photoUrlSchema = safeImageUrlSchema(
+  "Profile photo is too large (max ~100 KB)",
+  "Use an https:// image URL or upload a PNG/JPEG/WebP photo",
+);
 
 const linkedinSchema = z
   .string()
@@ -310,6 +365,21 @@ const linkedinSchema = z
         value,
       ),
     "Enter a LinkedIn profile URL or handle",
+  )
+  .transform((value) => (value ? value : undefined))
+  .optional();
+
+const calendlySchema = z
+  .string()
+  .trim()
+  .max(300, "Use at most 300 characters")
+  .refine(
+    (value) => {
+      if (value === "") return true;
+      if (value.includes("\\") || value.includes("@") || /\s/.test(value)) return false;
+      return /^(?:https?:\/\/)?(?:www\.)?calendly\.com\/[^\s?#]+(?:[?#]\S*)?$/i.test(value);
+    },
+    "Enter a Calendly booking link like calendly.com/your-name",
   )
   .transform((value) => (value ? value : undefined))
   .optional();
@@ -328,6 +398,8 @@ export const cardSchema = z.strictObject({
   location: text(160),
   bio: text(400),
   linkedin: linkedinSchema,
+  calendly: calendlySchema,
+  photoUrl: photoUrlSchema,
   brandColor: optionalBrandColorSchema,
   logoUrl: logoUrlSchema,
 });

@@ -45,6 +45,7 @@ const JSON_COLUMNS = new Set([
   "criteria_json",
   "matrix_json",
   "score_breakdown",
+  "ai_summary",
   "days_of_week_json",
   "ratings_json",
   "links_json",
