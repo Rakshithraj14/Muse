@@ -208,6 +208,25 @@ describe("roles", () => {
   });
 });
 
+describe("a manager who becomes a member", () => {
+  it("leaves no open invites or link behind, but those of others stay", async () => {
+    await enter(rep, "rep", "manager");
+    const change = (role: string) => owner.send("PATCH", `/workspaces/${ws}/members/${rep.id}`, { role });
+    await invite("other@example.com", "manager", rep);
+    await invite("kept@example.com");
+    const { code } = (await rep.send("POST", `/workspaces/${ws}/link`)).body.link;
+    expect((await change("member")).status).toBe(200);
+    expect((await join(other)).body.error?.code).toBe("invite_not_found");
+    expect((await joinLink(other, code)).body.error?.code).toBe("link_not_found");
+
+    const own = await newLink();
+    await change("member");
+    const { invites, link } = (await owner.send("GET", `/workspaces/${ws}/invites`)).body;
+    expect(invites).toMatchObject([{ email: "kept@example.com" }]);
+    expect(link.code).toBe(own);
+  });
+});
+
 describe("a removed member", () => {
   beforeEach(() => enter(rep, "rep"));
   const remove = () => owner.send("DELETE", `/workspaces/${ws}/members/${rep.id}`);
@@ -227,6 +246,33 @@ describe("a removed member", () => {
     expect((await join(rep)).body.error.code).toBe("invite_not_found");
     expect((await joinLink(rep, code)).body.error.code).toBe("link_not_found");
     await enter(rep, "rep", "manager");
+  });
+
+  it("cannot come back through an invite they sent to another address of theirs", async () => {
+    await owner.send("PATCH", `/workspaces/${ws}/members/${rep.id}`, { role: "manager" });
+    expect((await invite("other@example.com", "manager", rep)).status).toBe(201);
+    expect((await invite("kept@example.com")).status).toBe(201);
+    await remove();
+    expect((await join(other)).body.error?.code).toBe("invite_not_found");
+    const { invites } = (await owner.send("GET", `/workspaces/${ws}/invites`)).body;
+    expect(invites.map(({ email }: { email: string }) => email)).toEqual(["kept@example.com"]);
+  });
+
+  it.each(["removed", "made a member"])("cannot invite or make a link while being %s", async (change) => {
+    const act = () =>
+      change === "removed"
+        ? run("DELETE FROM workspace_members WHERE user_id = ?", rep.id)
+        : run("UPDATE workspace_members SET role = 'member' WHERE user_id = ?", rep.id);
+    const status = change === "removed" ? 404 : 403;
+    for (const [word, attempt] of [
+      ["INSERT INTO workspace_invites", () => invite("other@example.com", "manager", rep)],
+      ["INSERT INTO workspace_links", () => rep.send("POST", `/workspaces/${ws}/link`)],
+    ] as const) {
+      run("INSERT OR REPLACE INTO workspace_members VALUES (?, ?, 'manager', ?)", ws, rep.id, PAST);
+      api.db.before(word, act);
+      expect((await attempt()).status).toBe(status);
+    }
+    expect((await owner.send("GET", `/workspaces/${ws}/invites`)).body).toEqual({ invites: [], link: null });
   });
 
   it("does not turn the link off by leaving", async () => {

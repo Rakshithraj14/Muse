@@ -134,6 +134,23 @@ async function requireManager(db: D1Database, userId: string, workspaceId: strin
   }
 }
 
+/** SQL for the same check inside a write, for someone who loses the role at that very moment. */
+const isManager = (workspace: string, user: string) => `EXISTS (SELECT 1 FROM workspace_members
+  WHERE workspace_id = ${workspace} AND user_id = ${user} AND role != 'member')`;
+
+/**
+ * Withdraws the open invites of someone who may not invite any more. They could have sent one to
+ * another address of their own.
+ */
+function withdrawInvitesBy(db: D1Database, workspaceId: string, userId: string): D1PreparedStatement {
+  return db
+    .prepare(
+      `DELETE FROM workspace_invites
+       WHERE workspace_id = ?1 AND invited_by = ?2 AND accepted_at IS NULL AND NOT ${isManager("?1", "?2")}`,
+    )
+    .bind(workspaceId, userId);
+}
+
 function seatsTaken(): HttpError {
   return new HttpError(409, "seat_limit_reached", "All seats in this workspace are in use or invited.");
 }
@@ -181,13 +198,14 @@ export async function inviteMember(
   }
 
   const now = new Date();
-  // Checks the seats (members and open invites) and writes in one statement.
+  // Checks the seats (members and open invites) and the inviter's role, and writes, in one statement.
   const row = await db
     .prepare(
       `INSERT INTO workspace_invites (id, workspace_id, email, role, invited_by, created_at, expires_at)
        SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
        WHERE (SELECT COUNT(*) FROM workspace_members WHERE workspace_id = ?2) + ${RESERVED_SEATS("?6")}
            < (SELECT seat_limit FROM workspaces WHERE id = ?2)
+         AND ${isManager("?2", "?5")}
        ON CONFLICT (workspace_id, email) DO UPDATE SET
          id = excluded.id, role = excluded.role, invited_by = excluded.invited_by,
          created_at = excluded.created_at, expires_at = excluded.expires_at, accepted_at = NULL
@@ -197,6 +215,7 @@ export async function inviteMember(
     .bind(newId(), workspaceId, normalized, role, actorId, now.toISOString(), inviteEnd(now))
     .first<InviteRow>();
   if (row) return toInvite(row, now.toISOString());
+  await requireManager(db, actorId, workspaceId, "invite members");
 
   const open = await db
     .prepare(
@@ -254,15 +273,20 @@ export async function replaceLink(db: D1Database, actorId: string, workspaceId: 
   const now = new Date();
   const code = newId();
   const expiresAt = inviteEnd(now);
-  await db
+  const saved = await db
     .prepare(
       `INSERT INTO workspace_links (workspace_id, code, created_by, created_at, expires_at)
-       VALUES (?1, ?2, ?3, ?4, ?5)
+       SELECT ?1, ?2, ?3, ?4, ?5 WHERE ${isManager("?1", "?3")}
        ON CONFLICT (workspace_id) DO UPDATE SET code = excluded.code, created_by = excluded.created_by,
-         created_at = excluded.created_at, expires_at = excluded.expires_at`,
+         created_at = excluded.created_at, expires_at = excluded.expires_at
+       RETURNING code`,
     )
     .bind(workspaceId, code, actorId, now.toISOString(), expiresAt)
-    .run();
+    .first();
+  if (!saved) {
+    await requireManager(db, actorId, workspaceId, "create an invite link");
+    throw new HttpError(503, "busy", "Please try again shortly.", {}, { "Retry-After": "1" });
+  }
   return { code, expiresAt, expired: false };
 }
 
@@ -426,14 +450,21 @@ export async function changeRole(
   if (targetUserId === actorId) {
     throw new HttpError(409, "cannot_change_owner", "The role of the workspace owner cannot be changed.");
   }
-  const changed = await db
-    .prepare(
-      `UPDATE workspace_members SET role = ?3
-       WHERE workspace_id = ?1 AND user_id = ?2 AND role != 'owner' RETURNING user_id`,
-    )
-    .bind(workspaceId, targetUserId, role)
-    .first();
-  if (!changed) throw new HttpError(404, "member_not_found", "This person is no longer in the workspace.");
+  const [changed] = await db.batch([
+    db
+      .prepare(
+        `UPDATE workspace_members SET role = ?3
+         WHERE workspace_id = ?1 AND user_id = ?2 AND role != 'owner' RETURNING user_id`,
+      )
+      .bind(workspaceId, targetUserId, role),
+    withdrawInvitesBy(db, workspaceId, targetUserId),
+    db
+      .prepare(
+        `DELETE FROM workspace_links WHERE workspace_id = ?1 AND created_by = ?2 AND NOT ${isManager("?1", "?2")}`,
+      )
+      .bind(workspaceId, targetUserId),
+  ]);
+  if (!changed?.results[0]) throw new HttpError(404, "member_not_found", "This person is no longer in the workspace.");
   return getWorkspace(db, actorId, workspaceId);
 }
 
@@ -471,7 +502,10 @@ export async function removeMember(
   ];
   // Someone who was removed may know the open link, and could come straight back with it.
   if (!isLeaving) {
-    statements.push(db.prepare("DELETE FROM workspace_links WHERE workspace_id = ?1").bind(workspaceId));
+    statements.push(
+      db.prepare("DELETE FROM workspace_links WHERE workspace_id = ?1").bind(workspaceId),
+      withdrawInvitesBy(db, workspaceId, targetUserId),
+    );
   }
   await db.batch(statements);
 
