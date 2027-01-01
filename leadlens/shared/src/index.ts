@@ -272,6 +272,8 @@ export interface WorkspaceDetail extends Workspace {
 export interface WorkspaceInvite {
   id: string;
   email: string;
+  /** Always the same. Copies of the app from before there was only one still read it. */
+  role: "member";
   createdAt: IsoDateTime;
   expiresAt: IsoDateTime;
   /** By the clock of the API, as the one of a device can be wrong. */
@@ -290,6 +292,8 @@ export interface WorkspaceInvitation {
   workspaceId: string;
   workspaceName: string;
   invitedBy: string;
+  /** As in `WorkspaceInvite`. */
+  role: "member";
   expiresAt: IsoDateTime;
   expired: boolean;
 }

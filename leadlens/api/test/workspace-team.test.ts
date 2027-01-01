@@ -86,7 +86,7 @@ describe("email invites", () => {
     expect(Date.parse(created.expiresAt) - Date.parse(created.createdAt)).toBe(7 * 86_400_000);
     const { invitations } = (await rep.send("GET", "/workspace-invitations")).body;
     expect(invitations).toMatchObject([
-      { workspaceId: ws, workspaceName: "Expo", invitedBy: "owner", expired: false },
+      { workspaceId: ws, workspaceName: "Expo", invitedBy: "owner", role: "member", expired: false },
     ]);
     expect((await other.send("GET", "/workspace-invitations")).body.invitations).toEqual([]);
 
@@ -645,6 +645,17 @@ describe("handing the team over", () => {
     expect(replies.map(({ status }) => status)).toEqual([200, 200]);
     expect((await accept(rep)).status).toBe(200);
     expect(await roles()).toEqual([rep.id, { [owner.id]: "member", [rep.id]: "owner" }]);
+  });
+
+  it("is also accepted when the same request was carried out just before the offer is looked for", async () => {
+    await offer(rep);
+    api.db.before("SELECT * FROM workspace_transfers", () => {
+      run("UPDATE workspaces SET owner_id = ?", rep.id);
+      run("UPDATE workspace_members SET role = CASE WHEN user_id = ? THEN 'owner' ELSE 'member' END", rep.id);
+      run("DELETE FROM workspace_transfers");
+    });
+    const { status, body } = await accept(rep);
+    expect([status, body.workspace?.ownerId]).toEqual([200, rep.id]);
   });
 
   it("changes nothing when it is taken back, or the member removed, at the very moment of accepting", async () => {

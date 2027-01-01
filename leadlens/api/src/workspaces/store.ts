@@ -170,6 +170,7 @@ function toInvite(row: InviteRow, now: string): WorkspaceInvite {
   return {
     id: row.id,
     email: row.email,
+    role: "member",
     createdAt: row.created_at,
     expiresAt: row.expires_at,
     expired: row.expires_at <= now,
@@ -312,6 +313,7 @@ function toInvitation(row: InvitationRow, now: string): WorkspaceInvitation {
     workspaceId: row.workspace_id,
     workspaceName: row.workspace_name,
     invitedBy: row.invited_by,
+    role: "member",
     expiresAt: row.expires_at,
     expired: row.expires_at <= now,
   };
@@ -501,7 +503,11 @@ export async function acceptTeam(db: D1Database, user: User, workspaceId: string
     .prepare("SELECT * FROM workspace_transfers WHERE workspace_id = ?1 AND to_user_id = ?2")
     .bind(workspaceId, user.id)
     .first<TransferRow>();
-  if (!offer) throw noOffer();
+  if (!offer) {
+    // The same request, sent twice, may have been carried out since the role was read.
+    if ((await roleOf(db, user.id, workspaceId)) === "owner") return getWorkspace(db, user.id, workspaceId);
+    throw noOffer();
+  }
   if (offer.expires_at <= now) {
     throw new HttpError(410, "transfer_expired", "This offer has expired. Ask the owner to make it again.");
   }
