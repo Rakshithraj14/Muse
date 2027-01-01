@@ -7,13 +7,13 @@ import {
   crmProviderSchema,
   crmPushSchema,
   enrichLeadSchema,
-  safeParseVoiceNotes,
 } from "@leadlens/shared/schemas";
 import { signedIn } from "../auth/session";
 import { HttpError, json, parse, readBody } from "../http";
 import { getCrmAdapter, type CrmLeadRecord } from "../integrations/crm";
 import { getEnrichmentProvider } from "../integrations/enrichment";
 import type { Route } from "../router";
+import { readVoiceNotes } from "./leads";
 
 interface MappingRow {
   provider: CrmProviderId;
@@ -170,7 +170,7 @@ export const integrationRoutes: Route[] = [
 
       const leads: CrmLeadRecord[] = results.map(({ voiceNotes, ...lead }) => ({
         ...lead,
-        voiceContext: formatVoiceNotesContext(safeParseVoiceNotes(voiceNotes)),
+        voiceContext: formatVoiceNotesContext(readVoiceNotes(voiceNotes, lead.id)),
       }));
 
       const foundIds = new Set(leads.map((r) => r.id));
@@ -179,7 +179,10 @@ export const integrationRoutes: Route[] = [
         console.warn(`CRM push skipped ${missingCount} missing or deleted lead(s) for user ${user.id}.`);
       }
 
-      const activeMapping = requestMapping ?? (await getSavedProviderMapping(env.DB, user.id, provider));
+      const activeMapping = 
+        requestMapping ??
+        (await getSavedProviderMapping(env.DB, user.id, provider)) ??
+        cloneDefaultCrmMapping(provider);
       const adapter = getCrmAdapter(provider);
       try {
         const result = await adapter.push(leads, activeMapping);

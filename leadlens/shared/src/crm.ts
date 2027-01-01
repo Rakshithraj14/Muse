@@ -20,31 +20,31 @@ export const CRM_PROVIDERS: ReadonlyArray<CrmProviderMeta> = [
     id: "salesforce",
     label: "Salesforce",
     objectLabel: "Lead (REST v59)",
-    note: "Mock Salesforce sObject adapter. Connect OAuth keys later for live sync.",
+    note: "Leads are formatted as Salesforce expects them.",
   },
   {
     id: "pipedrive",
     label: "Pipedrive",
     objectLabel: "Lead / Person (v1)",
-    note: "Mock Pipedrive REST adapter. Connect API token later for live sync.",
+    note: "Leads are formatted as Pipedrive expects them.",
   },
   {
     id: "hubspot",
     label: "HubSpot",
     objectLabel: "Contact (v3)",
-    note: "Mock HubSpot Contacts adapter until OAuth is connected.",
+    note: "Leads are formatted as HubSpot contacts.",
   },
   {
     id: "zoho",
     label: "Zoho",
     objectLabel: "Lead (v2)",
-    note: "Mock Zoho CRM Leads adapter until OAuth is connected.",
+    note: "Leads are formatted as Zoho leads.",
   },
   {
     id: "sheets",
     label: "Sheets",
     objectLabel: "Spreadsheet row",
-    note: "Mock Google Sheets row adapter until OAuth is connected.",
+    note: "Each lead becomes one row, in the order below.",
   },
 ];
 
@@ -225,8 +225,7 @@ export function crmSourceValues(lead: CrmMappableLead, provider: CrmProviderId):
 }
 
 /**
- * Applies a field mapping to a lead record, returning a plain object (or row array for Sheets
- * when requested with `asRow`). Empty or unsafe target names are safely skipped.
+ * Applies a field mapping to a lead record. Empty or unsafe target names are safely skipped.
  */
 export function applyCrmFieldMapping(
   provider: CrmProviderId,
@@ -236,12 +235,16 @@ export function applyCrmFieldMapping(
   const effective = mapping && Object.keys(mapping).length > 0 ? mapping : DEFAULT_CRM_FIELD_MAPPINGS[provider];
   const values = crmSourceValues(lead, provider);
   const out = Object.create(null) as Record<string, string>;
+  // CRMs do not tell "Org" from "org", so the first spelling counts for both.
+  const spelling = new Map<string, string>();
 
   for (const field of CRM_LEAD_FIELDS) {
     const rawTarget = effective[field.key];
     if (typeof rawTarget !== "string") continue;
-    const target = rawTarget.trim();
-    if (!target || !isSafeTargetFieldName(target)) continue;
+    const typed = rawTarget.trim();
+    if (!typed || !isSafeTargetFieldName(typed)) continue;
+    const target = spelling.get(typed.toLowerCase()) ?? typed;
+    spelling.set(typed.toLowerCase(), target);
     const value = values[field.key];
     if (target in out && out[target]) {
       out[target] = value ? `${out[target]} | ${value}` : out[target];

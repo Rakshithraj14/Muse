@@ -127,7 +127,8 @@ export class MockCrmAdapter implements CrmAdapter {
         records.push({ leadId: lead.id, externalId: "", status: "skipped" });
         continue;
       }
-      const payload = mappingApplied
+      // What the mapping screen previews must be what is sent, also with the default mapping.
+      const mapped = mapping
         ? applyCrmFieldMapping(this.provider, mapping, {
             id: lead.id,
             name: lead.name,
@@ -142,7 +143,8 @@ export class MockCrmAdapter implements CrmAdapter {
             scoreRating: lead.scoreRating ?? null,
             createdAt: lead.createdAt,
           })
-        : this.format(lead);
+        : null;
+      const payload = !mapped ? this.format(lead) : this.provider === "sheets" ? Object.values(mapped) : mapped;
       if (preview === undefined) preview = payload;
       this.pushedPayloads.push(payload);
       records.push({

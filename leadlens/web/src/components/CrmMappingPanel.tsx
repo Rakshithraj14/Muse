@@ -10,9 +10,8 @@ import {
 } from "@leadlens/shared/crm";
 import { formatVoiceNotesContext } from "@leadlens/shared/messages";
 import { crmFieldMappingMapSchema } from "@leadlens/shared/schemas";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  defaultAllCrmMappings,
   loadLocalCrmMappings,
   saveLocalCrmMappings,
   type AllCrmMappings,
@@ -21,6 +20,7 @@ import { ApiError } from "../core/sync/api-client";
 import { browserStorage } from "../storage";
 import { sync, useSyncStatus } from "../sync";
 import { Icon } from "./Icon";
+import { PillSelect } from "./PillSelect";
 
 interface CrmMappingPanelProps {
   leads: readonly Lead[];
@@ -46,6 +46,9 @@ export function CrmMappingPanel({ leads, events }: CrmMappingPanelProps) {
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<CrmLeadFieldKey, string>>>({});
   const [previewLeadId, setPreviewLeadId] = useState<string>("first");
 
+  /** Providers with typed changes, which a late answer from the account must not overwrite. */
+  const edited = useRef(new Set<CrmProviderId>());
+
   useEffect(() => {
     if (!user || !sync || !token) return;
     let active = true;
@@ -54,12 +57,14 @@ export function CrmMappingPanel({ leads, events }: CrmMappingPanelProps) {
       .getCrmMappings(token)
       .then((rows) => {
         if (!active || rows.length === 0) return;
+        const saved = loadLocalCrmMappings(browserStorage);
+        for (const row of rows) {
+          if (row.provider in saved) saved[row.provider] = row.mapping;
+        }
+        saveLocalCrmMappings(browserStorage, saved);
         setMappings((current) => {
-          const next: AllCrmMappings = { ...current };
-          for (const row of rows) {
-            if (row.provider in next) next[row.provider] = row.mapping;
-          }
-          saveLocalCrmMappings(browserStorage, next);
+          const next = { ...saved };
+          for (const id of edited.current) next[id] = current[id];
           return next;
         });
       })
@@ -127,6 +132,7 @@ export function CrmMappingPanel({ leads, events }: CrmMappingPanelProps) {
     setNotice("");
     setError("");
     setPushResult(null);
+    edited.current.add(provider);
     setMappings((current) => ({
       ...current,
       [provider]: {
@@ -160,17 +166,25 @@ export function CrmMappingPanel({ leads, events }: CrmMappingPanelProps) {
     return true;
   }
 
+  /** Only this provider: changes to the others were not saved by the user yet. */
+  function keepOnDevice(mapping: CrmFieldMappingMap): boolean {
+    return saveLocalCrmMappings(browserStorage, { ...loadLocalCrmMappings(browserStorage), [provider]: mapping });
+  }
+
   async function saveMapping() {
     setError("");
     setNotice("");
     if (!validateMapping(activeMapping)) return;
     setSaving(true);
-    const saved = saveLocalCrmMappings(browserStorage, mappings);
     try {
       if (user && sync && token) {
+        // The account first: the device's copy is replaced by it on the next visit.
         await sync.getApi().saveCrmMapping(token, provider, activeMapping);
+        keepOnDevice(activeMapping);
+        edited.current.delete(provider);
         setNotice(`${meta.label} field mapping saved to your account.`);
-      } else if (saved) {
+      } else if (keepOnDevice(activeMapping)) {
+        edited.current.delete(provider);
         setNotice(`${meta.label} field mapping saved on this device.`);
       } else {
         setError("Could not persist mapping (storage may be full or blocked). Kept for this session only.");
@@ -179,7 +193,7 @@ export function CrmMappingPanel({ leads, events }: CrmMappingPanelProps) {
       setError(
         err instanceof ApiError
           ? err.message
-          : "Saved on this device, but could not sync mapping to your account.",
+          : "Not saved, as the account could not be reached. Your changes are still here, so try again.",
       );
     } finally {
       setSaving(false);
@@ -192,24 +206,21 @@ export function CrmMappingPanel({ leads, events }: CrmMappingPanelProps) {
     setPushResult(null);
     setFieldErrors({});
     const defaults = cloneDefaultCrmMapping(provider);
-    const next: AllCrmMappings = {
-      ...defaultAllCrmMappings(),
-      ...mappings,
-      [provider]: defaults,
-    };
-    setMappings(next);
-    saveLocalCrmMappings(browserStorage, next);
+    setSaving(true);
     try {
-      if (user && sync && token) {
-        await sync.getApi().resetCrmMapping(token, provider);
-      }
+      if (user && sync && token) await sync.getApi().resetCrmMapping(token, provider);
+      keepOnDevice(defaults);
+      edited.current.delete(provider);
+      setMappings((current) => ({ ...current, [provider]: defaults }));
       setNotice(`Reset ${meta.label} fields to defaults.`);
     } catch (err) {
       setError(
         err instanceof ApiError
           ? err.message
-          : "Reset locally, but could not clear server mapping yet.",
+          : "Not reset, as the account could not be reached. Please try again.",
       );
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -265,11 +276,11 @@ export function CrmMappingPanel({ leads, events }: CrmMappingPanelProps) {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h2>CRM adapters &amp; field mapping</h2>
+            <h2>CRM field mapping</h2>
             <span className="chip border-warning/40 bg-warning/12 text-warning">Mock mode</span>
           </div>
           <p className="text-[0.875rem] text-muted">
-            Map LeadLens fields (including voice notes context) to Salesforce, Pipedrive, HubSpot, Zoho, or Sheets. No live API keys required.
+            Choose which CRM field each part of a lead goes to. No CRM is connected yet, so you can try it safely.
           </p>
         </div>
         <span className="chip border-hairline bg-panel-subtle text-text tabular-nums">
@@ -278,15 +289,14 @@ export function CrmMappingPanel({ leads, events }: CrmMappingPanelProps) {
       </div>
 
       {/* Provider selector */}
-      <div className="flex flex-wrap gap-2" role="tablist" aria-label="CRM providers">
+      <div className="flex flex-wrap gap-2" role="group" aria-label="CRM provider">
         {CRM_PROVIDERS.map((item) => {
           const selected = item.id === provider;
           return (
             <button
               key={item.id}
               type="button"
-              role="tab"
-              aria-selected={selected}
+              aria-pressed={selected}
               onClick={() => {
                 setProvider(item.id);
                 setNotice("");
@@ -294,11 +304,12 @@ export function CrmMappingPanel({ leads, events }: CrmMappingPanelProps) {
                 setPushResult(null);
                 setFieldErrors({});
               }}
-              className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-full border border-hairline bg-panel-subtle px-3.5 text-[0.8125rem] font-bold text-muted transition-[background-color,border-color,color] hover:border-border hover:text-text aria-selected:border-accent aria-selected:bg-accent aria-selected:text-on-accent"
+              className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-full border border-hairline bg-panel-subtle px-3.5 text-[0.8125rem] font-bold text-muted transition-[background-color,border-color,color] hover:border-border hover:text-text aria-pressed:border-accent aria-pressed:bg-accent aria-pressed:text-on-accent"
             >
               <span>{item.label}</span>
               {isCrmMappingCustom(item.id, mappings[item.id]) && (
                 <span
+                  role="img"
                   aria-label="Customized mapping"
                   className="size-1.5 rounded-full bg-current opacity-80"
                 />
@@ -313,7 +324,7 @@ export function CrmMappingPanel({ leads, events }: CrmMappingPanelProps) {
       </div>
 
       {/* Mapping editor + Live JSON/row preview */}
-      <div className="grid gap-4 lg:grid-cols-[1.2fr_1fr]">
+      <div className="space-y-5">
         <div className="space-y-2.5">
           <div className="hidden grid-cols-[0.9fr_1.1fr] gap-2 px-1 text-[0.7rem] font-bold tracking-[0.04em] text-muted uppercase sm:grid">
             <span>LeadLens field</span>
@@ -341,7 +352,7 @@ export function CrmMappingPanel({ leads, events }: CrmMappingPanelProps) {
                       type="text"
                       aria-label={`${field.label} mapped to ${meta.label} field`}
                       aria-invalid={Boolean(fieldError)}
-                      className="field min-h-9 w-full rounded-[10px] px-2.5 py-1.5 font-mono text-[0.8rem]"
+                      className="field min-h-11 w-full rounded-[10px] px-2.5 py-1.5 font-mono text-[0.8rem]"
                       placeholder="Skip field"
                       maxLength={80}
                       value={target}
@@ -365,31 +376,31 @@ export function CrmMappingPanel({ leads, events }: CrmMappingPanelProps) {
 
         {/* Live payload preview */}
         <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="space-y-2.5">
             <h3 className="text-[0.9375rem] font-extrabold text-text">Payload preview</h3>
             {leads.length > 0 && (
-              <select
-                aria-label="Preview lead"
-                className="field min-h-9 w-auto max-w-44 py-1 pr-8 text-xs font-semibold"
+              <PillSelect
+                label="Preview lead"
+                className="border-hairline bg-panel-subtle px-3.5 text-xs text-text"
+                options={[
+                  { value: "first", label: "Latest saved lead" },
+                  ...leads.slice(0, 15).map((lead) => ({
+                    value: lead.id,
+                    label: lead.name || lead.company || lead.email || "Lead",
+                  })),
+                ]}
                 value={previewLeadId}
-                onChange={(evt) => setPreviewLeadId(evt.target.value)}
-              >
-                <option value="first">Latest saved lead</option>
-                {leads.slice(0, 15).map((lead) => (
-                  <option key={lead.id} value={lead.id}>
-                    {lead.name || lead.company || lead.email || "Lead"}
-                  </option>
-                ))}
-              </select>
+                onChange={setPreviewLeadId}
+              />
             )}
           </div>
-          <pre className="max-h-80 overflow-auto rounded-[18px] border border-hairline bg-input p-3.5 font-mono text-[0.75rem] leading-relaxed text-body">
+          <pre className="max-h-80 overflow-y-auto rounded-[18px] border border-hairline bg-input p-3.5 font-mono text-[0.75rem] leading-relaxed wrap-anywhere whitespace-pre-wrap text-body">
             {JSON.stringify(mappedPreview, null, 2)}
           </pre>
           <p className="text-[0.75rem] leading-relaxed text-muted">
             {user
-              ? "Mock push sends through your API adapter using this mapping (no external CRM request)."
-              : "Preview runs locally in mock mode while signed out. Sign in on Settings to sync mappings across devices."}
+              ? "A mock push formats your leads like this. Nothing is sent to a CRM."
+              : "A mock push formats your leads like this. Nothing is sent to a CRM. Sign in to use the mapping on all your devices."}
           </p>
         </div>
       </div>
@@ -430,12 +441,12 @@ export function CrmMappingPanel({ leads, events }: CrmMappingPanelProps) {
           onClick={() => void runMockPush()}
         >
           <Icon name="upload" className="size-4" strokeWidth={2} />
-          {pushing ? "Pushing..." : `Mock push (${leads.length})`}
+          {pushing ? "Pushing..." : `Mock push (${Math.min(leads.length, 200)})`}
         </button>
         <button
           type="button"
           className="btn btn-quiet min-h-11 px-4 text-sm"
-          disabled={!isCustom && Object.keys(fieldErrors).length === 0}
+          disabled={saving || (!isCustom && Object.keys(fieldErrors).length === 0)}
           onClick={() => void resetMapping()}
         >
           <Icon name="rotateCw" className="size-4" strokeWidth={2} />
