@@ -182,6 +182,12 @@ describe("web push subscription storage (groundwork)", () => {
     for (const invalid of [
       { ...PUSH_SUB, endpoint: "http://insecure.example.com/push" },
       { ...PUSH_SUB, endpoint: "https://user:pass@fcm.googleapis.com/send" },
+      // Nothing is sent yet, but the API will call these addresses itself once it does.
+      { ...PUSH_SUB, endpoint: "https://169.254.169.254/latest/meta-data" },
+      { ...PUSH_SUB, endpoint: "https://2130706433/push" },
+      { ...PUSH_SUB, endpoint: "https://[::1]/push" },
+      { ...PUSH_SUB, endpoint: "https://localhost/push" },
+      { ...PUSH_SUB, endpoint: "https://db.internal./push" },
       { ...PUSH_SUB, keys: { ...PUSH_SUB.keys, p256dh: "bad key with spaces!" } },
       { ...PUSH_SUB, extra: true },
     ]) {

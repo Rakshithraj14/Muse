@@ -1,5 +1,6 @@
 import type { PushStatus, PushSubscriptionInfo } from "@leadlens/shared";
 import { pushSubscriptionSchema, pushUnsubscribeSchema } from "@leadlens/shared/schemas";
+import { parseAndCheckWebsiteUrl } from "../ai/website-fetch";
 import { signedIn } from "../auth/session";
 import { HttpError, json, parse, readBody } from "../http";
 import type { Env, Route } from "../router";
@@ -21,6 +22,18 @@ function endpointHostOf(endpoint: string): string {
     return new URL(endpoint).host;
   } catch {
     return "unknown";
+  }
+}
+
+/**
+ * The API will call this address itself once sending is on, so it may not name a private one. A name
+ * can still resolve to one later: whatever sends must also refuse redirects.
+ */
+function requirePublicEndpoint(endpoint: string): void {
+  try {
+    parseAndCheckWebsiteUrl(endpoint);
+  } catch {
+    throw new HttpError(400, "invalid_endpoint", "This push endpoint is not a public address.");
   }
 }
 
@@ -77,6 +90,7 @@ export const pushRoutes: Route[] = [
     path: "/push/subscriptions",
     handler: signedIn(async ({ request, env }, user) => {
       const input = await readBody(request, pushSubscriptionSchema);
+      requirePublicEndpoint(input.endpoint);
       const now = new Date().toISOString();
       const row = await env.DB.prepare(
         `INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, user_agent, created_at, updated_at)
