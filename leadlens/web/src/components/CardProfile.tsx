@@ -1,5 +1,6 @@
 import type { PublicCard } from "@leadlens/shared";
 import { useState, type ReactNode } from "react";
+import { calendlyHref, linkedinHref } from "../core/card-theme";
 import { contactLinks, introMessage, introSubject } from "../core/lead-actions";
 import { qrShape } from "../core/qr-shape";
 import { saveQrImage } from "../qr-image";
@@ -52,6 +53,8 @@ export function CardProfile({ card, url, nameAs, children }: CardProfileProps) {
 
 function ContactTiles({ card, onSaveQr }: { card: PublicCard; onSaveQr?: () => void }) {
   const { call, whatsapp } = contactLinks(card);
+  const linkedin = linkedinHref(card.linkedin);
+  const calendly = calendlyHref(card.calendly);
   const map =
     card.location && `https://www.google.com/maps/search/?${new URLSearchParams({ api: "1", query: card.location })}`;
   const external = { target: "_blank", rel: "noopener noreferrer" };
@@ -59,8 +62,20 @@ function ContactTiles({ card, onSaveQr }: { card: PublicCard; onSaveQr?: () => v
     <div
       role="group"
       aria-label={`Contact ${card.name}`}
-      className="grid grid-cols-3 gap-1.5 empty:hidden sm:flex sm:flex-wrap sm:gap-2 *:sm:min-w-[3.6rem]"
+      className="grid grid-cols-3 gap-1.5 empty:hidden sm:grid-cols-4 sm:gap-2"
     >
+      {calendly && (
+        <a href={calendly} {...external} className="action-tile">
+          <Icon name="calendar" className="size-5" strokeWidth={2} />
+          Book call
+        </a>
+      )}
+      {linkedin && (
+        <a href={linkedin} {...external} className="action-tile">
+          <Icon name="linkedin" className="size-5" strokeWidth={2} />
+          LinkedIn
+        </a>
+      )}
       {call && (
         <a href={call} className="action-tile">
           <Icon name="phone" className="size-5" strokeWidth={2} />

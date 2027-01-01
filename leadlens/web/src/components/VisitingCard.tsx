@@ -1,9 +1,11 @@
 import type { PublicCard } from "@leadlens/shared";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  calendlyLabel,
   deriveCardTheme,
   linkedinHandle,
   safeLogoSrc,
+  safeProfilePhotoSrc,
   terminalLine,
 } from "../core/card-theme";
 import { personInitials } from "../core/lead-actions";
@@ -34,15 +36,29 @@ interface VisitingCardProps {
 export function VisitingCard({ card, url, nameAs: Name = "h1" }: VisitingCardProps) {
   const [wantsBack, setWantsBack] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
+  const [photoBroken, setPhotoBroken] = useState(false);
+  const [logoBroken, setLogoBroken] = useState(false);
   const showButton = useRef<HTMLButtonElement>(null);
   const hideButton = useRef<HTMLButtonElement>(null);
 
   const theme = useMemo(() => deriveCardTheme(card.brandColor), [card.brandColor]);
   const qr = useMemo(() => (url ? qrShape(url) : null), [url]);
-  const logoSrc = useMemo(() => safeLogoSrc(card.logoUrl), [card.logoUrl]);
+  const rawPhotoSrc = useMemo(() => safeProfilePhotoSrc(card.photoUrl), [card.photoUrl]);
+  const rawLogoSrc = useMemo(() => safeLogoSrc(card.logoUrl), [card.logoUrl]);
+  const photoSrc = photoBroken ? null : rawPhotoSrc;
+  const logoSrc = logoBroken ? null : rawLogoSrc;
   const command = useMemo(() => terminalLine(card), [card.name, card.website, card.email, card.company]);
   const inHandle = linkedinHandle(card.linkedin);
+  const calText = calendlyLabel(card.calendly);
   const isTurned = wantsBack && qr !== null;
+
+  useEffect(() => {
+    setPhotoBroken(false);
+  }, [rawPhotoSrc]);
+
+  useEffect(() => {
+    setLogoBroken(false);
+  }, [rawLogoSrc]);
 
   function turn(next: boolean) {
     setWantsBack(next);
@@ -54,6 +70,7 @@ export function VisitingCard({ card, url, nameAs: Name = "h1" }: VisitingCardPro
   if (card.phone.trim()) chips.push({ tag: "TEL", label: "Phone", value: card.phone.trim() });
   if (card.email.trim()) chips.push({ tag: "MAIL", label: "Email", value: card.email.trim(), isEmail: true });
   if (inHandle) chips.push({ tag: "IN", label: "LinkedIn", value: inHandle });
+  if (calText) chips.push({ tag: "CAL", label: "Calendly", value: calText });
 
   const markText = (card.company.trim() || card.name.trim()).slice(0, 1).toUpperCase() || personInitials(card.name);
   const cardShadow = `0 22px 48px -24px rgb(0 0 0 / 0.8), 0 0 42px -16px ${theme.base}55`;
@@ -84,27 +101,53 @@ export function VisitingCard({ card, url, nameAs: Name = "h1" }: VisitingCardPro
           />
 
           <div className="relative z-10 flex flex-1 flex-col justify-between gap-5 pb-14 @[28rem]:gap-6 @[28rem]:pb-16">
-            {/* Top row: logo badge + flip trigger */}
+            {/* Top row: profile photo / logo badge + flip trigger */}
             <div className="flex items-start justify-between gap-3">
-              <div
-                className="flex size-13 shrink-0 items-center justify-center overflow-hidden rounded-[14px] border @[28rem]:size-14"
-                style={{
-                  backgroundColor: logoSrc ? "#ffffff" : theme.logoBg,
-                  borderColor: theme.logoBorder,
-                  color: theme.logoInk,
-                  boxShadow: "0 6px 16px -8px rgb(0 0 0 / 0.45)",
-                }}
-              >
-                {logoSrc ? (
-                  <img
-                    src={logoSrc}
-                    alt={card.company ? `${card.company} logo` : `${card.name} logo`}
-                    className="size-full object-contain p-1"
-                  />
-                ) : (
-                  <span aria-hidden="true" className="font-heading text-[1.5rem] leading-none font-black">
-                    {markText}
-                  </span>
+              <div className="flex items-center gap-2.5">
+                {photoSrc && (
+                  <div
+                    className="size-13 shrink-0 overflow-hidden rounded-full border-2 @[28rem]:size-14"
+                    style={{
+                      borderColor: theme.logoBorder,
+                      backgroundColor: theme.logoBg,
+                      boxShadow: "0 6px 16px -8px rgb(0 0 0 / 0.45)",
+                    }}
+                  >
+                    <img
+                      src={photoSrc}
+                      alt={card.name}
+                      className="size-full object-cover"
+                      onError={() => setPhotoBroken(true)}
+                    />
+                  </div>
+                )}
+                {(!photoSrc || logoSrc) && (
+                  <div
+                    className={`flex shrink-0 items-center justify-center overflow-hidden border ${
+                      photoSrc
+                        ? "size-9 rounded-[10px] @[28rem]:size-10"
+                        : "size-13 rounded-[14px] @[28rem]:size-14"
+                    }`}
+                    style={{
+                      backgroundColor: logoSrc ? "#ffffff" : theme.logoBg,
+                      borderColor: theme.logoBorder,
+                      color: theme.logoInk,
+                      boxShadow: "0 6px 16px -8px rgb(0 0 0 / 0.45)",
+                    }}
+                  >
+                    {logoSrc ? (
+                      <img
+                        src={logoSrc}
+                        alt={card.company ? `${card.company} logo` : `${card.name} logo`}
+                        className="size-full object-contain p-1"
+                        onError={() => setLogoBroken(true)}
+                      />
+                    ) : (
+                      <span aria-hidden="true" className="font-heading text-[1.5rem] leading-none font-black">
+                        {markText}
+                      </span>
+                    )}
+                  </div>
                 )}
               </div>
 

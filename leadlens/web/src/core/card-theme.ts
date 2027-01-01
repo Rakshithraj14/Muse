@@ -251,7 +251,68 @@ export function linkedinHandle(raw: string | undefined): string {
     .replace(/\/+$/, "");
 }
 
-/** Only renders safe https:// or raster PNG/JPEG/WebP data URLs as a card logo image. */
+/** Normalizes a LinkedIn handle or URL into a safe https:// profile link, or null. */
+export function linkedinHref(raw: string | undefined): string | null {
+  const value = (raw ?? "").trim();
+  if (!value || value.includes("\\") || value.includes("@")) return null;
+  if (/^(?:https?:\/\/)?(?:www\.)?linkedin\.com\//i.test(value)) {
+    const candidate = /^https?:\/\//i.test(value) ? value : `https://${value}`;
+    try {
+      const url = new URL(candidate);
+      const host = url.hostname.toLowerCase();
+      if (
+        (url.protocol === "https:" || url.protocol === "http:") &&
+        !url.username &&
+        !url.password &&
+        (host === "linkedin.com" || host === "www.linkedin.com")
+      ) {
+        return url.protocol === "http:" ? url.href.replace(/^http:/i, "https:") : url.href;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+  const handle = value.replace(/^@/, "");
+  return /^[a-zA-Z0-9._%-]+$/.test(handle) ? `https://www.linkedin.com/in/${encodeURIComponent(handle)}` : null;
+}
+
+/** Validates and normalizes a Calendly link to https://calendly.com/..., or null. */
+export function calendlyHref(raw: string | undefined): string | null {
+  const value = (raw ?? "").trim();
+  if (!value || value.includes("\\") || value.includes("@")) return null;
+  const candidate = /^https?:\/\//i.test(value) ? value : `https://${value}`;
+  try {
+    const url = new URL(candidate);
+    const host = url.hostname.toLowerCase();
+    if (
+      (url.protocol !== "https:" && url.protocol !== "http:") ||
+      url.username ||
+      url.password ||
+      (host !== "calendly.com" && host !== "www.calendly.com") ||
+      url.pathname.length <= 1
+    ) {
+      return null;
+    }
+    return url.protocol === "http:" ? url.href.replace(/^http:/i, "https:") : url.href;
+  } catch {
+    return null;
+  }
+}
+
+/** Crisp display label for the `CAL` chip on the visiting card. */
+export function calendlyLabel(raw: string | undefined): string {
+  const href = calendlyHref(raw);
+  if (!href) return "";
+  try {
+    const url = new URL(href);
+    return `calendly.com${url.pathname}`.replace(/\/+$/, "");
+  } catch {
+    return "";
+  }
+}
+
+/** Only renders safe https:// or raster PNG/JPEG/WebP data URLs as a card logo or photo image. */
 export function safeLogoSrc(raw: string | undefined): string | null {
   const value = (raw ?? "").trim();
   if (!value) return null;
@@ -265,3 +326,5 @@ export function safeLogoSrc(raw: string | undefined): string | null {
     return null;
   }
 }
+
+export const safeProfilePhotoSrc = safeLogoSrc;

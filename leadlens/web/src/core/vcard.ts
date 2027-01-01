@@ -1,4 +1,5 @@
 import type { ContactFields } from "@leadlens/shared";
+import { calendlyHref, linkedinHref } from "./card-theme";
 import { withScheme } from "./lead-actions";
 
 const MAX_LINE_BYTES = 75;
@@ -7,11 +8,15 @@ interface VcardFields extends ContactFields {
   title?: string;
   location?: string;
   notes?: string;
+  linkedin?: string | undefined;
+  calendly?: string | undefined;
 }
 
 /** A contact file that phones and mail apps open. Version 3.0, which all of them read. */
 export function toVcard(contact: VcardFields): string {
-  const { name, title, phone, email, company, website, location, notes = "" } = contact;
+  const { name, title, phone, email, company, website, location, notes = "", linkedin, calendly } = contact;
+  const linkedinUrl = linkedinHref(linkedin);
+  const calendlyUrl = calendlyHref(calendly);
   const words = name.split(/\s+/).filter(Boolean);
   const family = words.length > 1 ? words.pop()! : "";
   const lines = [
@@ -24,6 +29,8 @@ export function toVcard(contact: VcardFields): string {
     phone && `TEL;TYPE=CELL:${escapeText(phone)}`,
     email && `EMAIL;TYPE=INTERNET:${escapeText(email)}`,
     website && `URL:${escapeText(withScheme(website))}`,
+    linkedinUrl && `URL;TYPE=LinkedIn:${escapeText(linkedinUrl)}`,
+    calendlyUrl && `URL;TYPE=Calendly:${escapeText(calendlyUrl)}`,
     location && `ADR;TYPE=WORK:;;${escapeText(location)};;;;`,
     notes && `NOTE:${escapeText(notes)}`,
     "END:VCARD",

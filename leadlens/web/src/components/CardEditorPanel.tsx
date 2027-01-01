@@ -12,7 +12,7 @@ import {
 } from "../core/account-cache";
 import { cardUrl } from "../core/card-link";
 import { previewNote } from "../core/card-note";
-import { isValidHexColor, safeLogoSrc } from "../core/card-theme";
+import { isValidHexColor, safeLogoSrc, safeProfilePhotoSrc } from "../core/card-theme";
 import { isCardPlanBlocked } from "../core/live-plan";
 import { cardShareMessage } from "../core/social";
 import { ApiError } from "../core/sync/api-client";
@@ -39,12 +39,14 @@ const EMPTY_CARD: Card = {
 };
 
 const HIDEABLE_OPTIONS: ReadonlyArray<{ key: HideableField; label: string }> = [
+  { key: "photoUrl", label: "Profile photo" },
   { key: "title", label: "Job title" },
   { key: "company", label: "Company" },
   { key: "phone", label: "Phone" },
   { key: "email", label: "Email" },
   { key: "website", label: "Website" },
   { key: "linkedin", label: "LinkedIn" },
+  { key: "calendly", label: "Calendly" },
   { key: "location", label: "Location" },
   { key: "bio", label: "Bio" },
 ];
@@ -94,6 +96,7 @@ export function CardEditorPanel() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [logoError, setLogoError] = useState("");
+  const [photoError, setPhotoError] = useState("");
   const companyBrandColor = getCachedAccount(cacheKey, "companyProfile")?.brandColor;
   const dirtyRef = useRef(false);
   const prevKeyRef = useRef<string | null>(cacheKey);
@@ -439,6 +442,13 @@ export function CardEditorPanel() {
             placeholder="linkedin.com/in/your-handle"
             onChange={(linkedin) => updateField("linkedin", linkedin || undefined)}
           />
+          <TextInput
+            label="Calendly (optional)"
+            value={card.calendly ?? ""}
+            error={fieldErrors.calendly}
+            placeholder="calendly.com/your-name"
+            onChange={(calendly) => updateField("calendly", calendly || undefined)}
+          />
           <div>
             <span aria-hidden="true" className="label mb-1.5">
               Visibility
@@ -455,6 +465,81 @@ export function CardEditorPanel() {
         </div>
 
         <div className="space-y-4 rounded-[20px] border border-hairline bg-panel-subtle p-4">
+          <div className="space-y-2 border-b border-hairline pb-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label htmlFor="card-photo-url" className="label">
+                Profile photo (optional)
+              </label>
+              <label className="btn min-h-9 cursor-pointer px-3 text-xs">
+                <Icon name="upload" className="size-3.5" strokeWidth={2.2} />
+                Upload photo
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="sr-only"
+                  onChange={async (event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = "";
+                    if (!file) return;
+                    setPhotoError("");
+                    if (file.size > 4_000_000) {
+                      setPhotoError("Choose a photo smaller than 4 MB.");
+                      return;
+                    }
+                    try {
+                      const resized = await resizePhotoDataUrl(file);
+                      if (!safeProfilePhotoSrc(resized) || resized.length > 140_000) {
+                        setPhotoError("Photo could not be compressed small enough. Try another image.");
+                        return;
+                      }
+                      updateField("photoUrl", resized);
+                    } catch {
+                      setPhotoError("Could not read this image. Try a PNG, JPG, or WebP.");
+                    }
+                  }}
+                />
+              </label>
+            </div>
+            <div className="flex items-center gap-2.5">
+              {safeProfilePhotoSrc(card.photoUrl) && (
+                <img
+                  src={safeProfilePhotoSrc(card.photoUrl)!}
+                  alt="Profile photo preview"
+                  className="size-11 shrink-0 rounded-full border border-hairline object-cover"
+                />
+              )}
+              <input
+                id="card-photo-url"
+                className={`field min-h-11 flex-1 ${fieldErrors.photoUrl || photoError ? "border-danger" : ""}`}
+                value={card.photoUrl ?? ""}
+                aria-invalid={Boolean(fieldErrors.photoUrl || photoError)}
+                placeholder="https://example.com/your-photo.jpg"
+                onChange={(event) => {
+                  setPhotoError("");
+                  updateField("photoUrl", event.target.value || undefined);
+                }}
+              />
+              {card.photoUrl && (
+                <button
+                  type="button"
+                  className="btn btn-quiet min-h-11 px-3 text-xs"
+                  onClick={() => {
+                    setPhotoError("");
+                    updateField("photoUrl", undefined);
+                  }}
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+            {(fieldErrors.photoUrl || photoError) && (
+              <p className="text-[0.8125rem] font-semibold text-danger">{photoError || fieldErrors.photoUrl}</p>
+            )}
+            <p className="text-[0.75rem] text-muted">
+              Shown as a portrait on your flipping card and as the preview image when shared (https:// URLs).
+            </p>
+          </div>
+
           <BrandColorPicker
             label="Card brand colour"
             value={card.brandColor ?? ""}
@@ -666,7 +751,7 @@ function TextInput({
   );
 }
 
-/** Scales an uploaded logo to a crisp 160px PNG/WebP data URL under the API's size cap. */
+/** Scales an uploaded logo to a crisp 160px PNG data URL under the API's size cap. */
 async function resizeLogoDataUrl(file: File): Promise<string> {
   const bitmap = await createImageBitmap(file);
   try {
@@ -681,6 +766,29 @@ async function resizeLogoDataUrl(file: File): Promise<string> {
     if (!ctx) throw new Error("Canvas unavailable");
     ctx.drawImage(bitmap, 0, 0, width, height);
     return canvas.toDataURL("image/png");
+  } finally {
+    bitmap.close();
+  }
+}
+
+/** Center-crops and scales a profile photo to a crisp 240x240 JPEG under the API's size cap. */
+async function resizePhotoDataUrl(file: File): Promise<string> {
+  const bitmap = await createImageBitmap(file);
+  try {
+    const size = 240;
+    const side = Math.min(bitmap.width, bitmap.height);
+    const sx = (bitmap.width - side) / 2;
+    const sy = (bitmap.height - side) / 2;
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Canvas unavailable");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, size, size);
+    ctx.drawImage(bitmap, sx, sy, side, side, 0, 0, size, size);
+    const jpeg = canvas.toDataURL("image/jpeg", 0.86);
+    return jpeg.length <= 140_000 ? jpeg : canvas.toDataURL("image/jpeg", 0.72);
   } finally {
     bitmap.close();
   }
