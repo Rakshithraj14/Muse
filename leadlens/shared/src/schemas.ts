@@ -12,6 +12,8 @@ import type {
   Reminder,
   ScoringCriteriaConfig,
 } from "./index";
+import type { MailScheduleSettings, RatingMailTemplates } from "./mail";
+import { isValidTimezone } from "./mail";
 
 /** For the API to use the same copy of Zod as these schemas. */
 export { z };
@@ -445,3 +447,101 @@ true satisfies Same<z.output<typeof companyProfileDraftSchema>, CompanyProfileDr
 true satisfies Same<z.output<typeof cardSchema>, Card>;
 true satisfies Same<z.output<typeof scoringCriteriaConfigSchema>, ScoringCriteriaConfig>;
 true satisfies Same<z.output<typeof messageMatrixSchema>, MessageMatrix>;
+
+const optionalSafeLinkSchema = z
+  .string()
+  .trim()
+  .max(500, "Link is too long")
+  .refine(
+    (value) => value === "" || isHttpsWebsiteUrl(value),
+    "Enter a valid https:// link",
+  );
+
+export const mailSenderLinksSchema = z.strictObject({
+  website: optionalSafeLinkSchema,
+  whatsapp: optionalSafeLinkSchema,
+  calendly: optionalSafeLinkSchema,
+});
+
+export const mailScheduleSettingsSchema = z.strictObject({
+  enabled: z.boolean(),
+  daysOfWeek: z
+    .array(z.number().int().min(0).max(6))
+    .min(1, "Pick at least one sending day")
+    .max(7)
+    .transform((days) => [...new Set(days)]),
+  sendTime: z
+    .string()
+    .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use 24-hour HH:MM time"),
+  timezone: z
+    .string()
+    .trim()
+    .min(1, "Choose a timezone")
+    .max(80)
+    .refine(isValidTimezone, "Choose a valid IANA timezone"),
+  dailyCap: z
+    .number()
+    .int("Use a whole number")
+    .min(1, "Daily cap must be at least 1")
+    .max(200, "Daily cap cannot exceed 200"),
+  ratings: z
+    .array(scoreRatingSchema)
+    .min(1, "Choose at least one rating")
+    .max(3)
+    .transform((list) => [...new Set(list)]),
+  previewConfirmedAt: time.nullable().optional().transform((v) => v ?? null),
+  unsubscribeText: text(400).min(10, "Include a clear unsubscribe line"),
+  links: mailSenderLinksSchema,
+});
+
+export const ratingMailTemplateSchema = z.strictObject({
+  subject: text(240).min(1, "Enter a subject line"),
+  body: text(4000).min(1, "Enter an email body"),
+});
+
+export const ratingMailTemplatesSchema = z.strictObject({
+  hot: ratingMailTemplateSchema,
+  warm: ratingMailTemplateSchema,
+  cold: ratingMailTemplateSchema,
+});
+
+export const gmailConnectCodeSchema = z.strictObject({
+  code: z.string().trim().min(1, "Missing authorization code").max(4096),
+  redirectUri: z
+    .string()
+    .trim()
+    .min(1, "Missing redirect URI")
+    .max(500)
+    .refine(
+      (value) =>
+        isHttpsWebsiteUrl(value) ||
+        /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/[^\s?#]*)?$/i.test(value),
+      "Invalid redirect URI",
+    ),
+  state: z.string().trim().min(8).max(200).optional(),
+});
+
+export const mailPreviewSchema = z.strictObject({
+  leadId: idSchema.nullable().optional(),
+  rating: scoreRatingSchema.optional(),
+});
+
+export const mailEnqueueSchema = z.strictObject({
+  leadIds: z.array(idSchema).min(1, "Select at least one lead").max(200).optional(),
+  rating: scoreRatingSchema.optional(),
+  scheduledFor: time.optional(),
+  sendNow: z.boolean().optional(),
+});
+
+export const mailSuppressionAddSchema = z.strictObject({
+  email: z.string().trim().pipe(z.email("Enter a valid email address").max(320)),
+  reason: z.enum(["unsubscribe", "bounce", "manual", "reply"]).default("manual"),
+  source: text(120).optional().default("manual"),
+});
+
+export const mailSuppressionDeleteSchema = z.strictObject({
+  email: z.string().trim().pipe(z.email("Enter a valid email address").max(320)),
+});
+
+true satisfies Same<z.output<typeof mailScheduleSettingsSchema>, MailScheduleSettings>;
+true satisfies Same<z.output<typeof ratingMailTemplatesSchema>, RatingMailTemplates>;
