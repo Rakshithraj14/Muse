@@ -20,13 +20,16 @@ import {
 } from "../core/account-cache";
 import { AutoScoreVisit } from "../core/auto-score";
 import { sortEvents } from "../core/events";
-import { contactLinks, introMessage, introSubject } from "../core/lead-actions";
+import { contactLinks, greetingName, introMessage, introSubject } from "../core/lead-actions";
 import { changedFields, type LeadFields } from "../core/lead-fields";
 import { filterLeads, missingContact, type LeadFilter } from "../core/lead-filter";
 import { STATUS_LABELS, STATUS_OPTIONS, STATUSES } from "../core/lead-status";
+import { renderLeadMatrixMessage } from "../core/message-store";
+import { whatsappNumber } from "../core/phone";
 import { leadShareText } from "../core/social";
 import { ApiError } from "../core/sync/api-client";
 import { downloadVcard, leadStore, titleOf, useEvents, useLeads } from "../leads";
+import { useMessageTemplates } from "../messages";
 import { usePlan } from "../plan";
 import { leadsLink, useRoute } from "../route";
 import { sync, useSyncStatus } from "../sync";
@@ -409,11 +412,17 @@ interface EditLeadProps {
 function EditLead({ opened, leads, quota, onClose }: EditLeadProps) {
   const events = useEvents();
   const { hasPaidAccess } = usePlan();
+  const account = useSyncStatus();
+  const templates = useMessageTemplates();
   // It may change or go while the form is open, in another tab or through sync.
   const latest = leads.find(({ id }) => id === opened.id);
   const current = latest ?? opened;
   const { thumbnail } = current;
   const event = events.find(({ id }) => id === current.eventId);
+  const emailDraft = renderLeadMatrixMessage(templates, current, "email", {
+    eventName: event?.name,
+    senderName: account?.user?.name ? greetingName(account.user.name) : undefined,
+  });
 
   function save(fields: LeadFields, into: Lead | null) {
     const edits = changedFields(opened, fields);
@@ -435,8 +444,8 @@ function EditLead({ opened, leads, quota, onClose }: EditLeadProps) {
           <EmailAction
             draft={{
               to: current.email,
-              subject: introSubject(event?.name),
-              body: introMessage(current.name, event?.name),
+              subject: emailDraft?.subject || introSubject(event?.name),
+              body: emailDraft?.body || introMessage(current.name, event?.name),
             }}
             className="btn min-h-11 px-4 text-sm"
             ariaLabel={`Email ${titleOf(current)}`}
@@ -480,6 +489,14 @@ function LeadCard({ lead, event, quota, onEdit }: LeadCardProps) {
   const missing = missingContact(lead);
   const links = contactLinks(lead, event?.name);
   const { hasPaidAccess } = usePlan();
+  const account = useSyncStatus();
+  const templates = useMessageTemplates();
+  const senderName = account?.user?.name ? greetingName(account.user.name) : undefined;
+  const emailDraft = renderLeadMatrixMessage(templates, lead, "email", { eventName: event?.name, senderName });
+  const waDraft = renderLeadMatrixMessage(templates, lead, "whatsapp", { eventName: event?.name, senderName });
+  const waDigits = whatsappNumber(lead.phone);
+  const waHref =
+    waDigits && waDraft ? `https://wa.me/${waDigits}?text=${encodeURIComponent(waDraft.body)}` : links.whatsapp;
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [statusError, setStatusError] = useState("");
@@ -593,9 +610,9 @@ function LeadCard({ lead, event, quota, onEdit }: LeadCardProps) {
       )}
 
       <div className="flex gap-2">
-        {links.whatsapp &&
+        {waHref &&
           (hasPaidAccess ? (
-            <ActionTile icon="message" label="WhatsApp" href={links.whatsapp} title={title} />
+            <ActionTile icon="message" label="WhatsApp" href={waHref} title={title} />
           ) : (
             <LockedAction label="WhatsApp" title={title} className="action-tile" />
           ))}
@@ -605,8 +622,8 @@ function LeadCard({ lead, event, quota, onEdit }: LeadCardProps) {
           <EmailAction
             draft={{
               to: lead.email,
-              subject: introSubject(event?.name),
-              body: introMessage(lead.name, event?.name),
+              subject: emailDraft?.subject || introSubject(event?.name),
+              body: emailDraft?.body || introMessage(lead.name, event?.name),
             }}
             className="action-tile"
           >

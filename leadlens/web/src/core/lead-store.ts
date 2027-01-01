@@ -27,6 +27,7 @@ export class LeadStore extends LocalList<Lead> {
         scorePoints: lead.scorePoints ?? null,
         scoreWhy: lead.scoreWhy ?? null,
         scorePitch: lead.scorePitch ?? null,
+        scoreBreakdown: lead.scoreBreakdown ?? null,
         scoreProfileHash: lead.scoreProfileHash ?? null,
       }),
     });
@@ -71,6 +72,7 @@ export class LeadStore extends LocalList<Lead> {
               scorePoints: score.points,
               scoreWhy: score.why,
               scorePitch: score.pitch,
+              scoreBreakdown: score.breakdown ?? null,
               scoreProfileHash: profileHash,
             }
           : lead,

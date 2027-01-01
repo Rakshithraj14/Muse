@@ -22,6 +22,7 @@ const LEAD_KEYS = [
   "scorePoints",
   "scoreWhy",
   "scorePitch",
+  "scoreBreakdown",
   "scoreProfileHash",
 ] as const satisfies ReadonlyArray<keyof Lead>;
 const NULLABLE_KEYS = new Set([
@@ -30,6 +31,7 @@ const NULLABLE_KEYS = new Set([
   "scorePoints",
   "scoreWhy",
   "scorePitch",
+  "scoreBreakdown",
   "scoreProfileHash",
 ]);
 const OPTIONAL_KEYS = new Set([
@@ -37,6 +39,7 @@ const OPTIONAL_KEYS = new Set([
   "scorePoints",
   "scoreWhy",
   "scorePitch",
+  "scoreBreakdown",
   "scoreProfileHash",
 ]);
 /** Made by the AI. Losing one is no question for the user: the leads page fetches it again. */
@@ -250,8 +253,8 @@ export class SyncEngine {
       const local = items.find(({ id }) => id === saved.id);
       if (!local) return items;
       const now = fieldsOf(local, table.keys);
-      const untouched = table.keys.filter((key) => now[key] === sent[key]);
-      const news = untouched.filter((key) => now[key] !== fields[key]);
+      const untouched = table.keys.filter((key) => sameValue(now[key], sent[key]));
+      const news = untouched.filter((key) => !sameValue(now[key], fields[key]));
       if (news.length === 0) return items;
       const next = { ...local, ...pick(fields, news) };
       if (untouched.length === table.keys.length) next.updatedAt = saved.updatedAt;
@@ -309,7 +312,7 @@ export class SyncEngine {
     // An edit that already lost once and that the user has not decided on, unless typed over.
     const undecided = earlier?.kind === "changed" ? earlier.mine : {};
     const now = fieldsOf(item, keys);
-    const untouched = Object.keys(undecided).filter((key) => !base || now[key] === base.fields[key]);
+    const untouched = Object.keys(undecided).filter((key) => !base || sameValue(now[key], base.fields[key]));
     const leadIds = this.#options.leads.list().filter(({ eventId }) => eventId === item.id).map(({ id }) => id);
     this.#addConflict({
       table: name,
@@ -487,7 +490,7 @@ export class SyncEngine {
 
   #isChanged({ keys }: Table, item: Item, base: BaseRecord): boolean {
     const record = item as unknown as Fields;
-    return keys.some((key) => valueOf(record, key) !== valueOf(base.fields, key));
+    return keys.some((key) => !sameValue(valueOf(record, key), valueOf(base.fields, key)));
   }
 
   /** Why the API refused the record, until the user changes it. */
@@ -564,8 +567,15 @@ function insert(items: Item[], added: Item[]): Item[] {
   return [...added, ...items].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
+/** Compares primitive values directly and structured JSON fields (like scoreBreakdown) by value. */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
 /** Very old records may lack a field. */
-function valueOf(record: Fields, key: string): string | number | null {
+function valueOf(record: Fields, key: string): Fields[string] {
   return record[key] ?? (NULLABLE_KEYS.has(key) ? null : "");
 }
 
@@ -574,7 +584,7 @@ function fieldsOf(record: object, keys: readonly string[]): Fields {
 }
 
 function changesOf(fields: Fields, base: Fields): Fields {
-  return pick(fields, Object.keys(fields).filter((key) => valueOf(fields, key) !== valueOf(base, key)));
+  return pick(fields, Object.keys(fields).filter((key) => !sameValue(valueOf(fields, key), valueOf(base, key))));
 }
 
 function pick(fields: Fields, keys: readonly string[]): Fields {

@@ -26,11 +26,15 @@ export function getLeadScore(lead: Lead): SavedLeadScore | null {
   ) {
     return null;
   }
-  return {
+  const score: SavedLeadScore = {
     rating: lead.scoreRating,
     points: lead.scorePoints,
     why: lead.scoreWhy,
     pitch: lead.scorePitch,
     profileHash: lead.scoreProfileHash ?? null,
   };
+  if (Array.isArray(lead.scoreBreakdown) && lead.scoreBreakdown.length > 0) {
+    score.breakdown = lead.scoreBreakdown;
+  }
+  return score;
 }

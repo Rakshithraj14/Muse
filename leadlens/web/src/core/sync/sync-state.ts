@@ -2,7 +2,8 @@ import type { User } from "@leadlens/shared";
 import { StoredValue } from "./stored-value";
 
 export type TableName = "events" | "leads";
-export type Fields = Record<string, string | number | null>;
+export type FieldValue = string | number | null | ReadonlyArray<unknown> | Record<string, unknown>;
+export type Fields = Record<string, FieldValue>;
 
 /** A record as the API last confirmed it. What differs from it now is still to be sent. */
 export interface BaseRecord {

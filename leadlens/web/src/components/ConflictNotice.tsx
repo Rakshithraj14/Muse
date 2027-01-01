@@ -18,6 +18,7 @@ const LABELS: Record<string, string> = {
   scorePoints: "AI score",
   scoreWhy: "AI reason",
   scorePitch: "AI pitch",
+  scoreBreakdown: "Score breakdown",
   scoreProfileHash: "Scored profile",
   date: "Date",
   location: "Location",
@@ -45,9 +46,10 @@ export function ConflictNotice() {
     }
   }
 
-  const showValue = (key: string, value: string | number | null | undefined) => {
+  const showValue = (key: string, value: unknown) => {
     if (value === null || value === undefined || value === "") return "Empty";
     if (key === "status") return STATUS_LABELS[value as LeadStatus];
+    if (key === "scoreBreakdown" && Array.isArray(value)) return `${value.length} criteria`;
     return key === "eventId" ? (events.find(({ id }) => id === value)?.name ?? "Deleted event") : String(value);
   };
 

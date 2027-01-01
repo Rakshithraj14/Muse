@@ -12,11 +12,14 @@ import type {
   EnrichmentResult,
   Entitlements,
   FollowUpSequence,
+  MessageMatrix,
   OwnedTeam,
   PaidPlan,
   PlanInfo,
   PublicCard,
   ScanQuota,
+  ScoringCriteriaConfig,
+  ScoringCriterion,
   Session,
   SubscriptionInfo,
   SyncedEvent,
@@ -212,6 +215,70 @@ export class ApiClient {
 
   async deleteMyCard(token: string): Promise<void> {
     await this.#send("DELETE", "/card", { token });
+  }
+
+  async getScoringCriteria(token: string): Promise<ScoringCriteriaConfig> {
+    const data = (await this.#send("GET", "/scoring-criteria", { token })) as {
+      config: ScoringCriteriaConfig;
+    };
+    return data.config;
+  }
+
+  async saveScoringCriteria(
+    token: string,
+    config: ScoringCriteriaConfig,
+  ): Promise<ScoringCriteriaConfig> {
+    const data = (await this.#send("PUT", "/scoring-criteria", {
+      token,
+      body: config,
+    })) as { config: ScoringCriteriaConfig };
+    return data.config;
+  }
+
+  async resetScoringCriteria(token: string): Promise<ScoringCriteriaConfig> {
+    const data = (await this.#send("DELETE", "/scoring-criteria", { token })) as {
+      config: ScoringCriteriaConfig;
+    };
+    return data.config;
+  }
+
+  async allocateScoringCriteria(
+    token: string,
+    criteria?: ScoringCriterion[],
+  ): Promise<ScoringCriteriaConfig> {
+    const data = (await this.#send("POST", "/ai/allocate-criteria", {
+      token,
+      ...(criteria ? { body: { criteria } } : {}),
+    })) as { config: ScoringCriteriaConfig };
+    return data.config;
+  }
+
+  async getMessageTemplates(
+    token: string,
+  ): Promise<{ matrix: MessageMatrix; isCustom: boolean }> {
+    return (await this.#send("GET", "/message-templates", { token })) as {
+      matrix: MessageMatrix;
+      isCustom: boolean;
+    };
+  }
+
+  async saveMessageTemplates(
+    token: string,
+    matrix: MessageMatrix,
+  ): Promise<{ matrix: MessageMatrix; isCustom: boolean }> {
+    return (await this.#send("PUT", "/message-templates", { token, body: matrix })) as {
+      matrix: MessageMatrix;
+      isCustom: boolean;
+    };
+  }
+
+  async resetMessageTemplates(
+    token: string,
+  ): Promise<{ matrix: MessageMatrix; isCustom: boolean }> {
+    return (await this.#send("DELETE", "/message-templates", { token })) as {
+      matrix: MessageMatrix;
+      isCustom: boolean;
+    };
   }
 
   async exportAccount(token: string, format: "json" | "csv"): Promise<Blob> {
