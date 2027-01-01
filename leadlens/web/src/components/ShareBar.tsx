@@ -17,6 +17,8 @@ export interface ShareBarProps {
   url?: string;
   /** Include Reddit link submission button. Defaults to false for private card/lead shares. */
   includeReddit?: boolean;
+  /** Leave WhatsApp out, for leads on the Free plan. */
+  hideWhatsapp?: boolean;
   /** Render compact buttons suited for cards, drawers, and lead rows. */
   compact?: boolean;
   /** Use always-dark button styling when placed inside the dark visiting card surface. */
@@ -33,6 +35,7 @@ export function ShareBar({
   message,
   url = "",
   includeReddit = false,
+  hideWhatsapp = false,
   compact = false,
   onDarkCard = false,
   copyLabel,
@@ -89,7 +92,7 @@ export function ShareBar({
   const waColor = onDarkCard ? "text-[#4de082]" : "text-(--brand-whatsapp)";
   const tgColor = onDarkCard ? "text-[#5ec8ff]" : "text-(--brand-telegram)";
   const redditColor = onDarkCard ? "text-[#ff7b47]" : "text-(--brand-reddit)";
-  const buttonCount = 3 + (includeReddit && hasUrl ? 1 : 0) + (supportsNative ? 1 : 0);
+  const buttonCount = (hideWhatsapp ? 2 : 3) + (includeReddit && hasUrl ? 1 : 0) + (supportsNative ? 1 : 0);
   const lastSpan = buttonCount % 2 === 1 ? "col-span-2 sm:col-span-1" : "";
 
   return (
@@ -99,15 +102,17 @@ export function ShareBar({
         aria-label={ariaLabel}
         className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center"
       >
-        <a
-          href={whatsappShareUrl(message, url)}
-          target="_blank"
-          rel="noopener noreferrer"
-          className={buttonClass}
-        >
-          <SocialIcon platform="whatsapp" className={`${iconClass} ${waColor}`} />
-          <span>WhatsApp</span>
-        </a>
+        {!hideWhatsapp && (
+          <a
+            href={whatsappShareUrl(message, url)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={buttonClass}
+          >
+            <SocialIcon platform="whatsapp" className={`${iconClass} ${waColor}`} />
+            <span>WhatsApp</span>
+          </a>
+        )}
 
         <a
           href={telegramShareUrl(message, url)}
@@ -182,7 +187,7 @@ export function ShareBar({
           role="alert"
           className={`text-[0.8125rem] font-semibold ${onDarkCard ? "text-[#f5b841]" : "text-warning"}`}
         >
-          Share sheet could not open. Try WhatsApp, Telegram, or Copy.
+          Share sheet could not open. Try {hideWhatsapp ? "Telegram" : "WhatsApp, Telegram,"} or Copy.
         </p>
       )}
     </div>

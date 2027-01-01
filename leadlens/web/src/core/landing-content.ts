@@ -15,7 +15,7 @@ export const LANDING_FEATURES: ReadonlyArray<LandingFeature> = [
   {
     num: "01",
     title: "Built for Indian visiting cards",
-    body: "Recognises English card text, handles +91 and 10-digit mobile numbers for calling and WhatsApp links, and catches duplicate contacts automatically.",
+    body: "Recognises English card text, handles +91 and 10-digit mobile numbers for calling, and catches duplicate contacts automatically. Paid plans add WhatsApp.",
   },
   {
     num: "02",
@@ -25,7 +25,7 @@ export const LANDING_FEATURES: ReadonlyArray<LandingFeature> = [
   {
     num: "03",
     title: "On-device OCR with no forced sign-up",
-    body: "Free scans are read right in your browser with Tesseract.js, so card photos stay on your phone. Start free with zero accounts or API keys required; sign in only if you want sync and AI review.",
+    body: "Cards are read right in your browser with Tesseract.js, so their photos stay on your phone. Start with 10 free scans a month and no account; sign in only if you want sync and AI review.",
   },
 ];
 
@@ -33,7 +33,7 @@ export const LANDING_FAQS: ReadonlyArray<LandingFaq> = [
   {
     question: "Is LeadLens a free business card scanner app?",
     answer:
-      "Yes. The free tier needs no account or API key. You can scan business cards, visiting cards, event badges, and contact QR codes, save leads on your device, and export them as CSV. If you sign in, optional plans add cloud sync, AI card review, team workspaces, and a digital visiting card.",
+      "Yes. The free tier needs no account or API key. Each month you can scan 10 business cards, visiting cards, or event badges and any number of contact QR codes, save leads on your device, and export them as CSV. Paid plans add unlimited scans, WhatsApp and email to leads, cloud sync, AI card review, team workspaces, and a digital visiting card.",
   },
   {
     question: "Are my card or badge photos uploaded to a server?",
@@ -43,7 +43,7 @@ export const LANDING_FAQS: ReadonlyArray<LandingFaq> = [
   {
     question: "Does it work as a visiting card scanner in India?",
     answer:
-      "Yes. LeadLens reads English text on printed visiting cards and handles Indian +91 and 10-digit mobile numbers for one-tap calling, WhatsApp links, and duplicate detection.",
+      "Yes. LeadLens reads English text on printed visiting cards and handles Indian +91 and 10-digit mobile numbers for one-tap calling and duplicate detection. Messaging leads on WhatsApp or by email is part of the paid plans.",
   },
   {
     question: "Can I use LeadLens as a lead capture app for exhibitions?",

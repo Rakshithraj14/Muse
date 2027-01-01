@@ -7,9 +7,11 @@ import { STATUS_LABELS, STATUS_OPTIONS } from "../../core/lead-status";
 import { countStatuses, groupDuplicates, leadKey, memberStats } from "../../core/team-leads";
 import type { TeamStatus } from "../../core/team-store";
 import { downloadTeamCsv, downloadVcard, titleOf, useLeads } from "../../leads";
+import { usePlan } from "../../plan";
 import { team } from "../../team";
 import { EmailAction } from "../EmailAction";
 import { Icon } from "../Icon";
+import { LockedAction } from "../LockedAction";
 import { PillSelect } from "../PillSelect";
 import { Sheet } from "../Sheet";
 import { WebsiteLink } from "../WebsiteLink";
@@ -256,7 +258,9 @@ function TeamLeadCard({ lead, isMine, canRemove }: TeamLeadCardProps) {
   // Whoever withdraws their own scan does not withdraw those of teammates.
   const bringsBack = isMine && lead.mergedFrom.some(({ userId }) => userId !== lead.scannedBy);
   const links = contactLinks(lead, event);
-  const score = getLeadScore(lead);
+  // Not for members on the Free plan once the team is read-only.
+  const { hasPaidAccess } = usePlan();
+  const score = hasPaidAccess ? getLeadScore(lead) : null;
   const site = websiteUrl(lead.website);
   const [confirming, setConfirming] = useState(false);
   const { isBusy, error, run } = useAction();
@@ -351,7 +355,8 @@ function TeamLeadCard({ lead, isMine, canRemove }: TeamLeadCardProps) {
               <Icon name="phone" className="size-4.5" strokeWidth={2} />
             </a>
           )}
-          {links.whatsapp && (
+          {links.whatsapp && !hasPaidAccess && <LockedAction label="WhatsApp" title={title} className="icon-btn" iconOnly />}
+          {links.whatsapp && hasPaidAccess && (
             <a
               href={links.whatsapp}
               target="_blank"
@@ -363,14 +368,18 @@ function TeamLeadCard({ lead, isMine, canRemove }: TeamLeadCardProps) {
               <Icon name="message" className="size-4.5" strokeWidth={2} />
             </a>
           )}
-          <EmailAction
-            draft={{ to: lead.email, subject: introSubject(event), body: introMessage(lead.name, event) }}
-            className="icon-btn"
-            ariaLabel={`Email ${title}`}
-            title="Email"
-          >
-            <Icon name="mail" className="size-4.5" strokeWidth={2} />
-          </EmailAction>
+          {hasPaidAccess ? (
+            <EmailAction
+              draft={{ to: lead.email, subject: introSubject(event), body: introMessage(lead.name, event) }}
+              className="icon-btn"
+              ariaLabel={`Email ${title}`}
+              title="Email"
+            >
+              <Icon name="mail" className="size-4.5" strokeWidth={2} />
+            </EmailAction>
+          ) : (
+            lead.email && <LockedAction label="Email" title={title} className="icon-btn" iconOnly />
+          )}
           <button
             type="button"
             className="icon-btn max-[380px]:hidden"

@@ -10,6 +10,7 @@ import type {
   CrmProviderId,
   CrmPushResult,
   EnrichmentResult,
+  Entitlements,
   FollowUpSequence,
   PaidPlan,
   PlanInfo,
@@ -96,6 +97,24 @@ export class ApiClient {
   async getPlans(): Promise<PlanInfo[]> {
     const data = (await this.#send("GET", "/plans", {})) as { plans: PlanInfo[] };
     return Array.isArray(data?.plans) ? data.plans : [];
+  }
+
+  async getEntitlements(token: string): Promise<Entitlements> {
+    return this.#entitlements("GET", "/entitlements", token);
+  }
+
+  /** Counts a photo that was read on the device. Sending the same id again changes nothing. */
+  async countOcrScan(token: string, id: string): Promise<Entitlements> {
+    return this.#entitlements("POST", "/ocr-scans", token, { id });
+  }
+
+  async #entitlements(method: string, path: string, token: string, body?: object): Promise<Entitlements> {
+    const data = (await this.#send(method, path, { token, body })) as { entitlements?: Entitlements };
+    const ocr = data?.entitlements?.ocr;
+    if (typeof ocr?.used !== "number" || (ocr.limit !== null && typeof ocr.limit !== "number")) {
+      throw new NetworkError("Not the limits of a plan.");
+    }
+    return data.entitlements!;
   }
 
   async getSubscription(token: string): Promise<SubscriptionInfo> {

@@ -1,4 +1,6 @@
 import type { Lead, ScanQuota } from "@leadlens/shared";
+import { usePlan } from "../plan";
+import { UpgradeNotice } from "./UpgradeNotice";
 import { getLeadScore, RATING_LABELS, RATING_STYLE } from "../core/lead-score";
 
 interface LeadScoreSectionProps {
@@ -10,22 +12,29 @@ interface LeadScoreSectionProps {
 
 /** Shows the score. Leads are scored by themselves, see `core/auto-score.ts`. */
 export function LeadScoreSection({ lead, quota, variant }: LeadScoreSectionProps) {
+  const { hasPaidAccess } = usePlan();
   const savedScore = getLeadScore(lead);
 
-  if (!savedScore) {
+  if (!hasPaidAccess) {
     // Only where one lead is open, or every card would repeat it.
+    if (variant !== "detail") return null;
+    return (
+      <UpgradeNotice>
+        {savedScore
+          ? "The rating of this lead is kept. You see it again with a paid plan."
+          : "With a paid plan, AI rates your leads as Hot, Warm or Cold."}
+      </UpgradeNotice>
+    );
+  }
+
+  if (!savedScore) {
     if (variant !== "detail" || !quota || quota.used < quota.limit) return null;
     return (
-      <div className="panel flex flex-wrap items-center justify-between gap-3 py-4">
-        <p className="min-w-0 flex-1 text-[0.875rem] text-body">
-          {quota.limit === 0
-            ? "Upgrade to score leads as Hot, Warm or Cold with AI."
-            : "Monthly AI limit reached."}
-        </p>
-        <a href="#/plans" className="btn min-h-11 px-4 text-xs">
-          View plans
-        </a>
-      </div>
+      <UpgradeNotice>
+        {quota.limit === 0
+          ? "Your team covers scans and messages. Ratings by AI need your own paid plan."
+          : "Monthly AI limit reached."}
+      </UpgradeNotice>
     );
   }
 

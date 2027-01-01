@@ -38,7 +38,7 @@ export function LandingView() {
 
           <p className="max-w-[30rem] text-[1.0625rem] leading-relaxed text-body">
             Snap a business card or event badge, or pick a photo. LeadLens reads every detail on
-            your device and keeps it ready to call, email, or export.
+            your device and keeps it ready to call, save, or export.
           </p>
 
           <div className="flex flex-col gap-3 pt-1 sm:flex-row sm:items-center">
@@ -57,7 +57,7 @@ export function LandingView() {
 
           <div className="grid grid-cols-3 gap-2.5 pt-2 sm:gap-3">
             <MetricTile value="0" label="Accounts needed" highlight />
-            <MetricTile value="100%" label="Free OCR on device" />
+            <MetricTile value="10" label="Free scans a month" />
             <MetricTile value="CSV" label="Ready export" />
           </div>
         </div>

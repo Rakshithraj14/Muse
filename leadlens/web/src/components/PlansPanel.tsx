@@ -11,8 +11,10 @@ import {
   setAccountCache,
 } from "../core/account-cache";
 import { resolvePlansViewState, type SubscriptionLoadPhase } from "../core/live-plan";
+import { FREE_SCANS } from "../core/plan-store";
 import { formatPaise, openRazorpayCheckout, paymentsEnabled } from "../core/razorpay-checkout";
 import { ApiError } from "../core/sync/api-client";
+import { planStore } from "../plan";
 import { sync, useSyncStatus } from "../sync";
 import { Icon } from "./Icon";
 
@@ -24,21 +26,23 @@ const FALLBACK_PLANS: PlanInfo[] = [
 
 const PLAN_FEATURES: Record<PlanInfo["id"], string[]> = {
   free: [
-    "On-device OCR and QR scanning",
-    "Local storage and CSV export",
-    "No account or API key needed",
+    "QR codes, pasted text and typing without a limit",
+    "Leads on this device, with CSV export",
+    "Call, copy and save contacts",
+    "No account needed",
   ],
   pro: [
-    "Everything in Free + cloud sync",
-    "AI card review, scoring and pitch",
+    "Everything in Free, with cloud sync",
+    "WhatsApp and email to leads, filled in for you",
+    "AI card review, Hot, Warm and Cold ratings, pitch",
     "Cloud photo storage and visiting card",
     "Follow-up draft sequences",
   ],
   team: [
     "Everything in Pro",
     "Higher monthly AI scan quota",
-    "Team workspaces and invites",
-    "Shared lead pool and attribution",
+    "A team you own, with invites and one shared list",
+    "Your members scan and message without a limit",
   ],
 };
 
@@ -135,6 +139,11 @@ export function PlansPanel() {
       active = false;
     };
   }, [user?.id, token, cacheKey, subAttempt]);
+
+  // Whatever the plan includes changes with it everywhere in the app.
+  useEffect(() => {
+    if (subscription) void planStore.refresh();
+  }, [subscription?.plan, subscription?.status]);
 
   const planState = resolvePlansViewState({
     signedIn: Boolean(user && sync),
@@ -354,9 +363,8 @@ export function PlansPanel() {
                     )}
                   </div>
                   <p className="mt-1 text-[0.875rem] font-medium text-muted">
-                    {plan.scansPerMonth === 0
-                      ? "On-device OCR only"
-                      : `${plan.scansPerMonth.toLocaleString("en-IN")} AI scans / month`}
+                    {plan.id === "free" ? `${plan.ocrScansPerMonth ?? FREE_SCANS} card scans / month` : "Unlimited card scans"}
+                    {plan.scansPerMonth > 0 && `, ${plan.scansPerMonth.toLocaleString("en-IN")} with AI`}
                   </p>
                 </div>
                 <p className="font-heading text-[1.375rem] font-extrabold text-text tabular-nums">

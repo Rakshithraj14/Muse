@@ -2,7 +2,8 @@
 
 LeadLens turns business cards and event badges into leads.
 
-- **Free tier:** no account and no API key. Leads stay in the browser, with CSV export.
+- **Free tier:** no account and no API key. 10 card scans a month; QR codes, pasted text and typing have no limit.
+  Leads stay in the browser, with CSV export. No AI, no ratings, and no WhatsApp or mail to leads.
 - **Paid tier (in progress):** accounts, cloud sync, AI card review and an e-visiting card. Follow-up mail
   is planned. Team workspaces are built but switched off.
 
@@ -85,6 +86,8 @@ How syncing behaves:
 | Route                          | What it does                                                    |
 | ------------------------------ | --------------------------------------------------------------- |
 | `GET /plans`                   | Plans with scan limits and prices                               |
+| `GET /entitlements`            | What the user may do now: plan, team, card scans used and left  |
+| `POST /ocr-scans`              | `{ id }`: counts a photo that was read on the device            |
 | `GET /subscription`            | Current plan, status and what follows it                        |
 | `POST /subscription/checkout`  | `{ plan }` to a Razorpay order for one month                    |
 | `POST /subscription/downgrade` | `{ plan }`; the lower plan starts when the period ends          |
@@ -97,6 +100,13 @@ How syncing behaves:
 - An upgrade starts at once; the days left on the lower plan follow after it.
 - Prices are empty and the scan limits are placeholders (`0002_plans.sql`). A plan without a price
   cannot be bought. For testers, set `users.plan` by hand.
+- **Free plan:** 10 card scans per calendar month (UTC), set by `plans.ocr_scans_per_month` (`0011_plan_limits.sql`);
+  the one after that is `402 ocr_limit_reached`. A photo counts once it gave contact details, and only once per `id`.
+  Follow-up mail is `402 plan_required`, and AI has a limit of 0. A member of a team that runs has neither the scan
+  limit nor the mail limit, but AI goes by their own plan.
+- Photos are read on the device, so the app itself stops at the limit. It counts offline too and reports later
+  (`web/src/core/plan-store.ts`). Without an account the count is only on the device, so clearing the site data
+  starts it again. WhatsApp, mail links and ratings are also held back by the app alone.
 - Once the processed refunds of an order reach its full amount, its month is taken back from its own
   plan. If that plan has later paid months, they move up and its last one goes; otherwise the plan ends
   now, or its waiting days go. A month that is already over takes nothing.

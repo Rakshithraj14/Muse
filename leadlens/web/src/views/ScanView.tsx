@@ -7,6 +7,8 @@ import { LeadForm } from "../components/LeadForm";
 import { PhotoCrop } from "../components/PhotoCrop";
 import { PhotoPicker } from "../components/PhotoPicker";
 import { PhotoReading } from "../components/PhotoReading";
+import { NoScansNotice, ScansLeftChip } from "../components/ScansLeft";
+import { UpgradeNotice } from "../components/UpgradeNotice";
 import { SpaceSwitcher } from "../components/team/SpaceSwitcher";
 import {
   accountCacheKey,
@@ -25,6 +27,7 @@ import {
   type LeadFields,
 } from "../core/lead-fields";
 import { getLeadScore } from "../core/lead-score";
+import { createId } from "../core/local-list";
 import { dataUrlToBase64 } from "../core/photo-upload";
 import { fillBlanks, parseQrText, type QrContact } from "../core/qr-contact";
 import type { CardReading } from "../core/read-card";
@@ -56,6 +59,8 @@ export function ScanView() {
   const [pasting, setPasting] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [photo, setPhoto] = useState<Photo | null>(null);
+  /** Made once per photo the user takes or picks, so that reading it again counts as one scan. */
+  const [scanId, setScanId] = useState(createId);
   /** The whole photo, kept only when no card was found in it, for cropping by hand. */
   const [adjustable, setAdjustable] = useState<Photo | null>(null);
   const [adjusting, setAdjusting] = useState(false);
@@ -175,6 +180,7 @@ export function ScanView() {
     setPickerError("");
     setCameraOpen(false);
     leaveAiReview();
+    setScanId(createId());
     setPhoto(next);
     setAdjustable(next.card ? null : next);
   }
@@ -392,10 +398,12 @@ export function ScanView() {
     return (
       <PhotoReading
         photo={photo}
+        scanId={scanId}
         onRead={reviewReading}
         onAdjust={adjustable ? () => setAdjusting(true) : undefined}
         onRetake={openCamera}
         onPick={showPhoto}
+        onByHand={enterByHand}
         onCancel={leaveReading}
       />
     );
@@ -408,10 +416,11 @@ export function ScanView() {
         <div>
           <h1>Scan</h1>
           <p className="mt-1.5 text-[0.9375rem] text-muted">
-            Free scans read cards, badges and QR codes on this device. AI review, when you use
-            it, sends the card photo to be read.
+            Cards, badges and QR codes are read on this device. Only AI review, when you use it,
+            sends the card photo away.
           </p>
         </div>
+        <ScansLeftChip />
         {quota && quota.limit > 0 && (
           <a
             href="#/settings?tab=ai"
@@ -452,6 +461,8 @@ export function ScanView() {
           </div>
         </div>
       )}
+
+      <NoScansNotice />
 
       <AdaptiveViewfinder />
 
@@ -660,14 +671,7 @@ function AiReviewCard({
 
   if (quota && quota.limit === 0) {
     return (
-      <div className="panel flex flex-wrap items-center justify-between gap-3">
-        <p className="min-w-0 flex-1 text-[0.875rem] text-body">
-          Upgrade to review cards with AI and score fit automatically.
-        </p>
-        <a href="#/plans" className="btn min-h-11 px-4 text-xs">
-          View plans
-        </a>
-      </div>
+      <UpgradeNotice>With a paid plan, AI fills in missed fields and rates how well the lead fits.</UpgradeNotice>
     );
   }
 

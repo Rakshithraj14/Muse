@@ -1,15 +1,20 @@
 import { useEffect, useRef, useState } from "react";
+import { hasContactField } from "../core/lead-fields";
 import { PREPARING, type OcrProgress } from "../core/ocr-progress";
 import { isFullContact, type QrContact } from "../core/qr-contact";
 import type { CardReading } from "../core/read-card";
 import { readPhoto } from "../ocr";
 import type { Photo } from "../photo";
+import { planStore } from "../plan";
 import { readQr } from "../qr";
 import { Icon } from "./Icon";
 import { PhotoPicker } from "./PhotoPicker";
+import { NoScansNotice } from "./ScansLeft";
 
 interface PhotoReadingProps {
   photo: Photo;
+  /** Stays the same while one photo is read again, such as after cropping it, so that it counts once. */
+  scanId: string;
   /**
    * Called with what was printed, what a QR code held, or both. The print is null when the
    * code was enough, or when only the code could be read.
@@ -19,15 +24,18 @@ interface PhotoReadingProps {
   onAdjust?: () => void;
   onRetake: () => void;
   onPick: (photo: Photo) => void;
+  /** Keeps the photo and leaves the fields to the user. Offered when no scans are left. */
+  onByHand: () => void;
   onCancel: () => void;
 }
 
 /** Reads the photo as soon as it is shown. The other buttons appear if that stops or fails. */
 export function PhotoReading(props: PhotoReadingProps) {
-  const { photo, onRead, onAdjust, onRetake, onPick, onCancel } = props;
+  const { photo, scanId, onRead, onAdjust, onRetake, onPick, onByHand, onCancel } = props;
   const [progress, setProgress] = useState<OcrProgress | null>(PREPARING);
   const [error, setError] = useState("");
   const [pickerError, setPickerError] = useState("");
+  const [isOverLimit, setIsOverLimit] = useState(false);
   const reading = useRef<AbortController>(undefined);
 
   useEffect(() => {
@@ -41,6 +49,7 @@ export function PhotoReading(props: PhotoReadingProps) {
     reading.current = controller;
     setError("");
     setPickerError("");
+    setIsOverLimit(false);
     setProgress(PREPARING);
     const code = await readQr(photo.canvas).catch((reason: unknown) => {
       console.warn("Looking for a QR code failed.", reason);
@@ -48,9 +57,23 @@ export function PhotoReading(props: PhotoReadingProps) {
     });
     if (controller.signal.aborted) return;
     if (code && isFullContact(code)) return onRead(null, code);
+    /** What the code holds is still shown, as codes are not counted. */
+    const stopAtLimit = () => {
+      if (code) return onRead(null, code);
+      setProgress(null);
+      setIsOverLimit(true);
+    };
+    const canScan = await planStore.canScan(scanId);
+    if (controller.signal.aborted) return;
+    if (!canScan) return stopAtLimit();
     try {
       const result = await readPhoto(photo, setProgress, controller.signal);
-      if (!controller.signal.aborted) onRead(result, code);
+      if (controller.signal.aborted) return;
+      // A photo without contact details is not counted.
+      const isCounted = !hasContactField(result.fields) || (await planStore.claim(scanId));
+      if (controller.signal.aborted) return;
+      if (isCounted) onRead(result, code);
+      else stopAtLimit();
     } catch (reason) {
       if (controller.signal.aborted) return;
       if (code) return onRead(null, code);
@@ -74,7 +97,7 @@ export function PhotoReading(props: PhotoReadingProps) {
   return (
     <div className="fade space-y-5">
       <div>
-        <h1>{progress ? "Reading the card" : "Read this photo?"}</h1>
+        <h1>{progress ? "Reading the card" : isOverLimit ? "No scans left" : "Read this photo?"}</h1>
         <p className="mt-1.5 text-[0.9375rem] text-muted">
           {photo.card
             ? "The card was found and cropped for you."
@@ -92,6 +115,7 @@ export function PhotoReading(props: PhotoReadingProps) {
           <p className="text-[0.9375rem] leading-relaxed text-text">{error || pickerError}</p>
         </div>
       )}
+      {isOverLimit && <NoScansNotice />}
       {progress ? (
         <div className="stat-hero space-y-4">
           <div className="flex items-end justify-between gap-3">
@@ -121,10 +145,17 @@ export function PhotoReading(props: PhotoReadingProps) {
       ) : (
         <div className="space-y-3">
           <div className="flex gap-3">
-            <button type="button" className="btn btn-primary min-h-14 flex-1" onClick={read}>
-              <Icon name="aperture" className="size-5" strokeWidth={2.2} />
-              Read photo
-            </button>
+            {isOverLimit ? (
+              <button type="button" className="btn min-h-14 flex-1" onClick={onByHand}>
+                <Icon name="pencil" className="size-5" strokeWidth={2} />
+                Type it in myself
+              </button>
+            ) : (
+              <button type="button" className="btn btn-primary min-h-14 flex-1" onClick={read}>
+                <Icon name="aperture" className="size-5" strokeWidth={2.2} />
+                Read photo
+              </button>
+            )}
           </div>
           <div className="flex flex-wrap gap-3">
             <button type="button" className="btn flex-1" onClick={onRetake}>
@@ -138,7 +169,7 @@ export function PhotoReading(props: PhotoReadingProps) {
           </button>
         </div>
       )}
-      {onAdjust && (
+      {onAdjust && !isOverLimit && (
         <button type="button" className="btn btn-quiet w-full" onClick={onAdjust}>
           Adjust crop
         </button>

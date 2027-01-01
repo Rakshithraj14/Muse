@@ -5,6 +5,7 @@ import { Icon, type IconName } from "../components/Icon";
 import { InstallBanner } from "../components/InstallBanner";
 import { LeadForm } from "../components/LeadForm";
 import { LeadScoreSection } from "../components/LeadScoreSection";
+import { LockedAction } from "../components/LockedAction";
 import { PillSelect } from "../components/PillSelect";
 import { SectionTabs } from "../components/SectionTabs";
 import { ShareBar } from "../components/ShareBar";
@@ -26,6 +27,7 @@ import { STATUS_LABELS, STATUS_OPTIONS, STATUSES } from "../core/lead-status";
 import { leadShareText } from "../core/social";
 import { ApiError } from "../core/sync/api-client";
 import { downloadVcard, leadStore, titleOf, useEvents, useLeads } from "../leads";
+import { usePlan } from "../plan";
 import { leadsLink, useRoute } from "../route";
 import { sync, useSyncStatus } from "../sync";
 
@@ -394,6 +396,7 @@ interface EditLeadProps {
 
 function EditLead({ opened, leads, quota, onClose }: EditLeadProps) {
   const events = useEvents();
+  const { hasPaidAccess } = usePlan();
   // It may change or go while the form is open, in another tab or through sync.
   const latest = leads.find(({ id }) => id === opened.id);
   const current = latest ?? opened;
@@ -413,7 +416,10 @@ function EditLead({ opened, leads, quota, onClose }: EditLeadProps) {
     <div className="fade space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="wrap-anywhere">Edit {titleOf(opened)}</h1>
-        {current.email && (
+        {current.email && !hasPaidAccess && (
+          <LockedAction label="Email" title={titleOf(current)} className="btn min-h-11 px-4 text-sm" />
+        )}
+        {current.email && hasPaidAccess && (
           <EmailAction
             draft={{
               to: current.email,
@@ -461,6 +467,7 @@ function LeadCard({ lead, event, quota, onEdit }: LeadCardProps) {
   const title = titleOf(lead);
   const missing = missingContact(lead);
   const links = contactLinks(lead, event?.name);
+  const { hasPaidAccess } = usePlan();
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [statusError, setStatusError] = useState("");
@@ -527,6 +534,7 @@ function LeadCard({ lead, event, quota, onEdit }: LeadCardProps) {
           <ShareBar
             title={title}
             message={leadShareText(lead)}
+            hideWhatsapp={!hasPaidAccess}
             compact
             copyLabel="Copy details"
             ariaLabel={`Share ${title}`}
@@ -573,9 +581,15 @@ function LeadCard({ lead, event, quota, onEdit }: LeadCardProps) {
       )}
 
       <div className="flex gap-2">
-        {links.whatsapp && <ActionTile icon="message" label="WhatsApp" href={links.whatsapp} title={title} />}
+        {links.whatsapp &&
+          (hasPaidAccess ? (
+            <ActionTile icon="message" label="WhatsApp" href={links.whatsapp} title={title} />
+          ) : (
+            <LockedAction label="WhatsApp" title={title} className="action-tile" />
+          ))}
         {links.call && <ActionTile icon="phone" label="Call" href={links.call} title={title} />}
-        {lead.email && (
+        {lead.email && !hasPaidAccess && <LockedAction label="Email" title={title} className="action-tile" />}
+        {lead.email && hasPaidAccess && (
           <EmailAction
             draft={{
               to: lead.email,
@@ -595,7 +609,7 @@ function LeadCard({ lead, event, quota, onEdit }: LeadCardProps) {
           <span className="sr-only"> {title} to phone contacts</span>
         </button>
       </div>
-      {links.call && !links.whatsapp && (
+      {hasPaidAccess && links.call && !links.whatsapp && (
         <p className="text-[0.8125rem] text-muted">Add the country code to message on WhatsApp.</p>
       )}
 
