@@ -25,6 +25,9 @@ const LANGUAGE = "en-IN";
 /** Browsers stop by themselves after a pause. After this many silent rounds, so do we. */
 const MAX_SILENT_ROUNDS = 2;
 
+/** Ends the dictation that is under way anywhere in the app: two at once would share the words. */
+let endCurrent: (() => void) | null = null;
+
 export interface Dictation {
   listening: boolean;
   /** A problem to show, or "". */
@@ -64,6 +67,8 @@ export function useDictation(onNotes: (notes: string) => void): Dictation {
 
   function start(initial: string) {
     cancel();
+    endCurrent?.();
+    endCurrent = cancel;
     setMessage("");
     const { SpeechRecognition, webkitSpeechRecognition } = window as {
       SpeechRecognition?: new () => Recognition;

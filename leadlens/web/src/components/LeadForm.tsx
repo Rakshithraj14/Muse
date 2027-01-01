@@ -1,5 +1,6 @@
 import type { ContactFields, Lead, LeadVoiceNote } from "@leadlens/shared";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { MAX_VOICE_NOTES_PER_LEAD } from "@leadlens/shared/schemas";
+import { useEffect, useState, type FormEvent } from "react";
 import { findDuplicates, type Duplicate } from "../core/duplicates";
 import { sortEvents } from "../core/events";
 import { hasContactField, type LeadFields } from "../core/lead-fields";
@@ -76,9 +77,12 @@ export function LeadForm({
   const [addingEvent, setAddingEvent] = useState(false);
   const [posterDropped, setPosterDropped] = useState(false);
   const events = useEvents();
-  const pendingNote = useRef<LeadVoiceNote | null>(null);
+  const [pendingNotes, setPendingNotes] = useState<LeadVoiceNote[]>([]);
+  /** With the voice note that is written but not added yet. */
+  const filled: LeadFields =
+    pendingNotes.length > 0 ? { ...draft, voiceNotes: [...(draft.voiceNotes ?? []), ...pendingNotes] } : draft;
 
-  useEffect(() => onChange?.(draft), [draft]);
+  useEffect(() => onChange?.(filled), [draft, pendingNotes]);
 
   useEffect(() => {
     if (!aiPatch) return;
@@ -124,6 +128,10 @@ export function LeadForm({
       setError("Fill in at least one contact field before saving.");
       return;
     }
+    if ((filled.voiceNotes?.length ?? 0) > MAX_VOICE_NOTES_PER_LEAD) {
+      setError(`A lead can have ${MAX_VOICE_NOTES_PER_LEAD} voice notes. Delete some first.`);
+      return;
+    }
     const found = findDuplicates(leadStore.list(), draft, editing);
     if (found.length > 0) setDuplicates(found);
     else save(null);
@@ -131,8 +139,7 @@ export function LeadForm({
 
   function save(into: Lead | null) {
     try {
-      const note = pendingNote.current;
-      onSave(note ? { ...draft, voiceNotes: [...(draft.voiceNotes ?? []), note] } : draft, into);
+      onSave(filled, into);
     } catch {
       setError("This lead could not be saved. Browser storage may be full or blocked.");
     }
@@ -189,7 +196,7 @@ export function LeadForm({
         <VoiceNotesPanel
           notes={draft.voiceNotes}
           onChange={(voiceNotes) => change({ voiceNotes })}
-          onPending={(note) => void (pendingNote.current = note)}
+          onPending={setPendingNotes}
         />
       </div>
 
@@ -311,7 +318,7 @@ export function LeadForm({
       {duplicates.length > 0 ? (
         <DuplicateNotice
           duplicates={duplicates}
-          draft={draft}
+          draft={filled}
           editing={Boolean(editing)}
           onCombine={save}
           onKeepBoth={() => save(null)}

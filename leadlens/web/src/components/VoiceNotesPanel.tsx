@@ -1,7 +1,7 @@
 import type { LeadVoiceNote } from "@leadlens/shared";
 import { MAX_VOICE_NOTES_PER_LEAD } from "@leadlens/shared/schemas";
 import { useEffect, useId, useRef, useState } from "react";
-import { newVoiceNote } from "../core/lead-fields";
+import { newVoiceNotes } from "../core/lead-fields";
 import { useDictation } from "../speech";
 import { Icon } from "./Icon";
 
@@ -20,14 +20,16 @@ interface VoiceNotesPanelProps {
   /** Compact inline mode used on lead cards to add/view quickly. */
   compact?: boolean;
   /** Told about a note that is written but not added yet, so that saving the form keeps it. */
-  onPending?: (note: LeadVoiceNote | null) => void;
+  onPending?: (notes: LeadVoiceNote[]) => void;
+  /** False while the parent hides it. Nobody would notice that it still listens. */
+  open?: boolean;
 }
 
 /**
  * Multiple timestamped voice notes per lead. Each note is stored as text (no audio kept)
  * and feeds context directly into follow-up email and WhatsApp drafts.
  */
-export function VoiceNotesPanel({ notes, onChange, compact = false, onPending }: VoiceNotesPanelProps) {
+export function VoiceNotesPanel({ notes, onChange, compact = false, onPending, open = true }: VoiceNotesPanelProps) {
   const id = useId();
   const list = notes ?? [];
   const [draftText, setDraftText] = useState("");
@@ -45,24 +47,28 @@ export function VoiceNotesPanel({ notes, onChange, compact = false, onPending }:
     }
   }, [listening, draftText]);
 
-  useEffect(() => onPending?.(newVoiceNote(draftText, label)), [draftText, label]);
+  useEffect(() => onPending?.(newVoiceNotes(draftText, label)), [draftText, label]);
+
+  useEffect(() => {
+    if (!open) stop();
+  }, [open]);
 
   const atLimit = list.length >= MAX_VOICE_NOTES_PER_LEAD;
 
   function addNote() {
     // Ends at once: words that arrive later would fill the emptied field again.
     cancel();
-    const nextNote = newVoiceNote(draftText, label);
-    if (!nextNote) {
+    const added = newVoiceNotes(draftText, label);
+    if (added.length === 0) {
       setError("Speak or type a voice note before adding it.");
       return;
     }
-    if (atLimit) {
+    if (list.length + added.length > MAX_VOICE_NOTES_PER_LEAD) {
       setError(`Limit reached (${MAX_VOICE_NOTES_PER_LEAD} voice notes per lead). Delete one first.`);
       return;
     }
     try {
-      onChange([...list, nextNote]);
+      onChange([...list, ...added]);
       setDraftText("");
       setLabel("");
       setError("");
@@ -161,7 +167,6 @@ export function VoiceNotesPanel({ notes, onChange, compact = false, onPending }:
           ref={textRef}
           id={id}
           rows={2}
-          maxLength={2000}
           disabled={atLimit}
           placeholder="Tap the mic or type a separate voice note..."
           className="block w-full resize-none bg-transparent px-1.5 text-[0.9rem] font-medium text-text outline-none placeholder:font-normal placeholder:text-muted/80 disabled:opacity-50"

@@ -8,6 +8,7 @@ import type {
   WorkspaceLink,
   WorkspaceMember,
 } from "@leadlens/shared";
+import { MAX_VOICE_NOTES_PER_LEAD } from "@leadlens/shared/schemas";
 import type { WorkspaceMergeInput } from "@leadlens/shared/schemas";
 import { planAt, teamRuns } from "../billing/entitlement";
 import { HttpError } from "../http";
@@ -702,6 +703,16 @@ export async function unshareLead(
   ]);
 }
 
+/** The voice notes of the leads in ?12, each once, oldest first. Above the limit, the newest stay. */
+const JOINED_VOICE_NOTES = `SELECT CASE WHEN COUNT(*) > 0 THEN json_group_array(json(note)) END FROM (
+  SELECT note, time FROM (
+    SELECT n.value AS note, json_extract(n.value, '$.createdAt') AS time
+    FROM json_each(?12) j
+    JOIN leads l ON l.user_id = json_extract(j.value, '$.scannedBy') AND l.id = json_extract(j.value, '$.id')
+    JOIN json_each(CASE WHEN json_valid(l.voice_notes) THEN l.voice_notes ELSE '[]' END) n
+    GROUP BY json_extract(n.value, '$.id') ORDER BY time DESC LIMIT ${MAX_VOICE_NOTES_PER_LEAD})
+  ORDER BY time)`;
+
 /**
  * Puts the given fields on one lead of the pool and takes its duplicates out of it. All or
  * nothing: if any of the leads changed since the user saw them, nothing happens.
@@ -748,13 +759,15 @@ export async function mergeLeads(
     db
       .prepare(
         `UPDATE leads SET version = ${nextVersion("leads")}, updated_at = MAX(updated_at, ?4),
-           name = ?5, phone = ?6, email = ?7, company = ?8, website = ?9, notes = ?10, status = ?11
+           name = ?5, phone = ?6, email = ?7, company = ?8, website = ?9, notes = ?10, status = ?11,
+           voice_notes = (${JOINED_VOICE_NOTES})
          WHERE user_id = ?1 AND id = ?2 AND ${isMerged}
          RETURNING id`,
       )
       .bind(
         keep.scannedBy, keep.id, mergeId, now,
         fields.name, fields.phone, fields.email, fields.company, fields.website, fields.notes, fields.status,
+        JSON.stringify(all),
       ),
     ...duplicates.flatMap(({ scannedBy, id }) => [
       db

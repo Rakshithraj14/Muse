@@ -1,4 +1,5 @@
 import type { CompanyProfile, Lead, LeadEvent, LeadStatus, ScanQuota } from "@leadlens/shared";
+import { mergeVoiceNotes } from "@leadlens/shared/schemas";
 import { useEffect, useRef, useState } from "react";
 import { EmailAction } from "../components/EmailAction";
 import { FollowUpComposerSheet } from "../components/FollowUpComposerSheet";
@@ -545,6 +546,10 @@ function EditLead({ opened, leads, quota, onClose }: EditLeadProps) {
 
   function save(fields: LeadFields, into: Lead | null) {
     const edits = changedFields(opened, fields);
+    // The lead may have got other voice notes since the form was opened.
+    if ("voiceNotes" in edits && latest) {
+      edits.voiceNotes = mergeVoiceNotes(opened.voiceNotes, edits.voiceNotes, latest.voiceNotes);
+    }
     const next = { ...(latest ?? opened), ...edits, thumbnail };
     const combined = into && leadStore.combine(into.id, next, opened.id);
     if (!combined && latest) leadStore.update(opened.id, edits);
@@ -639,6 +644,7 @@ function LeadCard({ lead, event, quota, onEdit }: LeadCardProps) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
+  const [voiceUsed, setVoiceUsed] = useState(false);
   const [composerOpen, setComposerOpen] = useState(false);
   const [statusError, setStatusError] = useState("");
   const favorite = isFavorite(lead);
@@ -835,10 +841,12 @@ function LeadCard({ lead, event, quota, onEdit }: LeadCardProps) {
         </p>
       )}
 
-      {voiceOpen && (
-        <div className="fade rounded-[18px] border border-hairline bg-input p-3.5">
+      {/* Stays there once opened, so that closing it does not lose what was written. */}
+      {voiceUsed && (
+        <div hidden={!voiceOpen} className="fade rounded-[18px] border border-hairline bg-input p-3.5">
           <VoiceNotesPanel
             compact
+            open={voiceOpen}
             notes={lead.voiceNotes}
             onChange={(voiceNotes) => {
               leadStore.update(lead.id, { voiceNotes });
@@ -913,7 +921,10 @@ function LeadCard({ lead, event, quota, onEdit }: LeadCardProps) {
             aria-label={voiceCount > 0 ? `Voice notes (${voiceCount}) for ${title}` : `Add voice note for ${title}`}
             aria-expanded={voiceOpen}
             title="Voice notes"
-            onClick={() => setVoiceOpen((open) => !open)}
+            onClick={() => {
+              setVoiceUsed(true);
+              setVoiceOpen((open) => !open);
+            }}
           >
             <Icon name="mic" className="size-4.5" strokeWidth={2} />
             {voiceCount > 0 && (

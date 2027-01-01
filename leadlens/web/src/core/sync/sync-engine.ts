@@ -1,5 +1,5 @@
 import type { Lead, LeadEvent, LeadVoiceNote } from "@leadlens/shared";
-import { joinVoiceNotes } from "@leadlens/shared/schemas";
+import { mergeVoiceNotes } from "@leadlens/shared/schemas";
 import type { EventStore } from "../events";
 import type { LeadStore } from "../lead-store";
 import { createId, type LocalList } from "../local-list";
@@ -147,9 +147,11 @@ export class SyncEngine {
     this.#restoreLost(leads);
 
     // Events come first, because the API refuses a lead in an event it does not know.
+    await this.#catchUp(events);
     await this.#pushSaves(events);
     await this.#pull(events);
     this.#leaveMissingEvents();
+    await this.#catchUp(leads);
     await this.#pushSaves(leads);
     await this.#pushRemovals(leads);
     // After the leads were taken out of them.
@@ -414,6 +416,23 @@ export class SyncEngine {
     }
   }
 
+  /**
+   * An earlier version of the app did not know every field, so it confirmed records without them.
+   * Before anything is sent, they are fetched once more: an edit would overwrite them unseen.
+   */
+  async #catchUp(table: Table): Promise<void> {
+    const isPartial = (copy: BaseRecord) => table.keys.some((key) => !(key in copy.fields));
+    if (!Object.values(this.#data.base[table.name]).some(isPartial)) return;
+    this.#change((data) => void (data.cursors[table.name] = null));
+    await this.#pull(table);
+    // What the API no longer lists has nothing to catch up with.
+    this.#change((data) => {
+      for (const copy of Object.values(data.base[table.name])) {
+        if (isPartial(copy)) copy.fields = fieldsOf(copy.fields, table.keys);
+      }
+    });
+  }
+
   #applyPage(table: Table, records: SyncedRecord[], cursor: string | null): void {
     const { name } = table;
     const data = this.#data;
@@ -422,12 +441,21 @@ export class SyncEngine {
     const base: Record<string, BaseRecord> = {};
     const put = new Map<string, BaseRecord>();
     const gone: string[] = [];
+    /** Fields that an earlier version of the app left out. */
+    const found = new Map<string, Fields>();
 
     for (const record of records) {
       const { id } = record;
       const known = data.base[name][id];
       // Often the echo of what this device has just sent.
-      if (known && record.version <= known.version) continue;
+      if (known && record.version <= known.version) {
+        const missing = table.keys.filter((key) => !(key in known.fields));
+        if (missing.length === 0) continue;
+        const { fields } = baseOf(table, record);
+        base[id] = { ...known, fields: { ...known.fields, ...pick(fields, missing) } };
+        found.set(id, pick(fields, missing));
+        continue;
+      }
       const item = local.get(id);
       if (item && (!known || this.#isChanged(table, item, known))) {
         // Unsent changes. Sending them lets the API decide which copy is the later one.
@@ -446,6 +474,19 @@ export class SyncEngine {
     }
 
     if (gone.length > 0) this.#dropLocally(table, gone);
+    if (found.size > 0) {
+      this.#apply(table, (items) =>
+        items.map((item) => {
+          const fields = found.get(item.id);
+          if (!fields) return item;
+          const now = item as unknown as Fields;
+          // What the user has set here since then stays, and is sent as an edit.
+          const blank = Object.keys(fields).filter((key) => sameValue(valueOf(now, key), valueOf({}, key)));
+          const notes = "voiceNotes" in fields && { voiceNotes: mergeNotes(undefined, now, fields) };
+          return { ...item, ...pick(fields, blank), ...notes };
+        }),
+      );
+    }
     if (put.size > 0) {
       this.#apply(table, (items) => {
         const updated = items.map((item) => {
@@ -597,13 +638,10 @@ function sameValue(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-/** Their notes and mine, without those that either side has deleted since the common copy. */
+/** The records of the sync know their fields only as plain JSON. */
 function mergeNotes(base: Fields | undefined, mine: Fields, theirs: Fields): Fields[string] {
-  const notesOf = (fields: Fields | undefined) => (fields?.voiceNotes ?? []) as unknown as LeadVoiceNote[];
-  const idsOf = (fields: Fields | undefined) => new Set(notesOf(fields).map(({ id }) => id));
-  const [before, here, there] = [idsOf(base), idsOf(mine), idsOf(theirs)];
-  const isKept = ({ id }: LeadVoiceNote) => !before.has(id) || (here.has(id) && there.has(id));
-  return joinVoiceNotes(notesOf(theirs).filter(isKept), notesOf(mine).filter(isKept)) as unknown as Fields[string];
+  const notesOf = (fields: Fields | undefined) => fields?.voiceNotes as unknown as LeadVoiceNote[] | null | undefined;
+  return mergeVoiceNotes(notesOf(base), notesOf(mine), notesOf(theirs)) as unknown as Fields[string];
 }
 
 /** Very old records may lack a field. */

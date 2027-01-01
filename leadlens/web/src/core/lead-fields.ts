@@ -30,10 +30,23 @@ export const EMPTY_FIELDS: LeadFields = {
   archivedAt: null,
 };
 
-/** A new note with the text as spoken or typed, or null if there is none. */
-export function newVoiceNote(text: string, label = ""): LeadVoiceNote | null {
-  const note = { id: createId(), text, label, createdAt: new Date().toISOString() };
-  return normalizeVoiceNotes([note])?.[0] ?? null;
+const MAX_NOTE_LENGTH = 2000;
+
+/** The text as new notes: none if it is empty, several if it is too long for one. */
+export function newVoiceNotes(text: string, label = ""): LeadVoiceNote[] {
+  const parts: string[] = [];
+  let rest = text.trim();
+  while (rest.length > MAX_NOTE_LENGTH) {
+    const space = rest.lastIndexOf(" ", MAX_NOTE_LENGTH);
+    const end = space > 0 ? space : MAX_NOTE_LENGTH;
+    parts.push(rest.slice(0, end));
+    rest = rest.slice(end).trim();
+  }
+  if (rest) parts.push(rest);
+  const now = Date.now();
+  // One millisecond apart, as notes are sorted by time.
+  const notes = parts.map((part, i) => ({ id: createId(), text: part, label, createdAt: new Date(now + i).toISOString() }));
+  return normalizeVoiceNotes(notes) ?? [];
 }
 
 /** Normalizes a voice note list, dropping invalid/blank entries and trimming text/labels. */
@@ -51,7 +64,7 @@ export function normalizeVoiceNotes(raw: readonly LeadVoiceNote[] | null | undef
         : new Date().toISOString();
     cleaned.push({
       id: note.id,
-      text: text.slice(0, 2000),
+      text: text.slice(0, MAX_NOTE_LENGTH),
       ...(label ? { label } : {}),
       createdAt,
     });

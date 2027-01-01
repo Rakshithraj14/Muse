@@ -187,6 +187,29 @@ describe("two devices of one user", () => {
     }
   });
 
+  it("fetch voice notes that an earlier version of the app skipped, before sending one", async () => {
+    const phone = await device();
+    const laptop = await device();
+    const { id } = phone.leads.add(asha);
+    phone.leads.addVoiceNote(id, { text: "From phone" });
+    await phone.sync();
+    await laptop.sync();
+    // As the earlier version left it: the newest version confirmed, but without the field.
+    laptop.state.change((data) => void delete (data.base.leads[id]!.fields as any).voiceNotes);
+    laptop.leads.applySynced((items) => items.map(({ voiceNotes: _, ...lead }) => lead));
+    expect(laptop.lead(id)!.voiceNotes ?? null).toBeNull();
+    tick();
+    laptop.leads.addVoiceNote(id, { text: "From laptop" });
+    await laptop.sync();
+    await phone.sync();
+    for (const { lead } of [phone, laptop]) {
+      expect(lead(id)!.voiceNotes!.map(({ text }) => text)).toEqual(["From phone", "From laptop"]);
+    }
+    requests = [];
+    await laptop.sync();
+    expect(requests).toEqual(["GET /events", "GET /leads"]);
+  });
+
   it("sync a lead with as many and as long voice notes as the form allows", async () => {
     const phone = await device();
     const laptop = await device();

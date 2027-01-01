@@ -1,4 +1,5 @@
 import type { Lead } from "@leadlens/shared";
+import { voiceNotesForMessage } from "@leadlens/shared/messages";
 import { useEffect, useRef } from "react";
 import { combineLead, type Duplicate } from "../core/duplicates";
 import { CONTACT_KEYS, type LeadFields } from "../core/lead-fields";
@@ -93,12 +94,15 @@ function Changes({ lead, draft }: { lead: Lead; draft: LeadFields }) {
   const events = useEvents();
   const next = combineLead(lead, draft);
   const eventName = (id: string | null) => events.find((event) => event.id === id)?.name ?? "";
+  const savedNotes = new Set(lead.voiceNotes?.map(({ id }) => id));
+  const newNotes = next.voiceNotes?.filter(({ id }) => !savedNotes.has(id));
   const changes = [
     ...CONTACT_KEYS.map((key) => ({ label: LABELS[key], from: lead[key], to: next[key] })),
     { label: "Status", from: STATUS_LABELS[lead.status], to: STATUS_LABELS[next.status] },
     { label: "Event", from: eventName(lead.eventId), to: eventName(next.eventId) },
     // Notes are only ever added to.
     { label: "Notes", from: "", to: next.notes === lead.notes ? "" : draft.notes.trim() },
+    { label: "Voice notes", from: "", to: voiceNotesForMessage(newNotes) },
   ].filter(({ from, to }) => to && from !== to);
 
   if (changes.length === 0) {

@@ -312,6 +312,24 @@ describe("merging duplicates", () => {
     expect((await rep.send("GET", `/leads/${idOf(1)}`)).body).toMatchObject({ workspaceId: null, notes: "Wants samples" });
   });
 
+  it("keeps the voice notes of all merged leads, each once, also if some are unreadable", async () => {
+    const note = (n: number, hour: number) => ({ id: idOf(n), text: `Note ${n}`, createdAt: `2026-12-01T0${hour}:00:00.000Z` });
+    const set = (notes: unknown, userId: string, id: string) =>
+      api.db.sqlite.prepare("UPDATE leads SET voice_notes = ? WHERE user_id = ? AND id = ?")
+        .run(typeof notes === "string" ? notes : JSON.stringify(notes), userId, id);
+    set([note(1, 1), note(3, 3)], mine.scannedBy, mine.id);
+    set([note(2, 2), note(3, 3)], theirs.scannedBy, theirs.id);
+    expect((await merge(mine, [theirs])).status).toBe(200);
+    const kept = (await owner.send("GET", `/leads/${mine.id}`)).body;
+    expect(kept.voiceNotes).toEqual([note(1, 1), note(2, 2), note(3, 3)]);
+
+    const third = await share(rep, idOf(7));
+    set("{broken", rep.id, idOf(7));
+    const current = (await pool()).find(({ id }: any) => id === mine.id);
+    expect((await merge(current, [third])).status).toBe(200);
+    expect((await owner.send("GET", `/leads/${mine.id}`)).body.voiceNotes).toHaveLength(3);
+  });
+
   it("changes nothing if one of the leads was edited, removed or already merged", async () => {
     await rep.send("PATCH", `/leads/${idOf(1)}`, { version: theirs.version, updatedAt: new Date().toISOString(), name: "New" });
     const stale = await merge(mine, [theirs]);

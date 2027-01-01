@@ -83,6 +83,19 @@ export function joinVoiceNotes(
   return joined.length > 0 ? joined.slice(-MAX_VOICE_NOTES_PER_LEAD) : null;
 }
 
+type VoiceNotes = readonly LeadVoiceNote[] | null | undefined;
+
+/** Joins two lists that were changed apart, without the notes either side deleted since `base`. */
+export function mergeVoiceNotes(base: VoiceNotes, mine: VoiceNotes, theirs: VoiceNotes): LeadVoiceNote[] | null {
+  const [before, here, there] = [base, mine, theirs].map((list) => new Set((list ?? []).map(({ id }) => id))) as [
+    Set<string>,
+    Set<string>,
+    Set<string>,
+  ];
+  const isKept = ({ id }: LeadVoiceNote) => !before.has(id) || (here.has(id) && there.has(id));
+  return joinVoiceNotes(theirs?.filter(isKept), mine?.filter(isKept));
+}
+
 /**
  * Unknown keys are refused rather than ignored, so nothing a device sends is lost silently.
  * That includes `thumbnail` and `poster`: images do not belong in these requests.
