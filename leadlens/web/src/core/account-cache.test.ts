@@ -79,8 +79,8 @@ const analytics: AnalyticsSummary = {
 };
 
 const plans: PlanInfo[] = [
-  { id: "free", name: "Free", scansPerMonth: 0, pricePaise: null },
-  { id: "pro", name: "Pro", scansPerMonth: 200, pricePaise: 49900 },
+  { id: "free", name: "Free", scansPerMonth: 0, ocrScansPerMonth: 10, pricePaise: null },
+  { id: "pro", name: "Pro", scansPerMonth: 200, ocrScansPerMonth: null, pricePaise: 49900 },
 ];
 
 beforeEach(() => {

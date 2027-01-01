@@ -21,6 +21,7 @@ describe("analytics and quota endpoints", () => {
     const api = createApi();
     const user = await api.signIn("asha");
     const other = await api.signIn("bob");
+    api.db.sqlite.exec("UPDATE users SET plan = 'pro'");
     const now = new Date().toISOString();
 
     const eventId = idOf(70);

@@ -17,9 +17,9 @@ import { sync, useSyncStatus } from "../sync";
 import { Icon } from "./Icon";
 
 const FALLBACK_PLANS: PlanInfo[] = [
-  { id: "free", name: "Free", scansPerMonth: 0, pricePaise: null },
-  { id: "pro", name: "Pro", scansPerMonth: 200, pricePaise: null },
-  { id: "team", name: "Team", scansPerMonth: 1000, pricePaise: null },
+  { id: "free", name: "Free", scansPerMonth: 0, ocrScansPerMonth: 10, pricePaise: null },
+  { id: "pro", name: "Pro", scansPerMonth: 200, ocrScansPerMonth: null, pricePaise: null },
+  { id: "team", name: "Team", scansPerMonth: 1000, ocrScansPerMonth: null, pricePaise: null },
 ];
 
 const PLAN_FEATURES: Record<PlanInfo["id"], string[]> = {

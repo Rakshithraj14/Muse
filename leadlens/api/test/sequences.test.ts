@@ -12,6 +12,7 @@ describe("follow-up sequences and mail service", () => {
     setMailProviderFactory(() => mock);
     const api = createApi();
     const user = await api.signIn("asha");
+    api.db.sqlite.exec("UPDATE users SET plan = 'pro'");
 
     await user.send("PUT", "/company-profile", {
       company: "LeadLens Studio",
@@ -67,6 +68,7 @@ describe("follow-up sequences and mail service", () => {
     setMailProviderFactory(() => mock);
     const api = createApi();
     const user = await api.signIn("ravi");
+    api.db.sqlite.exec("UPDATE users SET plan = 'pro'");
     const leadId = idOf(12);
     await user.send("POST", "/leads", leadInput(leadId));
 
@@ -93,6 +95,7 @@ describe("follow-up sequences and mail service", () => {
   it("refuses leads without email and rejects duplicate active sequences even concurrently", async () => {
     const api = createApi();
     const user = await api.signIn("nina");
+    api.db.sqlite.exec("UPDATE users SET plan = 'pro'");
     const noEmailId = idOf(13);
     const leadId = idOf(14);
     await user.send("POST", "/leads", leadInput(noEmailId, { email: "" }));
@@ -116,6 +119,7 @@ describe("follow-up sequences and mail service", () => {
   it("returns 503 when mail provider is not configured, and recovers after provider outage", async () => {
     const api = createApi();
     const user = await api.signIn("sam");
+    api.db.sqlite.exec("UPDATE users SET plan = 'pro'");
     const leadId = idOf(15);
     await user.send("POST", "/leads", leadInput(leadId));
     const seq = (await user.send("POST", `/leads/${leadId}/sequence`)).body.sequence;
@@ -146,6 +150,7 @@ describe("follow-up sequences and mail service", () => {
     setMailProviderFactory(() => mock);
     const api = createApi();
     const user = await api.signIn("tara");
+    api.db.sqlite.exec("UPDATE users SET plan = 'pro'");
     const leadId = idOf(16);
     await user.send("POST", "/leads", leadInput(leadId));
     const seq = (await user.send("POST", `/leads/${leadId}/sequence`)).body.sequence;
@@ -162,6 +167,7 @@ describe("follow-up sequences and mail service", () => {
     const api = createApi();
     const alice = await api.signIn("alice");
     const bob = await api.signIn("bob");
+    api.db.sqlite.exec("UPDATE users SET plan = 'pro'");
     const leadId = idOf(17);
     await alice.send("POST", "/leads", leadInput(leadId));
     const seq = (await alice.send("POST", `/leads/${leadId}/sequence`)).body.sequence;

@@ -1,5 +1,5 @@
 import type { LeadScore, ScanQuota } from "@leadlens/shared";
-import { planAt } from "../billing/entitlement";
+import { planAt, startOfNextMonth } from "../billing/entitlement";
 import type { CardReading } from "./answer";
 
 export interface StoredLeadScore {
@@ -105,8 +105,4 @@ export async function getScanQuota(db: D1Database, userId: string): Promise<Scan
     .bind(userId, startedAt.slice(0, 7), startedAt, oldest)
     .first<{ used: number; quota: number }>();
   return { used: row?.used ?? 0, limit: row?.quota ?? 0, resetsAt: startOfNextMonth(now) };
-}
-
-function startOfNextMonth(now: Date): string {
-  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1)).toISOString();
 }

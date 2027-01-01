@@ -165,6 +165,9 @@ export const scanSchema = z.strictObject({
     .refine(({ mimeType, data }) => data.startsWith(IMAGE_STARTS[mimeType]), "Not an image of this type"),
 });
 
+/** A photo that was read on the device. Made once per photo, so that sending it again counts once. */
+export const ocrScanSchema = z.strictObject({ id: idSchema });
+
 export const slugSchema = z
   .string()
   .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "Use lowercase letters, digits and single hyphens")
