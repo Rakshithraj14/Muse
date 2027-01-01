@@ -51,23 +51,21 @@ export function eventCsvFileName(eventId: string | null, eventName: string): str
 export function leadsToCsv(leads: readonly Lead[], events: readonly LeadEvent[]): string {
   const eventNames = new Map(events.map(({ id, name }) => [id, name]));
   const rows = leads.map((lead) => {
-    const voiceContext = formatVoiceNotesContext(lead.voiceNotes, 1000);
-    const notesCell = [lead.notes, voiceContext ? `Voice notes: ${voiceContext}` : ""]
-      .filter(Boolean)
-      .join("\n");
     return [
       lead.name,
       lead.phone,
       lead.email,
       lead.company,
       lead.website,
-      notesCell,
+      lead.notes,
       STATUS_LABELS[lead.status],
       eventNames.get(lead.eventId ?? "") ?? "",
       lead.createdAt,
+      // In a column of their own, as an import would add them to the notes again.
+      formatVoiceNotesContext(lead.voiceNotes, Infinity),
     ];
   });
-  return toCsv([HEADER, ...rows]);
+  return toCsv([[...HEADER, "Voice notes"], ...rows]);
 }
 
 /** Leads of a team, with who scanned them. Events and people come by name, as they belong to teammates. */

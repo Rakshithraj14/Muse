@@ -6,7 +6,7 @@ const events: LeadEvent[] = [
   { id: "e1", name: "Textile Expo, Surat", date: "2026-12-31", location: "", createdAt: "", updatedAt: "" },
 ];
 
-const HEADER = "Name,Phone,Email,Company,Website,Notes,Status,Event,Created\r\n";
+const HEADER = "Name,Phone,Email,Company,Website,Notes,Status,Event,Created,Voice notes\r\n";
 
 const lead: Lead = {
   id: "1",
@@ -31,7 +31,7 @@ describe("leadsToCsv", () => {
 
   it("writes one row per lead and leaves phone numbers unchanged", () => {
     expect(leadsToCsv([lead], events)).toBe(
-      `${HEADER}Priya Sharma,+91 98450 12345,priya@zenith.in,Zenith,zenith.in,,Followed up,"Textile Expo, Surat",2026-12-31T09:00:00.000Z\r\n`,
+      `${HEADER}Priya Sharma,+91 98450 12345,priya@zenith.in,Zenith,zenith.in,,Followed up,"Textile Expo, Surat",2026-12-31T09:00:00.000Z,\r\n`,
     );
   });
 
