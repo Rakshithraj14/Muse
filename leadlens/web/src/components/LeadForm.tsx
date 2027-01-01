@@ -128,16 +128,17 @@ export function LeadForm({
       setError("Fill in at least one contact field before saving.");
       return;
     }
-    if ((filled.voiceNotes?.length ?? 0) > MAX_VOICE_NOTES_PER_LEAD) {
-      setError(`A lead can have ${MAX_VOICE_NOTES_PER_LEAD} voice notes. Delete some first.`);
-      return;
-    }
     const found = findDuplicates(leadStore.list(), draft, editing);
     if (found.length > 0) setDuplicates(found);
     else save(null);
   }
 
   function save(into: Lead | null) {
+    if ((filled.voiceNotes?.length ?? 0) > MAX_VOICE_NOTES_PER_LEAD) {
+      setDuplicates([]);
+      setError(`A lead can have ${MAX_VOICE_NOTES_PER_LEAD} voice notes. Delete some first.`);
+      return;
+    }
     try {
       onSave(filled, into);
     } catch {

@@ -1,3 +1,5 @@
+import type { LeadVoiceNote } from "@leadlens/shared";
+import { joinVoiceNotes } from "@leadlens/shared/schemas";
 import { useState } from "react";
 import { CONTACT_KEYS } from "../../core/lead-fields";
 import { STATUS_LABELS } from "../../core/lead-status";
@@ -70,6 +72,9 @@ function MergeForm({ group, memberIds }: { group: DuplicateGroup; memberIds: rea
   // A picked value goes when its lead is left out.
   const valueOf = (key: ContactKey) => choices[key].find((value) => value === picked[key]) ?? proposal[key];
   const fields = { ...proposal, ...Object.fromEntries(CONTACT_KEYS.map((key) => [key, valueOf(key)])) };
+  // The API joins them. They go to who scanned the kept lead, so the owner should see them first.
+  const joined = included.reduce<LeadVoiceNote[] | null>((all, lead) => joinVoiceNotes(all, lead.voiceNotes), null);
+  const voiceNotes = joined?.map(({ label, text }) => (label ? `${label}: ${text}` : text)).join("\n");
   const otherPeople = [...new Set(others.filter(({ scannedBy }) => scannedBy !== keep.scannedBy).map((lead) => lead.scannedByName))];
 
   function merge() {
@@ -180,6 +185,7 @@ function MergeForm({ group, memberIds }: { group: DuplicateGroup; memberIds: rea
           )}
           <Line label="Status">{STATUS_LABELS[fields.status]}</Line>
           {fields.notes && <Line label="Notes">{fields.notes}</Line>}
+          {voiceNotes && <Line label="Voice notes">{voiceNotes}</Line>}
         </div>
       </div>
 
