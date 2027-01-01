@@ -135,7 +135,7 @@ export function AnalyticsView() {
             <p className="text-right text-[0.8125rem] font-semibold text-stat-hero-muted tabular-nums">
               {stats.byRating.hot} hot · {stats.byRating.warm} warm
               <br />
-              {stats.byStatus["follow-up"]} follow-up
+              {stats.openFollowUps} follow-up
             </p>
           </div>
         </a>

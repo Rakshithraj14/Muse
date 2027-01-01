@@ -73,6 +73,7 @@ const analytics: AnalyticsSummary = {
   byStatus: { "follow-up": 4, contacted: 3, connected: 3 },
   byRating: { hot: 2, warm: 3, cold: 1, unrated: 4 },
   opportunities: 5,
+  openFollowUps: 3,
   remindersDue: { overdue: 1, today: 2, upcoming: 3, completed: 4 },
   byEvent: [],
   aiScansThisMonth: 5,

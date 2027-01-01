@@ -26,6 +26,7 @@ export function computeLocalAnalytics(
     unrated: 0,
   };
   let opportunities = 0;
+  let openFollowUps = 0;
   let leadsLast7Days = 0;
   let leadsLast30Days = 0;
   let withPhone = 0;
@@ -55,6 +56,7 @@ export function computeLocalAnalytics(
       else if (lead.scoreRating === "cold") byRating.cold++;
       else byRating.unrated++;
 
+      if (lead.status === "follow-up") openFollowUps++;
       if (lead.status === "follow-up" || lead.scoreRating === "hot" || lead.scoreRating === "warm") {
         opportunities++;
       }
@@ -128,6 +130,7 @@ export function computeLocalAnalytics(
     byStatus,
     byRating,
     opportunities,
+    openFollowUps,
     remindersDue: {
       overdue: reminderLists.counts.overdue,
       today: reminderLists.counts.today,

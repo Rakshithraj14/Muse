@@ -67,7 +67,8 @@ export async function computeAnalytics(
              SUM(CASE WHEN score_rating = 'warm' THEN 1 ELSE 0 END) AS warm,
              SUM(CASE WHEN score_rating = 'cold' THEN 1 ELSE 0 END) AS cold,
              SUM(CASE WHEN score_rating IS NULL THEN 1 ELSE 0 END) AS unrated,
-             SUM(CASE WHEN status = 'follow-up' OR score_rating IN ('hot', 'warm') THEN 1 ELSE 0 END) AS opportunities
+             SUM(CASE WHEN status = 'follow-up' OR score_rating IN ('hot', 'warm') THEN 1 ELSE 0 END) AS opportunities,
+             SUM(CASE WHEN status = 'follow-up' THEN 1 ELSE 0 END) AS follow_ups
            FROM leads
            WHERE user_id = ?1 AND deleted_at IS NULL AND archived_at IS NULL`,
         )
@@ -78,6 +79,7 @@ export async function computeAnalytics(
           cold: number | null;
           unrated: number | null;
           opportunities: number | null;
+          follow_ups: number | null;
         }>(),
       db
         .prepare(
@@ -196,6 +198,7 @@ export async function computeAnalytics(
     byStatus,
     byRating,
     opportunities: ratingRow?.opportunities ?? 0,
+    openFollowUps: ratingRow?.follow_ups ?? 0,
     remindersDue: {
       overdue: (reminderRow?.overdue ?? 0) + (leadFollowUpRow?.overdue ?? 0),
       today: (reminderRow?.due_today ?? 0) + (leadFollowUpRow?.due_today ?? 0),

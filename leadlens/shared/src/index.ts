@@ -494,6 +494,8 @@ export interface AnalyticsSummary {
   };
   /** Active (non-archived) leads that are hot, warm, or marked follow-up. */
   opportunities: number;
+  /** Active leads marked follow-up, the part of the opportunities that `byRating` does not show. */
+  openFollowUps: number;
   remindersDue: {
     overdue: number;
     today: number;
