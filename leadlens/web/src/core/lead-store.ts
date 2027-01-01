@@ -96,6 +96,47 @@ export class LeadStore extends LocalList<Lead> {
     return this.list().find((lead) => lead.id === id) ?? null;
   }
 
+  /**
+   * Atomically imports new leads and updates matched duplicates in a single storage write.
+   * Returns the created and updated leads (newest first among additions). Throws if storage
+   * refuses the write, leaving existing leads untouched.
+   */
+  bulkImport(batch: {
+    additions: readonly LeadFields[];
+    updates: ReadonlyArray<{ id: string; fields: Partial<LeadFields> }>;
+  }): { created: Lead[]; updated: Lead[] } {
+    const now = new Date().toISOString();
+    const updateMap = new Map<string, Partial<LeadFields>>();
+    for (const item of batch.updates) {
+      updateMap.set(item.id, item.fields);
+    }
+
+    const updated: Lead[] = [];
+    const existing = this.list().map((lead) => {
+      const edits = updateMap.get(lead.id);
+      if (!edits) return lead;
+      const merged = mergeLead(lead, edits, now);
+      updated.push(merged);
+      return merged;
+    });
+
+    const created: Lead[] = batch.additions.map((fields) => ({
+      ...cleanFields(fields),
+      id: createId(),
+      createdAt: now,
+      updatedAt: now,
+      workspaceId: null,
+      scannedBy: null,
+    }));
+
+    if (created.length === 0 && updated.length === 0) {
+      return { created, updated };
+    }
+
+    this.write([...created, ...existing]);
+    return { created, updated };
+  }
+
   /** Takes every lead out of an event, for when the event is deleted. */
   leaveEvent(eventId: string): void {
     if (!this.list().some((lead) => lead.eventId === eventId)) return;
