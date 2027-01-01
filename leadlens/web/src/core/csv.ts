@@ -1,4 +1,5 @@
 import type { Lead, LeadEvent, WorkspaceLead } from "@leadlens/shared";
+import { formatVoiceNotesContext } from "@leadlens/shared/messages";
 import { STATUS_LABELS } from "./lead-status";
 
 const HEADER = [
@@ -49,17 +50,23 @@ export function eventCsvFileName(eventId: string | null, eventName: string): str
 
 export function leadsToCsv(leads: readonly Lead[], events: readonly LeadEvent[]): string {
   const eventNames = new Map(events.map(({ id, name }) => [id, name]));
-  const rows = leads.map((lead) => [
-    lead.name,
-    lead.phone,
-    lead.email,
-    lead.company,
-    lead.website,
-    lead.notes,
-    STATUS_LABELS[lead.status],
-    eventNames.get(lead.eventId ?? "") ?? "",
-    lead.createdAt,
-  ]);
+  const rows = leads.map((lead) => {
+    const voiceContext = formatVoiceNotesContext(lead.voiceNotes, 1000);
+    const notesCell = [lead.notes, voiceContext ? `Voice notes: ${voiceContext}` : ""]
+      .filter(Boolean)
+      .join("\n");
+    return [
+      lead.name,
+      lead.phone,
+      lead.email,
+      lead.company,
+      lead.website,
+      notesCell,
+      STATUS_LABELS[lead.status],
+      eventNames.get(lead.eventId ?? "") ?? "",
+      lead.createdAt,
+    ];
+  });
   return toCsv([HEADER, ...rows]);
 }
 

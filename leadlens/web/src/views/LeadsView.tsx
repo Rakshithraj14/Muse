@@ -1,6 +1,7 @@
 import type { CompanyProfile, Lead, LeadEvent, LeadStatus, ScanQuota } from "@leadlens/shared";
 import { useEffect, useRef, useState } from "react";
 import { EmailAction } from "../components/EmailAction";
+import { FollowUpComposerSheet } from "../components/FollowUpComposerSheet";
 import { Icon, type IconName } from "../components/Icon";
 import { InstallBanner } from "../components/InstallBanner";
 import { LeadForm } from "../components/LeadForm";
@@ -9,6 +10,7 @@ import { LockedAction } from "../components/LockedAction";
 import { PillSelect } from "../components/PillSelect";
 import { SectionTabs } from "../components/SectionTabs";
 import { ShareBar } from "../components/ShareBar";
+import { VoiceNotesPanel } from "../components/VoiceNotesPanel";
 import { WebsiteLink } from "../components/WebsiteLink";
 import {
   accountCacheKey,
@@ -30,8 +32,8 @@ import {
   type LeadFilter,
   type LeadScope,
 } from "../core/lead-filter";
+import { buildFollowUpDraft, formatVoiceNotesContext } from "@leadlens/shared/messages";
 import { STATUS_LABELS, STATUS_OPTIONS, STATUSES } from "../core/lead-status";
-import { renderLeadMatrixMessage } from "../core/message-store";
 import { whatsappNumber } from "../core/phone";
 import { formatDueLabel, leadFollowUpBucket } from "../core/reminders";
 import { leadShareText } from "../core/social";
@@ -530,14 +532,29 @@ function EditLead({ opened, leads, quota, onClose }: EditLeadProps) {
   const { hasPaidAccess } = usePlan();
   const account = useSyncStatus();
   const templates = useMessageTemplates();
+  const [composerOpen, setComposerOpen] = useState(false);
   // It may change or go while the form is open, in another tab or through sync.
   const latest = leads.find(({ id }) => id === opened.id);
   const current = latest ?? opened;
   const { thumbnail } = current;
   const event = events.find(({ id }) => id === current.eventId);
-  const emailDraft = renderLeadMatrixMessage(templates, current, "email", {
-    eventName: event?.name,
-    senderName: account?.user?.name ? greetingName(account.user.name) : undefined,
+  const voiceContext = formatVoiceNotesContext(current.voiceNotes);
+  const emailDraft = buildFollowUpDraft({
+    matrix: templates,
+    rating: current.scoreRating,
+    channel: "email",
+    tone: "friendly",
+    includeVoiceContext: true,
+    vars: {
+      first_name: greetingName(current.name),
+      name: current.name,
+      company: current.company,
+      event: event?.name ?? "",
+      sender_name: account?.user?.name ? greetingName(account.user.name) : undefined,
+      pitch: current.scorePitch ?? "",
+      score: current.scorePoints ?? null,
+      voice_context: voiceContext,
+    },
   });
 
   function save(fields: LeadFields, into: Lead | null) {
@@ -551,26 +568,44 @@ function EditLead({ opened, leads, quota, onClose }: EditLeadProps) {
 
   return (
     <div className="fade space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
         <h1 className="wrap-anywhere">Edit {titleOf(opened)}</h1>
-        {current.email && !hasPaidAccess && (
-          <LockedAction label="Email" title={titleOf(current)} className="btn min-h-11 px-4 text-sm" />
-        )}
-        {current.email && hasPaidAccess && (
-          <EmailAction
-            draft={{
-              to: current.email,
-              subject: emailDraft?.subject || introSubject(event?.name),
-              body: emailDraft?.body || introMessage(current.name, event?.name),
-            }}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
             className="btn min-h-11 px-4 text-sm"
-            ariaLabel={`Email ${titleOf(current)}`}
+            onClick={() => setComposerOpen(true)}
           >
-            <Icon name="mail" className="size-4 text-accent-text" strokeWidth={2} />
-            Email
-          </EmailAction>
-        )}
+            <Icon name="sparkles" className="size-4 text-accent-text" strokeWidth={2} />
+            Follow-up
+          </button>
+          {current.email && !hasPaidAccess && (
+            <LockedAction label="Email" title={titleOf(current)} className="btn min-h-11 px-4 text-sm" />
+          )}
+          {current.email && hasPaidAccess && (
+            <EmailAction
+              draft={{
+                to: current.email,
+                subject: emailDraft.subject || introSubject(event?.name),
+                body: emailDraft.body || introMessage(current.name, event?.name),
+              }}
+              className="btn min-h-11 px-4 text-sm"
+              ariaLabel={`Email ${titleOf(current)}`}
+            >
+              <Icon name="mail" className="size-4 text-accent-text" strokeWidth={2} />
+              Email
+            </EmailAction>
+          )}
+        </div>
       </div>
+      {composerOpen && (
+        <FollowUpComposerSheet
+          lead={current}
+          event={event}
+          initialChannel={current.phone ? "whatsapp" : "email"}
+          onClose={() => setComposerOpen(false)}
+        />
+      )}
       {!latest && (
         <p role="status" className="text-[0.9375rem] font-semibold text-warning">
           This lead was deleted somewhere else in the meantime. Saving adds it again.
@@ -608,13 +643,49 @@ function LeadCard({ lead, event, quota, onEdit }: LeadCardProps) {
   const account = useSyncStatus();
   const templates = useMessageTemplates();
   const senderName = account?.user?.name ? greetingName(account.user.name) : undefined;
-  const emailDraft = renderLeadMatrixMessage(templates, lead, "email", { eventName: event?.name, senderName });
-  const waDraft = renderLeadMatrixMessage(templates, lead, "whatsapp", { eventName: event?.name, senderName });
+  const voiceContext = formatVoiceNotesContext(lead.voiceNotes);
+  const voiceCount = lead.voiceNotes?.length ?? 0;
+  const emailDraft = buildFollowUpDraft({
+    matrix: templates,
+    rating: lead.scoreRating,
+    channel: "email",
+    tone: "friendly",
+    includeVoiceContext: true,
+    vars: {
+      first_name: greetingName(lead.name),
+      name: lead.name,
+      company: lead.company,
+      event: event?.name ?? "",
+      sender_name: senderName,
+      pitch: lead.scorePitch ?? "",
+      score: lead.scorePoints ?? null,
+      voice_context: voiceContext,
+    },
+  });
+  const waDraft = buildFollowUpDraft({
+    matrix: templates,
+    rating: lead.scoreRating,
+    channel: "whatsapp",
+    tone: "friendly",
+    includeVoiceContext: true,
+    vars: {
+      first_name: greetingName(lead.name),
+      name: lead.name,
+      company: lead.company,
+      event: event?.name ?? "",
+      sender_name: senderName,
+      pitch: lead.scorePitch ?? "",
+      score: lead.scorePoints ?? null,
+      voice_context: voiceContext,
+    },
+  });
   const waDigits = whatsappNumber(lead.phone);
   const waHref =
-    waDigits && waDraft ? `https://wa.me/${waDigits}?text=${encodeURIComponent(waDraft.body)}` : links.whatsapp;
+    waDigits && waDraft.body ? `https://wa.me/${waDigits}?text=${encodeURIComponent(waDraft.body)}` : links.whatsapp;
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [voiceOpen, setVoiceOpen] = useState(false);
+  const [composerOpen, setComposerOpen] = useState(false);
   const [statusError, setStatusError] = useState("");
   const favorite = isFavorite(lead);
   const archived = isArchived(lead);
@@ -655,6 +726,7 @@ function LeadCard({ lead, event, quota, onEdit }: LeadCardProps) {
         if (event.key === "Escape") {
           if (confirmingDelete) setConfirmingDelete(false);
           if (sharing) setSharing(false);
+          if (voiceOpen) setVoiceOpen(false);
         }
       }}
     >
@@ -809,6 +881,28 @@ function LeadCard({ lead, event, quota, onEdit }: LeadCardProps) {
         </p>
       )}
 
+      {voiceOpen && (
+        <div className="fade rounded-[18px] border border-hairline bg-input p-3.5">
+          <VoiceNotesPanel
+            compact
+            notes={lead.voiceNotes}
+            onChange={(voiceNotes) => {
+              leadStore.update(lead.id, { voiceNotes });
+              setStatusError("");
+            }}
+          />
+        </div>
+      )}
+
+      {composerOpen && (
+        <FollowUpComposerSheet
+          lead={lead}
+          event={event}
+          initialChannel={lead.phone ? "whatsapp" : "email"}
+          onClose={() => setComposerOpen(false)}
+        />
+      )}
+
       <LeadScoreSection lead={lead} quota={quota} variant="card" />
 
       {statusError && (
@@ -859,6 +953,33 @@ function LeadCard({ lead, event, quota, onEdit }: LeadCardProps) {
           {dateFormat.format(new Date(lead.createdAt))}
         </span>
         <div className="-mr-1.5 flex shrink-0 items-center gap-0">
+          <button
+            type="button"
+            className="icon-btn relative aria-expanded:bg-pill aria-expanded:text-text"
+            aria-label={voiceCount > 0 ? `Voice notes (${voiceCount}) for ${title}` : `Add voice note for ${title}`}
+            aria-expanded={voiceOpen}
+            title="Voice notes"
+            onClick={() => setVoiceOpen((open) => !open)}
+          >
+            <Icon name="mic" className="size-4.5" strokeWidth={2} />
+            {voiceCount > 0 && (
+              <span
+                aria-hidden="true"
+                className="absolute top-1 right-1 flex size-4 items-center justify-center rounded-full bg-accent text-[0.6rem] leading-none font-extrabold text-on-accent tabular-nums"
+              >
+                {voiceCount}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label={`Generate follow-up for ${title}`}
+            title="Generate follow-up (formal, friendly, short)"
+            onClick={() => setComposerOpen(true)}
+          >
+            <Icon name="sparkles" className="size-4.5" strokeWidth={2} />
+          </button>
           <a
             href={`#/reminders?lead=${encodeURIComponent(lead.id)}`}
             className="icon-btn"

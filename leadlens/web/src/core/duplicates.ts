@@ -52,6 +52,20 @@ export function combineLead(saved: Lead, incoming: LeadFields): LeadFields {
   if (!`\n${combined.notes}\n`.includes(`\n${newer.notes}\n`)) {
     combined.notes = [combined.notes, newer.notes].filter(Boolean).join("\n");
   }
+  // Merge timestamped voice notes without duplicating by id or identical text+timestamp.
+  const mergedVoice = [...(combined.voiceNotes ?? [])];
+  const seenIds = new Set(mergedVoice.map((n) => n.id));
+  const seenKeys = new Set(mergedVoice.map((n) => `${n.text.toLowerCase()}@@${n.createdAt}`));
+  for (const note of newer.voiceNotes ?? []) {
+    const key = `${note.text.toLowerCase()}@@${note.createdAt}`;
+    if (!seenIds.has(note.id) && !seenKeys.has(key)) {
+      mergedVoice.push(note);
+      seenIds.add(note.id);
+      seenKeys.add(key);
+    }
+  }
+  mergedVoice.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  combined.voiceNotes = mergedVoice.length > 0 ? mergedVoice.slice(0, 50) : null;
   // The default was probably not chosen, so it does not undo progress.
   if (newer.status !== DEFAULT_STATUS) combined.status = newer.status;
   combined.eventId = newer.eventId ?? combined.eventId;

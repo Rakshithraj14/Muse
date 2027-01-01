@@ -1,6 +1,7 @@
-import type { Lead, LeadScore } from "@leadlens/shared";
+import type { Lead, LeadScore, LeadVoiceNote } from "@leadlens/shared";
+import { MAX_VOICE_NOTES_PER_LEAD } from "@leadlens/shared/schemas";
 import { combineLead } from "./duplicates";
-import { cleanFields, mergeLead, type LeadFields } from "./lead-fields";
+import { cleanFields, mergeLead, normalizeVoiceNotes, type LeadFields } from "./lead-fields";
 import { toStatus } from "./lead-status";
 import { createId, LocalList } from "./local-list";
 
@@ -30,6 +31,7 @@ export class LeadStore extends LocalList<Lead> {
         scorePitch: lead.scorePitch ?? null,
         scoreBreakdown: lead.scoreBreakdown ?? null,
         scoreProfileHash: lead.scoreProfileHash ?? null,
+        voiceNotes: normalizeVoiceNotes(lead.voiceNotes),
         isFavorite: Boolean(lead.isFavorite),
         archivedAt: lead.archivedAt ?? null,
       }),
@@ -77,6 +79,38 @@ export class LeadStore extends LocalList<Lead> {
     const archivedAt = archived ? target.archivedAt ?? new Date().toISOString() : null;
     this.update(id, { archivedAt });
     return archivedAt;
+  }
+
+  /** Appends a timestamped voice note to a saved lead. Returns null if lead missing. */
+  addVoiceNote(id: string, input: { text: string; label?: string }): LeadVoiceNote | null {
+    const target = this.list().find((lead) => lead.id === id);
+    if (!target) return null;
+    const text = input.text.trim();
+    if (!text) throw new Error("Enter voice note text.");
+    const existing = normalizeVoiceNotes(target.voiceNotes) ?? [];
+    if (existing.length >= MAX_VOICE_NOTES_PER_LEAD) {
+      throw new Error(`Maximum of ${MAX_VOICE_NOTES_PER_LEAD} voice notes per lead.`);
+    }
+    const label = input.label?.trim().slice(0, 40);
+    const note: LeadVoiceNote = {
+      id: createId(),
+      text: text.slice(0, 2000),
+      ...(label ? { label } : {}),
+      createdAt: new Date().toISOString(),
+    };
+    this.update(id, { voiceNotes: [...existing, note] });
+    return note;
+  }
+
+  /** Deletes one voice note from a saved lead. Returns false if lead or note missing. */
+  removeVoiceNote(id: string, noteId: string): boolean {
+    const target = this.list().find((lead) => lead.id === id);
+    if (!target) return false;
+    const existing = normalizeVoiceNotes(target.voiceNotes) ?? [];
+    const next = existing.filter((note) => note.id !== noteId);
+    if (next.length === existing.length) return false;
+    this.update(id, { voiceNotes: next.length > 0 ? next : null });
+    return true;
   }
 
   /**

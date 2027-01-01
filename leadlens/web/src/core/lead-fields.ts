@@ -1,4 +1,4 @@
-import type { ContactFields, Lead, LeadStatus } from "@leadlens/shared";
+import type { ContactFields, Lead, LeadStatus, LeadVoiceNote } from "@leadlens/shared";
 import { DEFAULT_STATUS } from "./lead-status";
 
 /** The parts of a lead a user can change. */
@@ -7,6 +7,7 @@ export type LeadFields = ContactFields & {
   status: LeadStatus;
   eventId: string | null;
   followUpDate?: string | null;
+  voiceNotes?: LeadVoiceNote[] | null;
   isFavorite?: boolean;
   archivedAt?: string | null;
 };
@@ -23,9 +24,33 @@ export const EMPTY_FIELDS: LeadFields = {
   status: DEFAULT_STATUS,
   eventId: null,
   followUpDate: null,
+  voiceNotes: null,
   isFavorite: false,
   archivedAt: null,
 };
+
+/** Normalizes a voice note list, dropping invalid/blank entries and trimming text/labels. */
+export function normalizeVoiceNotes(raw: readonly LeadVoiceNote[] | null | undefined): LeadVoiceNote[] | null {
+  if (!Array.isArray(raw) || raw.length === 0) return null;
+  const cleaned: LeadVoiceNote[] = [];
+  for (const note of raw) {
+    if (!note || typeof note.id !== "string" || typeof note.text !== "string") continue;
+    const text = note.text.trim();
+    if (!text) continue;
+    const label = typeof note.label === "string" && note.label.trim() ? note.label.trim().slice(0, 40) : undefined;
+    const createdAt =
+      typeof note.createdAt === "string" && !Number.isNaN(Date.parse(note.createdAt))
+        ? new Date(note.createdAt).toISOString()
+        : new Date().toISOString();
+    cleaned.push({
+      id: note.id,
+      text: text.slice(0, 2000),
+      ...(label ? { label } : {}),
+      createdAt,
+    });
+  }
+  return cleaned.length > 0 ? cleaned.slice(0, 50) : null;
+}
 
 /** Copies only the editable fields, without surrounding spaces. */
 export function cleanFields(input: LeadFields): LeadFields {
@@ -45,6 +70,7 @@ export function cleanFields(input: LeadFields): LeadFields {
     status: input.status,
     eventId: input.eventId,
     followUpDate,
+    voiceNotes: normalizeVoiceNotes(input.voiceNotes),
     isFavorite: Boolean(input.isFavorite),
     archivedAt,
   };
@@ -57,6 +83,10 @@ export function hasContactField(fields: ContactFields & { notes?: string }): boo
 
 function normalizedFieldValue(fields: LeadFields, key: keyof LeadFields): unknown {
   if (key === "isFavorite") return Boolean(fields.isFavorite);
+  if (key === "voiceNotes") {
+    const notes = normalizeVoiceNotes(fields.voiceNotes);
+    return notes ? JSON.stringify(notes) : null;
+  }
   if (key === "archivedAt" || key === "followUpDate" || key === "eventId") {
     return fields[key] ?? null;
   }

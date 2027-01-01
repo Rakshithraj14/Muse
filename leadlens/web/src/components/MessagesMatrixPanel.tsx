@@ -1,11 +1,13 @@
-import type { MessageChannel, MessageMatrix } from "@leadlens/shared";
+import type { FollowUpTone, MessageChannel, MessageMatrix } from "@leadlens/shared";
 import {
+  buildFollowUpDraft,
   cloneDefaultMessageMatrix,
+  FOLLOW_UP_TONES,
+  formatVoiceNotesContext,
   isTemplateEdited,
   MESSAGE_CHANNELS,
   MESSAGE_PLACEHOLDERS,
   MESSAGE_RATINGS,
-  renderMessageTemplate,
   SAMPLE_TEMPLATE_VARS,
   type MessageRating,
 } from "@leadlens/shared/messages";
@@ -40,6 +42,7 @@ export function MessagesMatrixPanel() {
   const [matrix, setMatrix] = useState<MessageMatrix>(stored);
   const [activeRating, setActiveRating] = useState<MessageRating>("hot");
   const [activeChannel, setActiveChannel] = useState<MessageChannel>("email");
+  const [previewTone, setPreviewTone] = useState<FollowUpTone>("friendly");
   const [previewLeadId, setPreviewLeadId] = useState<string>("sample");
   const [phase, setPhase] = useState<"ready" | "loading" | "saving">("ready");
   const [notice, setNotice] = useState("");
@@ -87,6 +90,7 @@ export function MessagesMatrixPanel() {
           sender_company: SAMPLE_TEMPLATE_VARS.sender_company,
           pitch: lead.scorePitch || SAMPLE_TEMPLATE_VARS.pitch,
           score: lead.scorePoints ?? SAMPLE_TEMPLATE_VARS.score,
+          voice_context: formatVoiceNotesContext(lead.voiceNotes) || SAMPLE_TEMPLATE_VARS.voice_context,
         };
       }
     }
@@ -97,8 +101,16 @@ export function MessagesMatrixPanel() {
   }, [previewLeadId, leads, events, user?.name]);
 
   const renderedPreview = useMemo(
-    () => renderMessageTemplate(currentTemplate, previewVars),
-    [currentTemplate, previewVars],
+    () =>
+      buildFollowUpDraft({
+        matrix,
+        rating: activeRating,
+        channel: activeChannel,
+        tone: previewTone,
+        vars: previewVars,
+        includeVoiceContext: true,
+      }),
+    [matrix, activeRating, activeChannel, previewTone, previewVars],
   );
 
   function updateCell(field: "subject" | "body", value: string) {
@@ -451,6 +463,24 @@ export function MessagesMatrixPanel() {
                 </option>
               ))}
             </select>
+          </div>
+
+          <div
+            role="group"
+            aria-label="Preview tone"
+            className="flex gap-1 rounded-full border border-hairline bg-input p-1"
+          >
+            {FOLLOW_UP_TONES.map((tone) => (
+              <button
+                key={tone.id}
+                type="button"
+                aria-pressed={previewTone === tone.id}
+                onClick={() => setPreviewTone(tone.id)}
+                className="min-h-9 flex-1 cursor-pointer rounded-full px-3 text-xs font-semibold text-muted transition-[background-color,color,box-shadow] hover:text-text aria-pressed:bg-thumb aria-pressed:font-bold aria-pressed:text-text aria-pressed:shadow-(--thumb-shadow)"
+              >
+                {tone.label}
+              </button>
+            ))}
           </div>
 
           {activeChannel === "email" ? (

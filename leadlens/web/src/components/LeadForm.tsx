@@ -11,6 +11,7 @@ import { EventDialog } from "./EventDialog";
 import { Icon } from "./Icon";
 import { NotesField } from "./NotesField";
 import { PillSelect, type PillSelectOption } from "./PillSelect";
+import { VoiceNotesPanel } from "./VoiceNotesPanel";
 
 const FIELDS: ReadonlyArray<{
   key: keyof ContactFields;
@@ -181,6 +182,13 @@ export function LeadForm({
         value={draft.notes}
         onChange={(notes) => change({ notes })}
       />
+
+      <div className="rounded-[20px] border border-hairline bg-panel-subtle/40 p-3.5">
+        <VoiceNotesPanel
+          notes={draft.voiceNotes}
+          onChange={(voiceNotes) => change({ voiceNotes })}
+        />
+      </div>
 
       <div className="grid gap-4 sm:grid-cols-2">
         <SelectField

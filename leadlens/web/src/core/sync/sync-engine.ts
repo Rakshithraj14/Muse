@@ -25,6 +25,7 @@ const LEAD_KEYS = [
   "scorePitch",
   "scoreBreakdown",
   "scoreProfileHash",
+  "voiceNotes",
   "isFavorite",
   "archivedAt",
 ] as const satisfies ReadonlyArray<keyof Lead>;
@@ -38,6 +39,7 @@ const NULLABLE_KEYS = new Set([
   "scorePitch",
   "scoreBreakdown",
   "scoreProfileHash",
+  "voiceNotes",
   "archivedAt",
   "aiSummary",
 ]);
@@ -49,6 +51,7 @@ const OPTIONAL_KEYS = new Set([
   "scorePitch",
   "scoreBreakdown",
   "scoreProfileHash",
+  "voiceNotes",
   "isFavorite",
   "archivedAt",
   "aiSummary",
