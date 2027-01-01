@@ -491,7 +491,7 @@ function ScanningTab() {
               Revoke AI photo consent
             </button>
           )}
-          <a href="#/privacy" className="btn btn-quiet min-h-10 px-3 text-xs">
+          <a href="#/privacy" className="btn min-h-10 px-4 text-xs">
             Read Privacy Policy
           </a>
         </div>
