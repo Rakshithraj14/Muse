@@ -83,7 +83,7 @@ export function VisitingCard({ card, url, nameAs: Name = "h1" }: VisitingCardPro
             style={{ borderColor: theme.cornerMarkInk }}
           />
 
-          <div className="relative z-10 flex flex-1 flex-col justify-between gap-5 pb-7 @[28rem]:gap-6 @[28rem]:pb-8">
+          <div className="relative z-10 flex flex-1 flex-col justify-between gap-5 pb-14 @[28rem]:gap-6 @[28rem]:pb-16">
             {/* Top row: logo badge + flip trigger */}
             <div className="flex items-start justify-between gap-3">
               <div
@@ -310,8 +310,8 @@ function CircuitTraces({ stroke }: { stroke: string }) {
     <svg
       aria-hidden="true"
       viewBox="0 0 420 56"
-      preserveAspectRatio="xMaxYMax slice"
-      className="pointer-events-none absolute right-0 bottom-9 left-0 h-12 w-full opacity-90 @[28rem]:bottom-10 @[28rem]:h-14"
+      preserveAspectRatio="xMaxYMax meet"
+      className="pointer-events-none absolute right-0 bottom-9 left-0 h-12 w-full opacity-90 @[28rem]:bottom-10 @[28rem]:h-13"
       fill="none"
     >
       <path
