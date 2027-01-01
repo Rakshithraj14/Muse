@@ -82,6 +82,71 @@ export function pay(saved: SubscriptionState | null, plan: PaidPlan, now: string
   };
 }
 
+/** A paid order that is not refunded, and when the month it bought ends. */
+export interface PaidMonth {
+  id: string;
+  plan: PaidPlan;
+  end: string;
+}
+
+/** Where the months in `months` end once the payment that led from `saved` to `next` is applied. */
+export function monthsAfterPayment(
+  saved: SubscriptionState | null,
+  next: SubscriptionState,
+  bought: PaidPlan,
+  months: PaidMonth[],
+  now: string,
+): PaidMonth[] {
+  const state = running(saved, now);
+  // Only lower days that wait behind the bought month move. A month bought for that lower plan is added after them.
+  if (!state || !next.nextPeriodEnd || bought === next.nextPlan) return [];
+  const moved = Date.parse(next.nextPeriodEnd) - Date.parse(state.nextPeriodEnd ?? state.periodEnd);
+  return months
+    .filter(({ plan, end }) => plan === next.nextPlan && end > now)
+    .map((month) => ({ ...month, end: shift(month.end, moved) }));
+}
+
+/**
+ * Takes back the month of an order that was refunded in full. Later months of the same plan each move up
+ * to the end of the one before, so that plan loses its last month; if there is only this one, it ends now.
+ * Lower days that wait behind it move forward by as much. `months` holds the refunded order too, and the
+ * result has the months that moved.
+ */
+export function refund(
+  saved: SubscriptionState,
+  orderId: string,
+  months: PaidMonth[],
+  now: string,
+): { next: SubscriptionState; moved: PaidMonth[] } {
+  const state = running(saved, now);
+  const refunded = months.find(({ id }) => id === orderId);
+  // What still runs after the refunded month is over was paid for by other orders.
+  if (!state || !refunded || refunded.end <= now) return { next: saved, moved: [] };
+
+  const open = months.filter(({ end }) => end > now).sort((a, b) => Date.parse(a.end) - Date.parse(b.end));
+  const samePlan = open.filter(({ plan }) => plan === refunded.plan);
+  const isCurrent = refunded.plan === state.plan;
+  const lastEnd = samePlan.at(-1)!.end;
+  const newEnd = samePlan.at(-2)?.end ?? (isCurrent ? now : state.periodEnd);
+  const removed = Date.parse(newEnd) - Date.parse(lastEnd);
+
+  const moved = samePlan
+    .slice(samePlan.indexOf(refunded) + 1)
+    .map((month, index, later) => ({ ...month, end: index === 0 ? refunded.end : later[index - 1]!.end }));
+  if (isCurrent) {
+    for (const month of open) {
+      if (month.plan !== refunded.plan) moved.push({ ...month, end: shift(month.end, removed) });
+    }
+  }
+
+  const periodEnd = isCurrent ? shift(state.periodEnd, removed) : state.periodEnd;
+  const nextPeriodEnd = state.nextPeriodEnd && shift(state.nextPeriodEnd, removed);
+  const next = { ...state, periodEnd, nextPeriodEnd };
+  const nothingFollows = { ...next, nextPlan: null, nextPeriodEnd: null };
+  if (nextPeriodEnd && nextPeriodEnd <= periodEnd) return { next: nothingFollows, moved };
+  return { next: running(next, now) ?? nothingFollows, moved };
+}
+
 export function downgrade(saved: SubscriptionState | null, plan: PaidPlan, now: string): SubscriptionState {
   const state = needRunning(saved, now);
   if (RANK[plan] >= RANK[state.plan]) {

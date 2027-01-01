@@ -90,14 +90,17 @@ How syncing behaves:
 | `POST /subscription/downgrade` | `{ plan }`; the lower plan starts when the period ends          |
 | `POST /subscription/cancel`    | Ends with the paid period                                       |
 | `POST /subscription/resume`    | Takes back a cancellation or an unpaid downgrade                |
-| `POST /webhooks/razorpay`      | `order.paid` and `payment.captured`, checked by their signature |
+| `POST /webhooks/razorpay`      | `order.paid`, `payment.captured` and `refund.processed`, checked by their signature |
 
 - **Nothing renews by itself.** Each order buys one month. A renewal can be paid in the last 7 days.
 - Only the webhook starts a plan. Each order counts once, however often it is reported.
 - An upgrade starts at once; the days left on the lower plan follow after it.
 - Prices are empty and the scan limits are placeholders (`0002_plans.sql`). A plan without a price
   cannot be bought. For testers, set `users.plan` by hand.
-- Refunds are not handled: the event is only logged.
+- Once the processed refunds of an order reach its full amount, its month is taken back from its own
+  plan. If that plan has later paid months, they move up and its last one goes; otherwise the plan ends
+  now, or its waiting days go. A month that is already over takes nothing.
+  Partial refunds are saved and logged for review, and change nothing.
 
 ### AI scans
 

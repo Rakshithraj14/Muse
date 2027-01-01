@@ -78,4 +78,20 @@ export const paymentEventSchema = z.object({
   }),
 });
 
+/** The parts used here of `refund.processed`. The amount is in paise, and may be a part of the payment. */
+export const refundEventSchema = z.object({
+  payload: z.object({
+    refund: z.object({
+      entity: z.object({
+        id: z.string().min(1),
+        payment_id: z.string().min(1),
+        amount: z.number().int().positive(),
+        currency: z.string(),
+        status: z.string(),
+      }),
+    }),
+  }),
+});
+
+export type Refund = z.output<typeof refundEventSchema>["payload"]["refund"]["entity"];
 export type Payment = z.output<typeof paymentEventSchema>["payload"]["payment"]["entity"];

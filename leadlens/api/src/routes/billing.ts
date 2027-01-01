@@ -2,8 +2,10 @@ import type { Checkout } from "@leadlens/shared";
 import { paidPlanSchema } from "@leadlens/shared/schemas";
 import { signedIn } from "../auth/session";
 import { listPlans } from "../billing/entitlement";
-import { createOrder, isSignedByRazorpay, paymentEventSchema, razorpayKeyId } from "../billing/razorpay";
-import { applyPayment, changeSubscription, describeSubscription, findSubscription, saveOrder } from "../billing/store";
+import { createOrder, isSignedByRazorpay, paymentEventSchema, razorpayKeyId, refundEventSchema } from "../billing/razorpay";
+import {
+  applyPayment, applyRefund, changeSubscription, describeSubscription, findSubscription, saveOrder,
+} from "../billing/store";
 import { cancel, checkPurchase, downgrade, resume } from "../billing/subscription";
 import { HttpError, json, parse, parseJson, readBody, readText } from "../http";
 import type { Route } from "../router";
@@ -11,6 +13,8 @@ import type { Route } from "../router";
 const CURRENCY = "INR";
 /** Razorpay sends both for one payment. Either is enough, and only the first one counts. */
 const PAYMENT_EVENTS = ["order.paid", "payment.captured"];
+/** `refund.created` comes before the money has moved, and `refund.failed` means it never did. */
+const REFUND_EVENT = "refund.processed";
 
 export const billingRoutes: Route[] = [
   {
@@ -82,6 +86,10 @@ export const billingRoutes: Route[] = [
       if (typeof event?.event === "string" && PAYMENT_EVENTS.includes(event.event)) {
         const { payload } = parse(paymentEventSchema, event);
         await applyPayment(env.DB, payload.payment.entity);
+      } else if (event?.event === REFUND_EVENT) {
+        const refund = refundEventSchema.safeParse(event);
+        if (refund.success) await applyRefund(env.DB, refund.data.payload.refund.entity);
+        else console.error("A refund is not applied: the event is malformed.", refund.error.issues);
       } else {
         console.warn(`Razorpay event ignored: ${String(event?.event)}`);
       }

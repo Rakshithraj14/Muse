@@ -192,6 +192,405 @@ describe("the webhook", () => {
   });
 });
 
+describe("refunds", () => {
+  let refunds = 0;
+  function refundEvent(paymentId: string, amount: number, changes: Record<string, unknown> = {}, event = "refund.processed") {
+    const entity = {
+      id: `rfnd_${++refunds}`, entity: "refund", payment_id: paymentId, amount, currency: "INR", status: "processed", ...changes,
+    };
+    return JSON.stringify({ entity: "event", event, contains: ["refund", "payment"], payload: { refund: { entity } } });
+  }
+  /** Buys a month and returns the payment's id. */
+  async function paid(plan: "pro" | "team") {
+    expect((await buy(plan)).status).toBe(200);
+    return `pay_${payments}`;
+  }
+  const refundAll = (paymentId: string, plan: "pro" | "team" = "pro") => deliver(refundEvent(paymentId, PRICES[plan]));
+  const saved = () => api.db.sqlite.prepare("SELECT COUNT(*) AS n FROM refunds").get()!.n;
+  const FIRST_END = "2027-01-10T09:00:00.000Z";
+  const monthEnd = (paymentId: string) =>
+    api.db.sqlite.prepare("SELECT month_end FROM payment_orders WHERE payment_id = ?").get(paymentId)!.month_end;
+
+  it("ends the plan at once after a full refund, and lets the user buy again", async () => {
+    const payment = await paid("pro");
+    await user.send("POST", "/subscription/cancel");
+    await travelTo("2026-12-15T09:00:00.000Z");
+    expect((await refundAll(payment)).status).toBe(200);
+    expect(await current()).toEqual({ plan: "free", status: "expired", periodEnd: null, nextPlan: null, nextPeriodEnd: null });
+    await paid("pro");
+    expect(await current()).toMatchObject({ plan: "pro", periodEnd: "2027-01-15T09:00:00.000Z" });
+  });
+
+  it("applies a refund once, also when it is reported again at the same moment or after a new payment", async () => {
+    const first = await paid("pro");
+    await travelTo("2027-01-05T09:00:00.000Z");
+    await paid("pro");
+    const event = refundEvent(first, PRICES.pro);
+    const replies = await Promise.all([event, event, event, event].map((body) => deliver(body)));
+    expect(replies.map(({ status }) => status)).toEqual([200, 200, 200, 200]);
+    expect((await current()).periodEnd).toBe(FIRST_END);
+    await paid("pro");
+    await deliver(event);
+    expect((await current()).periodEnd).toBe("2027-02-10T09:00:00.000Z");
+    expect(saved()).toBe(1);
+  });
+
+  it("keeps the plan after a partial refund, until the parts reach the whole amount", async () => {
+    const payment = await paid("pro");
+    const part = refundEvent(payment, 20_000);
+    for (const body of [part, part, part]) expect((await deliver(body)).status).toBe(200);
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining("20000 of 49900"));
+    expect(await current()).toMatchObject({ plan: "pro", status: "active", periodEnd: FIRST_END });
+    await deliver(refundEvent(payment, 29_900));
+    expect((await current()).plan).toBe("free");
+  });
+
+  it("counts two parts that arrive at the same moment", async () => {
+    const payment = await paid("pro");
+    await Promise.all([20_000, 29_900].map((amount) => deliver(refundEvent(payment, amount))));
+    expect((await current()).plan).toBe("free");
+  });
+
+  it.each([
+    ["created", "refund.created", "pending"],
+    // Razorpay may already say so here; refund.processed follows.
+    ["created as processed", "refund.created", "processed"],
+    ["failed", "refund.failed", "failed"],
+    ["still pending", "refund.processed", "pending"],
+  ])("changes nothing for a refund that is %s", async (_name, event, status) => {
+    const payment = await paid("pro");
+    expect((await deliver(refundEvent(payment, PRICES.pro, { status }, event))).status).toBe(200);
+    expect(await current()).toMatchObject({ plan: "pro", periodEnd: FIRST_END });
+    expect(saved()).toBe(0);
+  });
+
+  it("accepts refunds of an unknown payment and in another currency, but changes nothing", async () => {
+    const payment = await paid("pro");
+    expect((await refundAll("pay_unknown")).status).toBe(200);
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("no paid order"));
+    expect((await deliver(refundEvent(payment, PRICES.pro, { currency: "USD" }))).status).toBe(200);
+    expect(await current()).toMatchObject({ plan: "pro", periodEnd: FIRST_END });
+  });
+
+  it("keeps the plan when only a second payment for the same order is refunded", async () => {
+    const { body } = await checkout("pro");
+    await deliver(paymentEvent(body.orderId, PRICES.pro));
+    await deliver(paymentEvent(body.orderId, PRICES.pro, { id: "pay_twice" }));
+    await refundAll("pay_twice");
+    expect(await current()).toMatchObject({ plan: "pro", periodEnd: FIRST_END });
+  });
+
+  it("grants nothing for a payment that is reported after its refund", async () => {
+    const { body } = await checkout("pro");
+    await refundAll("pay_late");
+    expect((await deliver(paymentEvent(body.orderId, PRICES.pro, { id: "pay_late" }))).status).toBe(200);
+    expect((await current()).plan).toBe("free");
+  });
+
+  it("changes nothing after the plan has expired", async () => {
+    const payment = await paid("pro");
+    await travelTo("2027-01-20T09:00:00.000Z");
+    const row = () => api.db.sqlite.prepare("SELECT plan, period_end FROM subscriptions").get();
+    const before = row();
+    expect((await refundAll(payment)).status).toBe(200);
+    expect(row()).toEqual(before);
+  });
+
+  it("takes a month off the end when an older order is refunded", async () => {
+    const first = await paid("pro");
+    await travelTo("2027-01-05T09:00:00.000Z");
+    await paid("pro");
+    expect((await current()).periodEnd).toBe("2027-02-10T09:00:00.000Z");
+    await refundAll(first);
+    expect(await current()).toMatchObject({ plan: "pro", status: "active", periodEnd: FIRST_END });
+  });
+
+  it("drops only the renewed month when an early renewal is refunded before that month starts", async () => {
+    const first = await paid("pro");
+    await travelTo("2027-01-05T09:00:00.000Z");
+    const renewal = await paid("pro");
+    expect((await current()).periodEnd).toBe("2027-02-10T09:00:00.000Z");
+    const event = refundEvent(renewal, PRICES.pro);
+    await Promise.all([event, event, event].map((body) => deliver(body)));
+    expect(await current()).toMatchObject({ plan: "pro", status: "active", periodEnd: FIRST_END });
+    await travelTo("2027-01-10T08:59:59.999Z");
+    expect((await current()).plan).toBe("pro");
+    await travelTo(FIRST_END);
+    expect(await current()).toMatchObject({ plan: "free", status: "expired" });
+    // The order before it is still refunded as its own month.
+    await travelTo("2027-01-06T09:00:00.000Z");
+    await refundAll(first);
+    expect((await current()).plan).toBe("free");
+  });
+
+  it.each([
+    ["at the moment", FIRST_END],
+    ["after", "2027-01-12T09:00:00.000Z"],
+  ])("ends the plan when an early renewal is refunded %s its month starts", async (_name, time) => {
+    await paid("pro");
+    await travelTo("2027-01-05T09:00:00.000Z");
+    const renewal = await paid("pro");
+    await travelTo(time);
+    expect((await current()).plan).toBe("pro");
+    await refundAll(renewal);
+    expect(await current()).toMatchObject({ plan: "free", status: "expired" });
+  });
+
+  it("ends the plan when both an order and its early renewal are refunded, the older one first", async () => {
+    const first = await paid("pro");
+    await travelTo("2027-01-05T09:00:00.000Z");
+    const renewal = await paid("pro");
+    await refundAll(first);
+    expect((await current()).periodEnd).toBe(FIRST_END);
+    await refundAll(renewal);
+    expect((await current()).plan).toBe("free");
+  });
+
+  it("keeps the exact old end when the renewed month is a shorter one", async () => {
+    await travelTo("2026-12-31T09:00:00.000Z");
+    await paid("pro");
+    await travelTo("2027-01-26T09:00:00.000Z");
+    const renewal = await paid("pro");
+    expect((await current()).periodEnd).toBe("2027-02-28T09:00:00.000Z");
+    // One month before 28 February is 28 January, but the renewed month starts on the 31st.
+    await travelTo("2027-01-29T09:00:00.000Z");
+    await refundAll(renewal);
+    expect(await current()).toMatchObject({ plan: "pro", status: "active", periodEnd: "2027-01-31T09:00:00.000Z" });
+  });
+
+  it("moves paid lower days back when an early renewal of the higher plan is refunded", async () => {
+    await paid("pro");
+    await travelTo("2026-12-31T09:00:00.000Z");
+    await paid("team");
+    await travelTo("2027-01-28T09:00:00.000Z");
+    const before = await current();
+    expect(before).toMatchObject({ plan: "team", nextPlan: "pro", periodEnd: "2027-01-31T09:00:00.000Z" });
+    const renewal = await paid("team");
+    expect((await current()).periodEnd).toBe("2027-02-28T09:00:00.000Z");
+    await refundAll(renewal, "team");
+    expect(await current()).toEqual(before);
+  });
+
+  it("leaves a later month alone when the refunded one is already over", async () => {
+    const first = await paid("pro");
+    await travelTo("2027-03-01T09:00:00.000Z");
+    await paid("pro");
+    await refundAll(first);
+    expect((await current()).periodEnd).toBe("2027-04-01T09:00:00.000Z");
+  });
+
+  it("goes back to the paid lower days when an upgrade is refunded", async () => {
+    await paid("pro");
+    await travelTo("2026-12-31T09:00:00.000Z");
+    await refundAll(await paid("team"), "team");
+    expect(await current()).toMatchObject({ plan: "pro", periodEnd: FIRST_END, nextPlan: null, nextPeriodEnd: null });
+  });
+
+  it("drops only the days after an upgrade when the lower order is refunded", async () => {
+    const lower = await paid("pro");
+    await travelTo("2026-12-31T09:00:00.000Z");
+    await paid("team");
+    await refundAll(lower);
+    expect(await current()).toMatchObject({ plan: "team", periodEnd: "2027-01-31T09:00:00.000Z", nextPeriodEnd: null });
+  });
+
+  it("still finds the lower days when the first month would have been over without the upgrade", async () => {
+    const lower = await paid("pro");
+    await travelTo("2026-12-31T09:00:00.000Z");
+    await paid("team");
+    await travelTo("2027-01-15T09:00:00.000Z");
+    await refundAll(lower);
+    expect(await current()).toMatchObject({ plan: "team", periodEnd: "2027-01-31T09:00:00.000Z", nextPeriodEnd: null });
+  });
+
+  it("takes a month off for each refund, also with a renewal in between", async () => {
+    const first = await paid("pro");
+    await travelTo("2027-01-05T09:00:00.000Z");
+    const second = await paid("pro");
+    await refundAll(first);
+    await paid("pro");
+    await refundAll(second);
+    expect((await current()).periodEnd).toBe(FIRST_END);
+  });
+
+  it("drops only the paid next period when that is refunded, and ends once all is refunded", async () => {
+    const higher = await paid("team");
+    await user.send("POST", "/subscription/downgrade", { plan: "pro" });
+    await travelTo("2027-01-05T09:00:00.000Z");
+    const lower = await paid("pro");
+    await refundAll(lower);
+    expect(await current()).toMatchObject({ plan: "team", periodEnd: FIRST_END, nextPlan: null, nextPeriodEnd: null });
+    await refundAll(higher, "team");
+    expect((await current()).plan).toBe("free");
+  });
+
+  it("starts the paid lower month when the higher order before it is refunded, and ends once both are", async () => {
+    const higher = await paid("team");
+    await user.send("POST", "/subscription/downgrade", { plan: "pro" });
+    await travelTo("2027-01-05T09:00:00.000Z");
+    const lower = await paid("pro");
+    await refundAll(higher, "team");
+    expect(await current()).toMatchObject({ plan: "pro", periodEnd: "2027-02-05T09:00:00.000Z", nextPlan: null });
+    expect(monthEnd(lower)).toBe("2027-02-05T09:00:00.000Z");
+    await refundAll(lower);
+    expect((await current()).plan).toBe("free");
+  });
+
+  it("takes a month of the refunded plan, not the lower days that wait behind its renewal", async () => {
+    const lower = await paid("pro");
+    await travelTo("2026-12-31T09:00:00.000Z");
+    const higher = await paid("team");
+    await travelTo("2027-01-28T09:00:00.000Z");
+    const before = await current();
+    const renewal = await paid("team");
+    await refundAll(higher, "team");
+    expect(await current()).toEqual(before);
+    expect([renewal, lower].map(monthEnd)).toEqual([before.periodEnd, before.nextPeriodEnd]);
+  });
+
+  it("does not cut into a newer month when an order that an earlier refund moved is refunded late", async () => {
+    const first = await paid("pro");
+    await travelTo("2027-01-05T09:00:00.000Z");
+    const second = await paid("pro");
+    await refundAll(first);
+    expect(monthEnd(second)).toBe(FIRST_END);
+    const third = await paid("pro");
+    await travelTo("2027-01-12T09:00:00.000Z");
+    await refundAll(second);
+    expect(await current()).toMatchObject({ plan: "pro", periodEnd: "2027-02-10T09:00:00.000Z" });
+    expect(monthEnd(third)).toBe("2027-02-10T09:00:00.000Z");
+  });
+
+  it("keeps two lower months apart behind an upgrade, so a late refund of the first leaves the second", async () => {
+    const first = await paid("pro");
+    await travelTo("2027-01-05T09:00:00.000Z");
+    const second = await paid("pro");
+    await paid("team");
+    expect([first, second].map(monthEnd)).toEqual(["2027-02-10T09:00:00.000Z", "2027-03-13T09:00:00.000Z"]);
+    await travelTo("2027-02-12T09:00:00.000Z");
+    await refundAll(first);
+    expect(await current()).toMatchObject({ plan: "pro", periodEnd: "2027-03-13T09:00:00.000Z" });
+  });
+
+  it("logs a refund for review when its order has no month end, and leaves the other order alone", async () => {
+    const first = await paid("pro");
+    await travelTo("2027-01-05T09:00:00.000Z");
+    const second = await paid("pro");
+    // As left by an older version of the API that applies a payment right after the migration.
+    api.db.sqlite.prepare("UPDATE payment_orders SET month_end = NULL WHERE payment_id = ?").run(first);
+    const before = await current();
+    expect((await refundAll(first)).status).toBe(200);
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("no month end"));
+    expect(await current()).toEqual(before);
+    expect(monthEnd(second)).toBe(before.periodEnd);
+  });
+
+  it("moves the lower months once when the same upgrade is reported again at the same moment", async () => {
+    const lower = await paid("pro");
+    await travelTo("2026-12-31T09:00:00.000Z");
+    const { body } = await checkout("team");
+    // Stands in for the other delivery, applied after this one has read the order as unpaid.
+    api.db.before("SELECT * FROM subscriptions", () => api.db.sqlite.exec(
+      `UPDATE subscriptions SET plan = 'team', period_end = '2027-01-31T09:00:00.000Z', next_plan = 'pro',
+         next_period_end = '2027-02-10T09:00:00.000Z', last_order_id = '${body.orderId}', version = version + 1;
+       UPDATE payment_orders SET month_end = '2027-02-10T09:00:00.000Z' WHERE status = 'paid';
+       UPDATE payment_orders SET status = 'paid', payment_id = 'pay_same', paid_at = '2026-12-31T09:00:00.000Z',
+         month_end = '2027-01-31T09:00:00.000Z' WHERE id = '${body.orderId}'`,
+    ));
+    expect((await deliver(paymentEvent(body.orderId, body.amountPaise, { id: "pay_same" }))).status).toBe(200);
+    expect(await current()).toMatchObject({ plan: "team", nextPeriodEnd: "2027-02-10T09:00:00.000Z" });
+    expect(monthEnd(lower)).toBe("2027-02-10T09:00:00.000Z");
+  });
+
+  it("decides again when the subscription changes just before the refund is written", async () => {
+    const payment = await paid("pro");
+    // Stands in for a renewal that is applied between the refund's reads and its write.
+    api.db.before("UPDATE payment_orders SET refunded_at", () => api.db.sqlite.exec(
+      `UPDATE subscriptions SET period_end = '2027-02-10T09:00:00.000Z', version = version + 1;
+       INSERT INTO payment_orders (id, user_id, plan, amount_paise, currency, status, payment_id, created_at, paid_at, month_end)
+       SELECT 'order_race', user_id, plan, amount_paise, currency, 'paid', 'pay_race', created_at,
+         '2026-12-10T09:00:01.000Z', '2027-02-10T09:00:00.000Z' FROM payment_orders`,
+    ));
+    expect((await refundAll(payment)).status).toBe(200);
+    expect(await current()).toMatchObject({ plan: "pro", periodEnd: FIRST_END });
+  });
+
+  it("applies both a refund and a payment at the same moment", async () => {
+    const first = await paid("pro");
+    await travelTo("2027-01-05T09:00:00.000Z");
+    const second = await paid("pro");
+    const { body } = await checkout("team");
+    await Promise.all([
+      refundAll(first),
+      deliver(paymentEvent(body.orderId, PRICES.team)),
+    ]);
+    expect(await current()).toMatchObject({ plan: "team", nextPlan: "pro", periodEnd: "2027-02-05T09:00:00.000Z" });
+    // Five days are left, whichever came first.
+    expect((await current()).nextPeriodEnd).toBe("2027-02-10T09:00:00.000Z");
+    expect(monthEnd(second)).toBe("2027-02-10T09:00:00.000Z");
+  });
+
+  it("ends the plan when the user cancels at the same moment", async () => {
+    const payment = await paid("pro");
+    const [refunded] = await Promise.all([refundAll(payment), user.send("POST", "/subscription/cancel")]);
+    expect(refunded.status).toBe(200);
+    expect(await current()).toMatchObject({ plan: "free", status: "expired" });
+  });
+
+  it("asks for the refund again while the database is down, also if only half was done", async () => {
+    const payment = await paid("pro");
+    const event = refundEvent(payment, PRICES.pro);
+    const outage = new Error("D1_ERROR: Network connection lost.");
+    api.db.outage = outage;
+    expect((await deliver(event)).status).toBe(503);
+    api.db.outage = null;
+    // The refund is saved, and the database goes away before the month is taken back.
+    api.db.before("UPDATE payment_orders SET refunded_at", () => { throw outage; });
+    expect((await deliver(event)).status).toBe(503);
+    expect(saved()).toBe(1);
+    expect((await current()).plan).toBe("pro");
+    expect((await deliver(event)).status).toBe(200);
+    expect((await current()).plan).toBe("free");
+  });
+
+  it("answers 503 when the subscription keeps changing", async () => {
+    const payment = await paid("pro");
+    const change = () => {
+      api.db.sqlite.exec("UPDATE subscriptions SET version = version + 1");
+      api.db.before("UPDATE payment_orders SET refunded_at", change);
+    };
+    change();
+    const event = refundEvent(payment, PRICES.pro);
+    expect((await deliver(event)).status).toBe(503);
+    expect((await current()).plan).toBe("pro");
+    api.db.before("UPDATE payment_orders SET refunded_at", () => {});
+    expect((await deliver(event)).status).toBe(200);
+    expect((await current()).plan).toBe("free");
+  });
+
+  it("accepts and logs malformed refunds", async () => {
+    const payment = await paid("pro");
+    for (const body of [
+      '{"event":"refund.processed"}',
+      '{"event":"refund.processed","payload":{"refund":null}}',
+      refundEvent(payment, -1),
+      refundEvent(payment, PRICES.pro, { payment_id: null }),
+      refundEvent(payment, PRICES.pro, { amount: "49900" }),
+    ]) {
+      expect((await deliver(body)).status).toBe(200);
+      expect(console.error).toHaveBeenLastCalledWith(expect.stringContaining("malformed"), expect.anything());
+    }
+    expect((await current()).plan).toBe("pro");
+  });
+
+  it("refuses a refund with a wrong signature", async () => {
+    const payment = await paid("pro");
+    const event = refundEvent(payment, PRICES.pro);
+    expect((await deliver(event, sign(event, "other"))).status).toBe(401);
+    expect((await current()).plan).toBe("pro");
+  });
+});
+
 describe("changing the subscription", () => {
   it("upgrades at once, and lets the paid lower days follow", async () => {
     await buy("pro");
