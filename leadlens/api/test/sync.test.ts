@@ -22,6 +22,7 @@ describe("leads", () => {
     expect(created.status).toBe(201);
     expect(created.body).toEqual({
       ...leadInput(LEAD),
+      followUpDate: null,
       photoKey: null,
       workspaceId: null,
       scannedBy: ashaId,

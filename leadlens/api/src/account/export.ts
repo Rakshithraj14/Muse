@@ -5,6 +5,9 @@
 const PARTS = {
   leads: "SELECT * FROM leads WHERE user_id = ?1 ORDER BY created_at, id",
   events: "SELECT * FROM events WHERE user_id = ?1 ORDER BY created_at, id",
+  reminders: "SELECT * FROM reminders WHERE user_id = ?1 ORDER BY due_date, created_at, id",
+  pushSubscriptions:
+    "SELECT id, endpoint, user_agent, created_at, updated_at FROM push_subscriptions WHERE user_id = ?1 ORDER BY created_at, id",
   companyProfile: "SELECT * FROM company_profiles WHERE user_id = ?1",
   scoringCriteria: "SELECT * FROM scoring_criteria WHERE user_id = ?1",
   messageTemplates: "SELECT * FROM message_templates WHERE user_id = ?1",

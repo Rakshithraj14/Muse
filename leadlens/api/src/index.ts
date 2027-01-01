@@ -13,6 +13,8 @@ import { leadRoutes } from "./routes/leads";
 import { messageRoutes } from "./routes/messages";
 import { photoRoutes } from "./routes/photos";
 import { planRoutes } from "./routes/plans";
+import { pushRoutes } from "./routes/push";
+import { reminderRoutes } from "./routes/reminders";
 import { scanRoutes } from "./routes/scan";
 import { scoringRoutes } from "./routes/scoring";
 import { sequenceRoutes } from "./routes/sequences";
@@ -25,6 +27,8 @@ const routes: Route[] = [
   ...leadRoutes,
   ...photoRoutes,
   ...eventRoutes,
+  ...reminderRoutes,
+  ...pushRoutes,
   ...planRoutes,
   ...billingRoutes,
   ...scanRoutes,

@@ -15,6 +15,7 @@ interface LeadRow extends SyncRow {
   notes: string;
   status: LeadStatus;
   event_id: string | null;
+  follow_up_date: string | null;
   photo_key: string | null;
   workspace_id: string | null;
   scanned_by: string | null;
@@ -67,6 +68,7 @@ export const leads: SyncTable<SyncedLead> = {
     notes: "notes",
     status: "status",
     eventId: "event_id",
+    followUpDate: "follow_up_date",
     scoreRating: "score_rating",
     scorePoints: "score_points",
     scoreWhy: "score_why",
@@ -95,6 +97,7 @@ export const leads: SyncTable<SyncedLead> = {
     notes: row.notes,
     status: row.status,
     eventId: row.event_id,
+    followUpDate: row.follow_up_date ?? null,
     photoKey: row.photo_key,
     workspaceId: row.workspace_id ?? null,
     scannedBy: row.scanned_by ?? row.user_id,

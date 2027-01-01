@@ -59,6 +59,14 @@ async function fillEverything(): Promise<string> {
   run("INSERT INTO scoring_criteria (user_id, criteria_json, mode, updated_at) VALUES (?, '[]', 'custom', ?)", asha.id, AT);
   run("INSERT INTO message_templates (user_id, matrix_json, updated_at) VALUES (?, '{}', ?)", asha.id, AT);
   run(
+    "INSERT INTO reminders (user_id, id, lead_id, title, note, due_date, due_time, completed_at, created_at, updated_at, version, deleted_at) VALUES (?, ?, ?, 'Call back', 'Pricing', '2027-01-05', '10:00', NULL, ?, ?, 1, NULL)",
+    asha.id, idOf(90), LEAD, AT, AT,
+  );
+  run(
+    "INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, user_agent, created_at, updated_at) VALUES ('sub1', ?, 'https://fcm.googleapis.com/fcm/send/a', 'key_p256dh_secret', 'key_auth_secret', 'TestBrowser', ?, ?)",
+    asha.id, AT, AT,
+  );
+  run(
     "INSERT INTO scans (user_id, id, period, status, started_at, result) VALUES (?, 'scan1', '2026-12', 'done', ?, ?)",
     asha.id, AT, '{"contact":{"name":"Meera"}}',
   );
@@ -118,7 +126,7 @@ describe("GET /account/export", () => {
 
     // A new table with user data has to be added to the export, or named here with a reason.
     const exported = [
-      "users", "leads", "events", "company_profiles", "scoring_criteria", "message_templates", "cards", "card_leads", "followup_sequences", "followup_steps",
+      "users", "leads", "events", "reminders", "push_subscriptions", "company_profiles", "scoring_criteria", "message_templates", "cards", "card_leads", "followup_sequences", "followup_steps",
       "scans", "ocr_scans", "company_profile_lookups", "subscriptions", "payment_orders", "refunds",
       "workspaces", "workspace_members", "workspace_invites",
     ];

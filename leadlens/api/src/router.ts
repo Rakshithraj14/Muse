@@ -31,6 +31,10 @@ export interface Env {
   WORKSPACES_ENABLED?: string;
   /** Optional company enrichment provider key. */
   ENRICHMENT_API_KEY?: string;
+  /** Optional Web Push VAPID keys. Sending stays off until both public and private keys are set. */
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY?: string;
+  VAPID_SUBJECT?: string;
 }
 
 export interface RouteContext {

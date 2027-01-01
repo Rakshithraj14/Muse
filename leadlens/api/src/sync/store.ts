@@ -16,7 +16,7 @@ type Fields = Record<string, unknown>;
 
 export interface SyncTable<Item> {
   /** Table and column names go into the SQL as they are, so they must be constants. */
-  name: "leads" | "events";
+  name: "leads" | "events" | "reminders";
   /** The column of each field a user can change. */
   columns: Record<string, string>;
   toItem: (row: any) => Item;
