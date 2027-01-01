@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./crm": "./src/crm.ts",
     "./mail": "./src/mail.ts",
     "./messages": "./src/messages.ts",
     "./public-card": "./src/public-card.ts",

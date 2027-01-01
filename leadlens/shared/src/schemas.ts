@@ -3,16 +3,19 @@ import type {
   Card,
   CompanyProfile,
   CompanyProfileDraft,
+  CrmFieldMappingMap,
   EventAiSummary,
   Lead,
   LeadEvent,
   LeadStatus,
+  LeadVoiceNote,
   MessageMatrix,
   PaidPlan,
   PushSubscriptionInput,
   Reminder,
   ScoringCriteriaConfig,
 } from "./index";
+import { CRM_PROVIDER_IDS, isSafeTargetFieldName } from "./crm";
 import type { MailScheduleSettings, RatingMailTemplates } from "./mail";
 import { isValidTimezone } from "./mail";
 
@@ -46,6 +49,25 @@ export const leadScoreSchema = z.object({
   breakdown: z.array(scoringBreakdownItemSchema).max(12).optional(),
 });
 
+export const leadVoiceNoteSchema = z.strictObject({
+  id: idSchema,
+  text: text(2000).min(1, "Enter voice note text"),
+  label: text(40).optional(),
+  createdAt: time,
+});
+
+export const MAX_VOICE_NOTES_PER_LEAD = 50;
+
+export function safeParseVoiceNotes(raw: string | null | undefined): LeadVoiceNote[] | null {
+  if (!raw) return null;
+  try {
+    const parsed = z.array(leadVoiceNoteSchema).max(MAX_VOICE_NOTES_PER_LEAD).safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Unknown keys are refused rather than ignored, so nothing a device sends is lost silently.
  * That includes `thumbnail` and `poster`: images do not belong in these requests.
@@ -66,6 +88,7 @@ const leadFields = z.strictObject({
   scorePitch: text(1000).nullable().optional(),
   scoreBreakdown: z.array(scoringBreakdownItemSchema).max(12).nullable().optional(),
   scoreProfileHash: text(64).nullable().optional(),
+  voiceNotes: z.array(leadVoiceNoteSchema).max(MAX_VOICE_NOTES_PER_LEAD).nullable().optional(),
   isFavorite: z.boolean().optional(),
   archivedAt: time.nullable().optional(),
 });
@@ -466,10 +489,53 @@ export const workspaceMergeSchema = z
   );
 export type WorkspaceMergeInput = z.output<typeof workspaceMergeSchema>;
 
-export const crmPushSchema = z.strictObject({
-  provider: z.enum(["hubspot", "zoho", "sheets"]),
-  leadIds: z.array(idSchema).min(1).max(200),
+export const crmProviderSchema = z.enum(
+  CRM_PROVIDER_IDS as unknown as [
+    "salesforce",
+    "pipedrive",
+    "hubspot",
+    "zoho",
+    "sheets",
+  ],
+);
+
+const crmTargetFieldSchema = z
+  .string()
+  .trim()
+  .max(80, "Field name must be 80 characters or fewer")
+  .refine(
+    isSafeTargetFieldName,
+    "Use letters, numbers, spaces, dots, hyphens, or underscores only (no reserved names).",
+  );
+
+export const crmFieldMappingMapSchema = z.strictObject({
+  name: crmTargetFieldSchema.optional(),
+  firstName: crmTargetFieldSchema.optional(),
+  lastName: crmTargetFieldSchema.optional(),
+  company: crmTargetFieldSchema.optional(),
+  phone: crmTargetFieldSchema.optional(),
+  email: crmTargetFieldSchema.optional(),
+  website: crmTargetFieldSchema.optional(),
+  status: crmTargetFieldSchema.optional(),
+  rating: crmTargetFieldSchema.optional(),
+  eventName: crmTargetFieldSchema.optional(),
+  notes: crmTargetFieldSchema.optional(),
+  voiceContext: crmTargetFieldSchema.optional(),
+  createdAt: crmTargetFieldSchema.optional(),
 });
+
+export const crmFieldMappingSaveSchema = z.strictObject({
+  provider: crmProviderSchema,
+  mapping: crmFieldMappingMapSchema,
+});
+
+export const crmPushSchema = z.strictObject({
+  provider: crmProviderSchema,
+  leadIds: z.array(idSchema).min(1).max(200),
+  mapping: crmFieldMappingMapSchema.optional(),
+});
+
+true satisfies Same<z.output<typeof crmFieldMappingMapSchema>, CrmFieldMappingMap>;
 
 export const enrichLeadSchema = z.strictObject({
   company: text(200).optional(),

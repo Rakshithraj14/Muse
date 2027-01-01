@@ -1,6 +1,12 @@
-import type { LeadScore, MessageChannel, MessageMatrix, MessageTemplate } from "./index";
+import type { FollowUpTone, LeadScore, LeadVoiceNote, MessageChannel, MessageMatrix, MessageTemplate } from "./index";
 
 export type MessageRating = LeadScore["rating"];
+
+export const FOLLOW_UP_TONES: ReadonlyArray<{ id: FollowUpTone; label: string; description: string }> = [
+  { id: "formal", label: "Formal", description: "Polished and executive" },
+  { id: "friendly", label: "Friendly", description: "Warm and conversational" },
+  { id: "short", label: "Short", description: "Concise, two lines max" },
+];
 
 export const MESSAGE_RATINGS: ReadonlyArray<{ id: MessageRating; label: string; description: string }> = [
   { id: "hot", label: "Hot", description: "Strong fit, ready to act" },
@@ -28,6 +34,7 @@ export const MESSAGE_PLACEHOLDERS: ReadonlyArray<MessagePlaceholder> = [
   { token: "{{sender_company}}", label: "Your company", sample: "GPU.NET" },
   { token: "{{pitch}}", label: "AI pitch", sample: "Share our Q1 enterprise pilot benchmarks for your team." },
   { token: "{{score}}", label: "Lead score", sample: "86" },
+  { token: "{{voice_context}}", label: "Voice notes", sample: "Asked for Q1 pilot quote and SOC2 deck." },
 ];
 
 export const DEFAULT_MESSAGE_MATRIX: MessageMatrix = {
@@ -127,6 +134,7 @@ export interface TemplateVariables {
   sender_company?: string;
   pitch?: string;
   score?: string | number | null;
+  voice_context?: string;
 }
 
 export const SAMPLE_TEMPLATE_VARS: Record<keyof TemplateVariables, string> = {
@@ -138,7 +146,34 @@ export const SAMPLE_TEMPLATE_VARS: Record<keyof TemplateVariables, string> = {
   sender_company: "GPU.NET",
   pitch: "Share our Q1 enterprise pilot benchmarks for your team.",
   score: "86",
+  voice_context: "Asked for Q1 pilot quote and SOC2 deck.",
 };
+
+/**
+ * Formats multiple timestamped voice notes into concise, chronological context suitable
+ * for follow-up emails, WhatsApp messages, and CRM exports. Truncates cleanly on word bounds.
+ */
+export function formatVoiceNotesContext(
+  voiceNotes: readonly LeadVoiceNote[] | null | undefined,
+  maxChars = 420,
+): string {
+  if (!Array.isArray(voiceNotes) || voiceNotes.length === 0) return "";
+  const cleaned = [...voiceNotes]
+    .filter((note) => note && typeof note.text === "string" && note.text.trim().length > 0)
+    .sort((a, b) => (a.createdAt || "").localeCompare(b.createdAt || ""))
+    .map((note) => {
+      const label = note.label?.trim();
+      const text = note.text.trim().replace(/\s+/g, " ");
+      return label ? `[${label}] ${text}` : text;
+    });
+  if (cleaned.length === 0) return "";
+  const joined = cleaned.join(" | ");
+  if (joined.length <= maxChars) return joined;
+  const sliced = joined.slice(0, Math.max(0, maxChars - 3));
+  const lastSpace = sliced.lastIndexOf(" ");
+  const boundary = lastSpace > maxChars * 0.6 ? sliced.slice(0, lastSpace) : sliced;
+  return `${boundary.trimEnd()}...`;
+}
 
 /**
  * Replaces `{{placeholder}}` tokens in a message template and tidies stray spaces or blank lines
@@ -157,6 +192,7 @@ export function renderMessageTemplate(
     sender_company: (vars.sender_company ?? "").trim(),
     pitch: (vars.pitch ?? "").trim(),
     score: vars.score !== null && vars.score !== undefined ? String(vars.score) : "",
+    voice_context: (vars.voice_context ?? "").trim(),
   };
 
   const replace = (text: string) =>
@@ -174,6 +210,169 @@ export function renderMessageTemplate(
     subject: replace(template.subject),
     body: replace(template.body),
   };
+}
+
+/**
+ * Injects voice note context into a rendered draft if it isn't already present.
+ * Kept natural and free of em-dashes.
+ */
+export function weaveVoiceContext(
+  draft: MessageTemplate,
+  voiceContext: string,
+  channel: MessageChannel,
+): MessageTemplate {
+  const context = voiceContext.trim();
+  if (!context) return draft;
+  if (draft.body.includes(context)) return draft;
+
+  const line =
+    channel === "whatsapp"
+      ? `From my notes: ${context}`
+      : `A quick note from our conversation: ${context}`;
+
+  // Place before sign-off ("Best," / "Regards," / "Sincerely,") in email drafts when possible.
+  if (channel === "email") {
+    const signOffMatch = /\n\n(?:Best|Warm regards|Regards|Sincerely|Cheers|Thanks),?\n/.exec(draft.body);
+    if (signOffMatch && signOffMatch.index !== undefined) {
+      const before = draft.body.slice(0, signOffMatch.index).trimEnd();
+      const after = draft.body.slice(signOffMatch.index);
+      return {
+        subject: draft.subject,
+        body: `${before}\n\n${line}${after}`,
+      };
+    }
+  }
+
+  return {
+    subject: draft.subject,
+    body: [draft.body.trim(), line].filter(Boolean).join(channel === "email" ? "\n\n" : "\n"),
+  };
+}
+
+/**
+ * Shapes an email or WhatsApp draft into the requested tone: formal, friendly, or short.
+ * Preserves key user content and voice context without introducing em-dashes.
+ */
+export function applyFollowUpTone(
+  draft: MessageTemplate,
+  tone: FollowUpTone,
+  channel: MessageChannel,
+  vars: TemplateVariables = {},
+): MessageTemplate {
+  const firstName = (vars.first_name ?? "").trim() || "there";
+  const event = (vars.event ?? "").trim() || "our recent chat";
+  const company = (vars.company ?? "").trim() || "your team";
+  const sender = (vars.sender_name ?? "").trim();
+  const voice = (vars.voice_context ?? "").trim();
+  const pitch = (vars.pitch ?? "").trim();
+
+  if (tone === "friendly") {
+    let body = draft.body.trim();
+    if (channel === "email") {
+      body = body
+        .replace(/^Dear\s+/i, "Hi ")
+        .replace(/\bSincerely,/i, "Cheers,")
+        .replace(/\bKind regards,/i, "Warmly,");
+    }
+    const subject = channel === "email" ? draft.subject.trim() || `Great meeting you at ${event}, ${firstName}` : "";
+    return { subject, body };
+  }
+
+  if (tone === "formal") {
+    let body = draft.body
+      .trim()
+      .replace(/^Hi\s+([^,\n!]+)[,!]/i, "Dear $1,")
+      .replace(/^Hey\s+([^,\n!]+)[,!]/i, "Dear $1,")
+      .replace(/\blovely meeting you\b/gi, "it was a pleasure speaking with you")
+      .replace(/\bgreat meeting you\b/gi, "it was a pleasure meeting you")
+      .replace(/\bgrab 15 mins\b/gi, "schedule a 15-minute call")
+      .replace(/\bjump on a brief intro call\b/gi, "arrange a brief introductory call")
+      .replace(/\bno rush\.?/gi, "Please let me know at your convenience.")
+      .replace(/\bBest,\s*$/im, "Warm regards,")
+      .replace(/\bCheers,\s*$/im, "Warm regards,")
+      .replace(/!/g, ".");
+
+    const subject =
+      channel === "email"
+        ? (draft.subject.trim() || `Follow-up regarding ${company} (${event})`).replace(/!/g, "")
+        : "";
+    return { subject, body };
+  }
+
+  // tone === "short"
+  const concisePitch = pitch ? pitch.split(/(?<=[.!?])\s+/)[0] ?? pitch : "";
+  const conciseVoice = voice ? formatShortSnippet(voice, 110) : "";
+
+  if (channel === "whatsapp") {
+    const parts = [
+      `Hi ${firstName}, great meeting at ${event}.`,
+      conciseVoice ? `Re: ${conciseVoice}` : concisePitch,
+      "Open to a quick 10-min call this week?",
+    ].filter(Boolean);
+    return { subject: "", body: parts.join(" ") };
+  }
+
+  const lines = [
+    `Hi ${firstName},`,
+    "",
+    [
+      `Good meeting you at ${event}.`,
+      conciseVoice ? `Noted from our chat: ${conciseVoice}` : concisePitch,
+    ]
+      .filter(Boolean)
+      .join(" "),
+    "",
+    "Open to a quick 10-minute call this week?",
+    sender ? `\n${sender}` : "",
+  ]
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+
+  return {
+    subject: draft.subject.trim() || `Quick follow-up, ${firstName}`,
+    body: lines,
+  };
+}
+
+function formatShortSnippet(text: string, maxLen: number): string {
+  const clean = text.trim().replace(/\s+/g, " ");
+  if (clean.length <= maxLen) return clean.endsWith(".") ? clean : `${clean}.`;
+  const cut = clean.slice(0, maxLen - 3);
+  const space = cut.lastIndexOf(" ");
+  return `${(space > maxLen * 0.5 ? cut.slice(0, space) : cut).trimEnd()}...`;
+}
+
+/**
+ * Generates a complete follow-up draft for WhatsApp or Email using the rating matrix template
+ * (or a clean default fallback when unrated), voice notes context, and requested tone.
+ */
+export function buildFollowUpDraft(options: {
+  matrix: MessageMatrix;
+  rating: MessageRating | null | undefined;
+  channel: MessageChannel;
+  tone: FollowUpTone;
+  vars: TemplateVariables;
+  includeVoiceContext?: boolean;
+}): MessageTemplate {
+  const effectiveRating: MessageRating = options.rating ?? "warm";
+  const baseTemplate = options.matrix[effectiveRating][options.channel];
+  const includeVoice = options.includeVoiceContext !== false;
+  const voiceContext = includeVoice ? (options.vars.voice_context ?? "").trim() : "";
+
+  const rendered = renderMessageTemplate(baseTemplate, {
+    ...options.vars,
+    voice_context: voiceContext,
+  });
+
+  const withContext = includeVoice
+    ? weaveVoiceContext(rendered, voiceContext, options.channel)
+    : rendered;
+
+  return applyFollowUpTone(withContext, options.tone, options.channel, {
+    ...options.vars,
+    voice_context: voiceContext,
+  });
 }
 
 export function isTemplateEdited(

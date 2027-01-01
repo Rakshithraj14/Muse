@@ -63,6 +63,18 @@ export interface LeadEvent {
   updatedAt: IsoDateTime;
 }
 
+/** A single saved voice note attached to a lead (transcript only; audio is never stored). */
+export interface LeadVoiceNote {
+  id: string;
+  text: string;
+  /** Optional short label, e.g. "Pricing", "Demo", or "Booth chat". */
+  label?: string | undefined;
+  createdAt: IsoDateTime;
+}
+
+/** Tone used when generating follow-up email and WhatsApp drafts. */
+export type FollowUpTone = "formal" | "friendly" | "short";
+
 export interface Lead extends ContactFields {
   id: string;
   notes: string;
@@ -86,6 +98,8 @@ export interface Lead extends ContactFields {
   scoreBreakdown?: ScoringBreakdownItem[] | null;
   /** Deterministic fingerprint of the company profile used to compute the current score. */
   scoreProfileHash?: string | null;
+  /** Multiple timestamped voice notes whose transcripts provide context for follow-ups. */
+  voiceNotes?: LeadVoiceNote[] | null;
   /** Starred / favourite contact for quick triage. */
   isFavorite?: boolean;
   /** ISO UTC timestamp when archived; null or omitted while active. */
@@ -454,30 +468,83 @@ export type WorkspaceLead = SyncedLead & {
   mergedFrom: Array<{ userId: string; name: string; leadId: string }>;
 };
 
+export interface AnalyticsEventRow {
+  eventId: string | null;
+  eventName: string;
+  count: number;
+  hotCount?: number;
+  warmCount?: number;
+  coldCount?: number;
+  followUpCount?: number;
+  connectedCount?: number;
+  date?: string | null;
+  location?: string;
+}
+
 export interface AnalyticsSummary {
   totalLeads: number;
   leadsLast7Days: number;
   leadsLast30Days: number;
   byStatus: Record<LeadStatus, number>;
+  byRating: {
+    hot: number;
+    warm: number;
+    cold: number;
+    unrated: number;
+  };
+  /** Active (non-archived) leads that are hot, warm, or marked follow-up. */
+  opportunities: number;
+  remindersDue: {
+    overdue: number;
+    today: number;
+    upcoming: number;
+    completed: number;
+  };
   withPhone: number;
   withEmail: number;
   withBoth: number;
   missingContact: number;
   scansPerDay: Array<{ date: string; count: number }>;
-  byEvent: Array<{ eventId: string | null; eventName: string; count: number }>;
+  byEvent: AnalyticsEventRow[];
   aiScansThisMonth: number;
   sequencesActive: number;
   sequencesReplied: number;
   responseRate: number;
 }
 
-export type CrmProviderId = "hubspot" | "zoho" | "sheets";
+export type CrmProviderId = "hubspot" | "zoho" | "sheets" | "salesforce" | "pipedrive";
+
+export type CrmLeadFieldKey =
+  | "name"
+  | "firstName"
+  | "lastName"
+  | "company"
+  | "phone"
+  | "email"
+  | "website"
+  | "status"
+  | "rating"
+  | "eventName"
+  | "notes"
+  | "voiceContext"
+  | "createdAt";
+
+export type CrmFieldMappingMap = Partial<Record<CrmLeadFieldKey, string>>;
+
+export interface CrmFieldMapping {
+  provider: CrmProviderId;
+  mapping: CrmFieldMappingMap;
+  isCustom: boolean;
+  updatedAt: IsoDateTime | null;
+}
 
 export interface CrmPushResult {
   provider: CrmProviderId;
   pushed: number;
   skipped: number;
   mode: "mock" | "live";
+  mappingApplied?: boolean;
+  preview?: unknown;
   records: Array<{ leadId: string; externalId: string; status: "created" | "updated" | "skipped" }>;
 }
 
