@@ -248,7 +248,7 @@ export interface CardFields {
   website: string;
   location: string;
   bio: string;
-  /** Optional LinkedIn URL or handle, shown as the IN chip on the split card. */
+  /** Optional LinkedIn URL or handle, shown as the IN chip on the visiting card. */
   linkedin?: string | undefined;
   /** Optional hex brand colour override (e.g. "#ff6a00"). Falls back to company brand colour. */
   brandColor?: string | undefined;

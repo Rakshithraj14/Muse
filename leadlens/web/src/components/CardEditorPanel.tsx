@@ -463,7 +463,7 @@ export function CardEditorPanel() {
             hint={
               companyBrandColor
                 ? `Leave blank to inherit your company brand colour (${companyBrandColor.toUpperCase()}).`
-                : "Adapts the split card panel, contact chips, traces, and QR accent."
+                : "Adapts the flipping card front face, contact chips, traces, and back QR accent."
             }
             onChange={(hex) => updateField("brandColor", hex || undefined)}
           />

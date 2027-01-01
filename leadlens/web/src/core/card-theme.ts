@@ -141,9 +141,9 @@ export function contrastRatio(hexA: string, hexB: string): number {
 }
 
 /**
- * Derives a complete, accessible split-card palette from any company brand hex colour.
+ * Derives a complete, accessible flipping-card palette from any company brand hex colour.
  * Preserves the signature orange glow on bright warm brands and the slate-navy sheen on dark brands,
- * while keeping QR modules crisp and scannable on the right-hand matte-black panel.
+ * while keeping QR modules crisp and scannable on the matte-black back face.
  */
 export function deriveCardTheme(rawColor?: string | null): CardTheme {
   const base = normalizeBrandColor(rawColor);

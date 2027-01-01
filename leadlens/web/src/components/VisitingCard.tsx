@@ -1,5 +1,5 @@
 import type { PublicCard } from "@leadlens/shared";
-import { useMemo } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   deriveCardTheme,
   linkedinHandle,
@@ -8,13 +8,14 @@ import {
 } from "../core/card-theme";
 import { personInitials } from "../core/lead-actions";
 import { qrShape } from "../core/qr-shape";
+import { saveQrImage } from "../qr-image";
 import { Icon } from "./Icon";
 
 /** Sized by the card's own width, and smaller for long names instead of a cut-off end. */
 function nameSize(name: string): string {
-  if (name.length > 36) return "text-[clamp(1.125rem,3.6cqi,1.45rem)]";
-  if (name.length > 18) return "text-[clamp(1.25rem,4.4cqi,1.7rem)]";
-  return "text-[clamp(1.5rem,5.4cqi,2.05rem)]";
+  if (name.length > 36) return "text-[clamp(1.125rem,3.8cqi,1.5rem)]";
+  if (name.length > 18) return "text-[clamp(1.3125rem,5cqi,1.875rem)]";
+  return "text-[clamp(1.625rem,6.4cqi,2.375rem)]";
 }
 
 interface VisitingCardProps {
@@ -25,16 +26,29 @@ interface VisitingCardProps {
 }
 
 /**
- * Split digital visiting card matching the user's original orange/dark reference design:
- * left brand-colour panel with logo, identity, terminal command, TEL/MAIL/IN chips, and PCB traces;
- * right matte-black panel framing a high-contrast QR square with `visit our website_`.
+ * 3D flipping digital visiting card:
+ * front face carries the adaptive brand colour, logo, identity, terminal command line,
+ * TEL/MAIL/IN contact chips, and PCB circuit traces;
+ * back face is matte black with a large, scannable brand-tinted QR square.
  */
 export function VisitingCard({ card, url, nameAs: Name = "h1" }: VisitingCardProps) {
+  const [wantsBack, setWantsBack] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const showButton = useRef<HTMLButtonElement>(null);
+  const hideButton = useRef<HTMLButtonElement>(null);
+
   const theme = useMemo(() => deriveCardTheme(card.brandColor), [card.brandColor]);
   const qr = useMemo(() => (url ? qrShape(url) : null), [url]);
   const logoSrc = useMemo(() => safeLogoSrc(card.logoUrl), [card.logoUrl]);
   const command = useMemo(() => terminalLine(card), [card.name, card.website, card.email, card.company]);
   const inHandle = linkedinHandle(card.linkedin);
+  const isTurned = wantsBack && qr !== null;
+
+  function turn(next: boolean) {
+    setWantsBack(next);
+    // The side that turns away cannot keep the focus. Wait until the other one can take it.
+    requestAnimationFrame(() => (next ? hideButton : showButton).current?.focus({ preventScroll: true }));
+  }
 
   const chips: Array<{ tag: string; label: string; value: string; isEmail?: boolean }> = [];
   if (card.phone.trim()) chips.push({ tag: "TEL", label: "Phone", value: card.phone.trim() });
@@ -42,24 +56,25 @@ export function VisitingCard({ card, url, nameAs: Name = "h1" }: VisitingCardPro
   if (inHandle) chips.push({ tag: "IN", label: "LinkedIn", value: inHandle });
 
   const markText = (card.company.trim() || card.name.trim()).slice(0, 1).toUpperCase() || personInitials(card.name);
+  const cardShadow = `0 22px 48px -24px rgb(0 0 0 / 0.8), 0 0 42px -16px ${theme.base}55`;
 
   return (
-    <div className="@container">
-      <article
-        aria-label={`Visiting card for ${card.name}`}
-        className="ecard-shell relative grid overflow-hidden rounded-[20px] border @[28rem]:grid-cols-[1.36fr_1fr]"
-        style={{
-          borderColor: theme.panelBorder,
-          boxShadow: `0 22px 48px -24px rgb(0 0 0 / 0.8), 0 0 42px -18px ${theme.base}55`,
-        }}
-      >
-        {/* Left panel: brand-colour surface with logo, identity, terminal line, chips, and circuit traces */}
-        <div
-          className="relative flex min-w-0 flex-col justify-between px-5 pt-5 pb-12 @[28rem]:px-6 @[28rem]:pt-6 @[28rem]:pb-14"
+    <div
+      className="@container [perspective:1400px]"
+      onKeyDown={(event) => event.key === "Escape" && isTurned && turn(false)}
+    >
+      <div className="visiting-card" data-turned={isTurned}>
+        {/* Front face: adaptive brand colour with logo, identity, terminal line, chips, and circuit traces */}
+        <article
+          aria-label={`Visiting card for ${card.name}`}
+          className="visiting-card-face flex flex-col justify-between px-5 pt-5 pb-4 @[28rem]:px-7 @[28rem]:pt-6 @[28rem]:pb-5"
           style={{
             background: theme.panelGradient,
+            borderColor: theme.panelBorder,
             color: theme.panelInk,
+            boxShadow: cardShadow,
           }}
+          inert={isTurned}
         >
           {/* Subtle top-left registration bracket */}
           <span
@@ -68,56 +83,76 @@ export function VisitingCard({ card, url, nameAs: Name = "h1" }: VisitingCardPro
             style={{ borderColor: theme.cornerMarkInk }}
           />
 
-          <div className="relative z-10 space-y-4">
-            {/* Company logo or monogram badge */}
-            <div
-              className="flex size-12 items-center justify-center overflow-hidden rounded-[13px] border @[28rem]:size-13"
-              style={{
-                backgroundColor: logoSrc ? "#ffffff" : theme.logoBg,
-                borderColor: theme.logoBorder,
-                color: theme.logoInk,
-                boxShadow: "0 6px 16px -8px rgb(0 0 0 / 0.45)",
-              }}
-            >
-              {logoSrc ? (
-                <img
-                  src={logoSrc}
-                  alt={card.company ? `${card.company} logo` : `${card.name} logo`}
-                  className="size-full object-contain p-1"
-                />
-              ) : (
-                <span aria-hidden="true" className="font-heading text-[1.45rem] leading-none font-black">
-                  {markText}
-                </span>
-              )}
+          <div className="relative z-10 flex flex-1 flex-col justify-between gap-5 pb-7 @[28rem]:gap-6 @[28rem]:pb-8">
+            {/* Top row: logo badge + flip trigger */}
+            <div className="flex items-start justify-between gap-3">
+              <div
+                className="flex size-13 shrink-0 items-center justify-center overflow-hidden rounded-[14px] border @[28rem]:size-14"
+                style={{
+                  backgroundColor: logoSrc ? "#ffffff" : theme.logoBg,
+                  borderColor: theme.logoBorder,
+                  color: theme.logoInk,
+                  boxShadow: "0 6px 16px -8px rgb(0 0 0 / 0.45)",
+                }}
+              >
+                {logoSrc ? (
+                  <img
+                    src={logoSrc}
+                    alt={card.company ? `${card.company} logo` : `${card.name} logo`}
+                    className="size-full object-contain p-1"
+                  />
+                ) : (
+                  <span aria-hidden="true" className="font-heading text-[1.5rem] leading-none font-black">
+                    {markText}
+                  </span>
+                )}
+              </div>
+
+              <button
+                ref={showButton}
+                type="button"
+                className="lens-button"
+                disabled={!qr}
+                aria-label={qr ? "Show QR code" : "QR code, ready once the card is saved"}
+                style={{
+                  backgroundColor: theme.chipBg,
+                  borderColor: theme.panelBorder,
+                  color: theme.isLightPanel ? "#f8fafc" : theme.panelInk,
+                }}
+                onClick={() => turn(true)}
+              >
+                <Icon name="qrCode" className="size-4.5" strokeWidth={2.1} />
+                <span>{qr ? "Flip QR" : "QR pending"}</span>
+              </button>
             </div>
 
             {/* Name, role, company */}
             <div className="min-w-0 wrap-anywhere">
               <Name
-                className={`font-heading leading-[1.06] font-extrabold tracking-[-0.028em] text-balance ${nameSize(card.name)}`}
+                className={`font-heading leading-[1.05] font-extrabold tracking-[-0.028em] text-balance ${nameSize(card.name)}`}
                 style={{ color: theme.panelInk }}
               >
                 {card.name}
               </Name>
-              {card.title && (
+              {(card.title || card.company) && (
                 <p
-                  className="mt-1 text-[0.875rem] leading-snug font-medium @[28rem]:text-[0.9375rem]"
+                  className="mt-1.5 text-[0.9375rem] leading-snug font-medium @[28rem]:text-[1.0625rem]"
                   style={{ color: theme.panelMutedInk }}
                 >
                   {card.title}
-                </p>
-              )}
-              {card.company && (
-                <p className="mt-0.5 text-[0.9375rem] leading-snug font-bold @[28rem]:text-[1rem]">
-                  {card.company}
+                  {card.title && card.company && " · "}
+                  {card.company && (
+                    <span className="font-bold" style={{ color: theme.panelInk }}>
+                      {card.company}
+                    </span>
+                  )}
                 </p>
               )}
             </div>
 
             {/* Terminal connection line */}
             <p
-              className="font-mono text-[0.75rem] leading-snug font-medium tracking-[-0.015em] break-all @[28rem]:text-[0.8125rem]"
+              className="font-mono text-[0.8125rem] leading-snug font-medium tracking-[-0.015em] break-all @[28rem]:text-[0.875rem]"
               style={{ color: theme.panelInk }}
             >
               {command.slice(0, -1)}
@@ -126,11 +161,11 @@ export function VisitingCard({ card, url, nameAs: Name = "h1" }: VisitingCardPro
 
             {/* TEL / MAIL / IN contact chips */}
             {chips.length > 0 && (
-              <ul className="space-y-2 pt-0.5">
+              <ul className="space-y-2">
                 {chips.map(({ tag, label, value, isEmail }) => (
                   <li key={tag} className="flex min-w-0 items-center gap-2.5">
                     <span
-                      className="inline-flex w-[3rem] shrink-0 items-center justify-center rounded-[7px] py-1 font-mono text-[0.65rem] leading-none font-bold tracking-[0.06em] uppercase @[28rem]:w-[3.25rem] @[28rem]:text-[0.6875rem]"
+                      className="inline-flex w-[3.25rem] shrink-0 items-center justify-center rounded-[7px] py-1 font-mono text-[0.6875rem] leading-none font-bold tracking-[0.06em] uppercase"
                       style={{
                         backgroundColor: theme.chipBg,
                         color: theme.chipInk,
@@ -138,7 +173,7 @@ export function VisitingCard({ card, url, nameAs: Name = "h1" }: VisitingCardPro
                     >
                       {tag}
                     </span>
-                    <span className="min-w-0 text-[0.8125rem] leading-tight font-semibold wrap-anywhere @[28rem]:text-[0.875rem]">
+                    <span className="min-w-0 text-[0.875rem] leading-tight font-semibold wrap-anywhere @[28rem]:text-[0.9375rem]">
                       <span className="sr-only">{label}: </span>
                       {isEmail ? <EmailText email={value} /> : value}
                     </span>
@@ -146,17 +181,53 @@ export function VisitingCard({ card, url, nameAs: Name = "h1" }: VisitingCardPro
                 ))}
               </ul>
             )}
+
+            {!qr && (
+              <p className="font-mono text-[0.75rem] leading-snug" style={{ color: theme.panelMutedInk }}>
+                QR code ready once the card is saved
+              </p>
+            )}
           </div>
 
-          {/* PCB circuit traces anchored to the bottom seam */}
+          {/* PCB circuit traces anchored along the bottom */}
           <CircuitTraces stroke={theme.traceStroke} />
-        </div>
 
-        {/* Right panel: matte black background framing the large brand-tinted QR square */}
-        <div className="flex flex-col items-center justify-center gap-3.5 bg-[#0b0a09] px-6 py-7 @[28rem]:gap-4 @[28rem]:p-6">
-          {qr ? (
+          <div
+            className="relative z-10 flex items-center justify-between gap-4 border-t pt-2.5 font-mono text-[0.75rem] font-medium"
+            style={{ borderColor: theme.panelBorder, color: theme.panelMutedInk }}
+          >
+            <span className="truncate">/c/{card.slug}</span>
+            <span className="shrink-0 font-heading font-extrabold tracking-[-0.02em]" style={{ color: theme.panelInk }}>
+              LeadLens
+            </span>
+          </div>
+        </article>
+
+        {/* Back face: matte black framing a large high-contrast brand-tinted QR square */}
+        <div
+          aria-label={`QR code for ${card.name}`}
+          className="visiting-card-face visiting-card-back flex flex-col items-center justify-center gap-4 bg-[#0b0a09] px-5 py-6 text-[#f5f7f0] @[28rem]:gap-5 @[28rem]:px-7 @[28rem]:py-7"
+          style={{
+            borderColor: `${theme.qrCaptionInk}66`,
+            boxShadow: cardShadow,
+          }}
+          inert={!isTurned}
+        >
+          {/* Corner registration brackets */}
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute top-3 left-3 size-3.5 border-t border-l"
+            style={{ borderColor: `${theme.qrCaptionInk}66` }}
+          />
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute right-3 bottom-3 size-3.5 border-r border-b"
+            style={{ borderColor: `${theme.qrCaptionInk}66` }}
+          />
+
+          {qr && (
             <div
-              className="w-full max-w-[13.5rem] overflow-hidden rounded-[6px] @[28rem]:max-w-[15rem]"
+              className="w-[min(68%,16.5rem)] overflow-hidden rounded-[12px] p-2 @[28rem]:w-[min(64%,17.5rem)]"
               style={{ backgroundColor: theme.qrBg }}
             >
               <svg
@@ -169,23 +240,10 @@ export function VisitingCard({ card, url, nameAs: Name = "h1" }: VisitingCardPro
                 <path d={qr.path} fill={theme.qrInk} />
               </svg>
             </div>
-          ) : (
-            <div
-              className="flex aspect-square w-full max-w-[13rem] flex-col items-center justify-center gap-2.5 rounded-[12px] border border-dashed px-4 text-center @[28rem]:max-w-[14rem]"
-              style={{
-                borderColor: `${theme.qrCaptionInk}66`,
-                color: theme.qrCaptionInk,
-              }}
-            >
-              <Icon name="qrCode" className="size-10 opacity-75" strokeWidth={1.7} />
-              <p className="font-mono text-[0.75rem] leading-snug">
-                QR code ready once the card is saved
-              </p>
-            </div>
           )}
 
           <p
-            className="flex items-center gap-2 font-mono text-[0.75rem] font-medium tracking-[0.04em] @[28rem]:text-[0.8125rem]"
+            className="flex items-center gap-2 font-mono text-[0.8125rem] font-medium tracking-[0.04em]"
             style={{ color: theme.qrCaptionInk }}
           >
             <span
@@ -195,8 +253,40 @@ export function VisitingCard({ card, url, nameAs: Name = "h1" }: VisitingCardPro
             />
             <span>visit our website_</span>
           </p>
+
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
+            <button
+              type="button"
+              className="card-button"
+              style={{ borderColor: `${theme.qrCaptionInk}55` }}
+              onClick={() => qr && saveQrImage(qr, card.slug).catch(() => setSaveFailed(true))}
+            >
+              <Icon name="download" className="size-4.5" strokeWidth={2} />
+              Save image
+            </button>
+            <button
+              ref={hideButton}
+              type="button"
+              className="card-button"
+              style={{
+                backgroundColor: theme.qrCaptionInk,
+                borderColor: theme.qrCaptionInk,
+                color: "#0b0a09",
+              }}
+              onClick={() => turn(false)}
+            >
+              <Icon name="rotateCw" className="size-4.5" strokeWidth={2.2} />
+              Turn back
+            </button>
+          </div>
+
+          {saveFailed && (
+            <p role="alert" className="text-[0.8125rem] font-semibold text-[#f5b841]">
+              Not saved. Take a screenshot instead.
+            </p>
+          )}
         </div>
-      </article>
+      </div>
     </div>
   );
 }
@@ -214,42 +304,42 @@ function EmailText({ email }: { email: string }) {
   );
 }
 
-/** Three crisp PCB circuit traces extending from the center seam to hollow circular pads. */
+/** Three crisp PCB circuit traces rising from the bottom-right edge to hollow circular pads. */
 function CircuitTraces({ stroke }: { stroke: string }) {
   return (
     <svg
       aria-hidden="true"
-      viewBox="0 0 360 54"
+      viewBox="0 0 420 56"
       preserveAspectRatio="xMaxYMax slice"
-      className="pointer-events-none absolute right-0 bottom-0 left-0 h-12 w-full @[28rem]:h-14"
+      className="pointer-events-none absolute right-0 bottom-9 left-0 h-12 w-full opacity-90 @[28rem]:bottom-10 @[28rem]:h-14"
       fill="none"
     >
       <path
-        d="M360 16 H148 L134 8 H28"
+        d="M420 18 H210 L196 10 H86"
         stroke={stroke}
-        strokeWidth="2.1"
+        strokeWidth="2"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      <circle cx="22" cy="8" r="5" stroke={stroke} strokeWidth="2.1" />
+      <circle cx="80" cy="10" r="4.5" stroke={stroke} strokeWidth="2" />
 
       <path
-        d="M360 32 H198 L182 24 H64"
+        d="M420 34 H260 L244 26 H124"
         stroke={stroke}
-        strokeWidth="2.1"
+        strokeWidth="2"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      <circle cx="58" cy="24" r="5" stroke={stroke} strokeWidth="2.1" />
+      <circle cx="118" cy="26" r="4.5" stroke={stroke} strokeWidth="2" />
 
       <path
-        d="M360 44 H222 L210 38 H102"
+        d="M420 46 H286 L274 40 H164"
         stroke={stroke}
-        strokeWidth="2.1"
+        strokeWidth="2"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      <circle cx="96" cy="38" r="5" stroke={stroke} strokeWidth="2.1" />
+      <circle cx="158" cy="40" r="4.5" stroke={stroke} strokeWidth="2" />
     </svg>
   );
 }

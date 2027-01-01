@@ -15,7 +15,7 @@ export function BrandColorPicker({
   value,
   fallbackColor = DEFAULT_BRAND_COLOR,
   error,
-  hint = "Adapts your visiting card left panel, chips, traces, and QR accent.",
+  hint = "Adapts your flipping visiting card front face, chips, traces, and QR accent.",
   onChange,
 }: BrandColorPickerProps) {
   const effective = isValidHexColor(value)

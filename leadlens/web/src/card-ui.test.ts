@@ -47,7 +47,7 @@ describe("the card", () => {
     expect(html).not.toContain("QR code of");
   });
 
-  it("renders the split card terminal line, TEL/MAIL/IN chips, circuit traces, and QR caption", () => {
+  it("renders the flipping card with brand face, terminal line, TEL/MAIL/IN chips, circuit traces, and big QR back", () => {
     const branded: Card = {
       ...card,
       name: "Rakshith Raj",
@@ -60,6 +60,12 @@ describe("the card", () => {
       brandColor: "#ff6a00",
     };
     const html = render({ card: toPublicCard(branded), url });
+    expect(html).toContain("visiting-card");
+    expect(html).toContain('data-turned="false"');
+    expect(html).toContain("visiting-card-back");
+    expect(html).toContain("Flip QR");
+    expect(html).toContain("Turn back");
+    expect(html).toContain("Save image");
     expect(html).toContain("$ gpu.net --connect rakshith");
     expect(html).toContain("TEL");
     expect(html).toContain("MAIL");
