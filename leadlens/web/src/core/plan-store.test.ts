@@ -29,7 +29,7 @@ const fakeFetch = (async (url: string, init: RequestInit) => {
   return new Response(JSON.stringify(reply.body), { status: reply.status });
 }) as unknown as typeof fetch;
 
-type Session = { token: string; userId: string; plan: Plan } | null;
+type Session = { token: string; userId: string; plan: Plan; createdAt?: string } | null;
 
 /** A browser. The session can be changed, and `open` starts the app again. */
 function device(session: Session = null, storage = memoryStorage()) {
@@ -51,10 +51,14 @@ function device(session: Session = null, storage = memoryStorage()) {
   };
 }
 
-async function person(sub: string, plan: Plan = "free"): Promise<NonNullable<Session>> {
+async function person(sub: string, plan: Plan = "free", createdAt?: string): Promise<NonNullable<Session>> {
   const { id } = await api.signIn(sub);
   setPlan(id, plan);
-  return { token: (await createSession(id, api.env)).token, userId: id, plan };
+  if (createdAt) {
+    api.db.sqlite.prepare("UPDATE users SET created_at = ? WHERE id = ?").run(createdAt, id);
+  }
+  const user = api.db.sqlite.prepare("SELECT created_at FROM users WHERE id = ?").get(id) as { created_at: string };
+  return { token: (await createSession(id, api.env)).token, userId: id, plan, createdAt: user.created_at };
 }
 const setPlan = (id: string, plan: Plan) => api.db.sqlite.prepare("UPDATE users SET plan = ? WHERE id = ?").run(plan, id);
 const serverCount = () => api.db.sqlite.prepare("SELECT COUNT(*) AS n FROM ocr_scans").get().n;
@@ -205,6 +209,65 @@ describe("offline", () => {
     await store.refresh();
     expect(serverCount()).toBe(2);
     expect(store.getStatus().scans.used).toBe(2);
+  });
+
+  it("preserves the account-anchored reset date across calendar month boundaries", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2027-01-31T10:00:00.000Z") });
+    const asha = await person("asha-cycle", "free", "2027-01-31T10:00:00.000Z");
+    const { store, state } = device(asha);
+    state.now = Date.parse("2027-01-31T10:00:00.000Z");
+    await store.refresh();
+    expect(store.getStatus().scans.resetsAt).toBe("2027-02-28T10:00:00.000Z");
+
+    // Crossing into February keeps the Feb 28 reset date and preserves unsent offline scans.
+    await scan(store, 1, 2);
+    before = offline;
+    expect(await store.claim(idOf(3))).toBe(true);
+    state.now = Date.parse("2027-02-02T10:00:00.000Z");
+    vi.setSystemTime(new Date("2027-02-02T10:00:00.000Z"));
+    expect(store.getStatus().scans).toMatchObject({ used: 3, resetsAt: "2027-02-28T10:00:00.000Z" });
+    before = nothing;
+    await store.refresh();
+    expect(serverCount()).toBe(3);
+    expect(store.getStatus().scans).toMatchObject({ used: 3, resetsAt: "2027-02-28T10:00:00.000Z" });
+
+    // Offline past Feb 28 (beyond 7-day cache) still uses createdAt -> Mar 31 (not Mar 1 or Mar 28).
+    before = offline;
+    state.now = Date.parse("2027-02-28T10:00:00.000Z");
+    expect(store.getStatus().scans).toMatchObject({ used: 0, resetsAt: "2027-03-31T10:00:00.000Z" });
+
+    // Within 7-day cache when the cycle rolls over also resets used to 0 and advances to Mar 31.
+    // Re-mint the 7-day JWT session token since 25 days have passed since Jan 31.
+    before = nothing;
+    state.now = Date.parse("2027-02-25T10:00:00.000Z");
+    vi.setSystemTime(new Date("2027-02-25T10:00:00.000Z"));
+    state.session = { ...asha, token: (await createSession(asha.userId, api.env)).token };
+    await store.refresh();
+    expect(store.getStatus().scans).toMatchObject({ used: 3, resetsAt: "2027-02-28T10:00:00.000Z" });
+    before = offline;
+    state.now = Date.parse("2027-02-28T10:00:00.000Z");
+    expect(store.getStatus().scans).toMatchObject({ used: 0, resetsAt: "2027-03-31T10:00:00.000Z" });
+  });
+
+  it("falls back safely when a cached reset date is invalid", async () => {
+    const asha = await person("asha-bad-reset", "free");
+    const storage = memoryStorage();
+    storage.setItem(
+      "leadlens.plan.v1",
+      JSON.stringify({
+        period: new Date().toISOString().slice(0, 7),
+        scans: [],
+        unsent: [],
+        known: {
+          [asha.userId]: {
+            entitlements: { plan: "free", hasTeamAccess: false, ocr: { used: 2, limit: 10, resetsAt: "not-a-date" } },
+            checkedAt: Date.now(),
+          },
+        },
+      }),
+    );
+    const { store } = device(asha, storage);
+    expect(Number.isFinite(Date.parse(store.getStatus().scans.resetsAt))).toBe(true);
   });
 
   it("keeps a paid plan for 7 days, then the limit applies until there is an answer", async () => {

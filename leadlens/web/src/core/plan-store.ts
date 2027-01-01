@@ -1,4 +1,5 @@
 import type { Entitlements, Plan } from "@leadlens/shared";
+import { currentMonthlyCycle } from "@leadlens/shared/scan-cycle";
 import { ApiError, type ApiClient } from "./sync/api-client";
 import { StoredValue } from "./sync/stored-value";
 
@@ -14,7 +15,7 @@ export interface PlanStatus {
   plan: Plan;
   /** A paid plan, or a place in a team that runs. Without it there are no ratings, mail or WhatsApp. */
   hasPaidAccess: boolean;
-  /** Photos read this month (UTC). A limit of null means no limit. */
+  /** Photos read in the current monthly cycle (UTC). A limit of null means no limit. */
   scans: { used: number; limit: number | null; resetsAt: string };
 }
 
@@ -34,7 +35,7 @@ interface Options {
   /** Null while accounts are switched off. */
   api: ApiClient | null;
   /** The signed-in user, or null. `plan` is the one at sign-in. */
-  session: () => { token: string; userId: string; plan: Plan } | null;
+  session: () => { token: string; userId: string; plan: Plan; createdAt?: string } | null;
   /** Also set once the session has run out by itself. */
   accountId: () => string | null;
   now?: () => number;
@@ -150,17 +151,30 @@ export class PlanStore {
   #findStatus(): PlanStatus {
     const { scans, unsent, known } = this.#read();
     const now = this.#now();
-    const resetsAt = startOfNextMonth(now);
+    const sessionCreatedAt = this.#options.session()?.createdAt;
+    const resetsAt = sessionCreatedAt
+      ? currentMonthlyCycle(sessionCreatedAt, new Date(now)).resetsAt
+      : startOfNextMonth(now);
     const userId = this.#options.accountId();
     const last = userId ? known[userId] : undefined;
     if (last && now - last.checkedAt < TRUSTED_MS) {
       const { plan, hasTeamAccess, ocr } = last.entitlements;
-      const counted = Date.parse(ocr.resetsAt) > now ? ocr.used : 0;
+      const rawResetMs = Date.parse(ocr.resetsAt);
+      const hasValidReset = Number.isFinite(rawResetMs);
+      const cycleRolled = hasValidReset && rawResetMs <= now;
+      const counted = cycleRolled ? 0 : ocr.used;
+      const cycleResetsAt =
+        hasValidReset && !cycleRolled
+          ? ocr.resetsAt
+          : currentMonthlyCycle(
+              sessionCreatedAt ?? (hasValidReset ? ocr.resetsAt : null),
+              new Date(now),
+            ).resetsAt;
       const waiting = unsent.filter((scan) => scan.userId === userId || scan.userId === null).length;
       return {
         plan,
         hasPaidAccess: plan !== "free" || hasTeamAccess,
-        scans: { used: counted + waiting, limit: ocr.limit, resetsAt },
+        scans: { used: counted + waiting, limit: ocr.limit, resetsAt: cycleResetsAt },
       };
     }
     const plan = (!last && this.#options.session()?.plan) || "free";
@@ -231,7 +245,8 @@ export class PlanStore {
     const saved = this.#memory ?? this.#saved.get();
     const period = new Date(this.#now()).toISOString().slice(0, 7);
     if (saved?.period === period) return saved;
-    return { period, scans: [], unsent: [], known: saved?.known ?? {} };
+    const unsent = (saved?.unsent ?? []).filter((scan) => scan.userId !== null);
+    return { period, scans: [], unsent, known: saved?.known ?? {} };
   }
 
   #write(edit: (saved: Saved) => void): void {

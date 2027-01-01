@@ -13,7 +13,7 @@ function startPlan(): PlanStore {
     session: () => {
       const user = sync?.getStatus().user;
       const token = sync?.getToken();
-      return user && token ? { token, userId: user.id, plan: user.plan } : null;
+      return user && token ? { token, userId: user.id, plan: user.plan, createdAt: user.createdAt } : null;
     },
     accountId: () => sync?.getStatus().accountId ?? null,
   });
