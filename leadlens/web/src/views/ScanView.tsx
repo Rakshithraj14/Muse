@@ -10,6 +10,7 @@ import { PhotoReading } from "../components/PhotoReading";
 import { NoScansNotice, ScansLeftChip } from "../components/ScansLeft";
 import { UpgradeNotice } from "../components/UpgradeNotice";
 import { SpaceSwitcher } from "../components/team/SpaceSwitcher";
+import { consentStore, useConsent } from "../consent";
 import {
   accountCacheKey,
   beginAccountRead,
@@ -83,6 +84,7 @@ export function ScanView() {
   const [status, setStatus] = useState("");
   const [hint, setHint] = useState("");
   const activeTeam = useScanTeam();
+  const consent = useConsent();
   const account = useSyncStatus();
   const user = account?.user ?? null;
   const token = user && sync ? sync.getToken() : null;
@@ -378,6 +380,8 @@ export function ScanView() {
               result={aiResult}
               busy={aiBusy}
               error={aiError}
+              hasConsent={Boolean(consent.aiPhotoConsentAt)}
+              onGrantConsent={() => consentStore.grantAiPhotoConsent()}
               onRun={runAiReview}
             />
           )}
@@ -589,6 +593,30 @@ export function ScanView() {
           Offline after first scan
         </span>
       </div>
+
+      {!consent.scannedInfoAcknowledgedAt && (
+        <div className="panel flex flex-wrap items-center justify-between gap-3 p-4 text-[0.8125rem]">
+          <p className="min-w-0 flex-1 leading-relaxed text-body">
+            Only scan cards and badges you have permission to save. Free OCR stays on this device;
+            see our{" "}
+            <a href="#/privacy" className="font-bold text-accent-text underline underline-offset-2">
+              Privacy Policy
+            </a>{" "}
+            and{" "}
+            <a href="#/terms" className="font-bold text-accent-text underline underline-offset-2">
+              Terms
+            </a>
+            .
+          </p>
+          <button
+            type="button"
+            className="btn min-h-9 shrink-0 px-3.5 text-xs"
+            onClick={() => consentStore.acknowledgeScannedInfo()}
+          >
+            Got it
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -637,6 +665,8 @@ function AiReviewCard({
   result,
   busy,
   error,
+  hasConsent,
+  onGrantConsent,
   onRun,
 }: {
   hasAccount: boolean;
@@ -644,8 +674,12 @@ function AiReviewCard({
   result: AiScan | null;
   busy: boolean;
   error: string;
+  hasConsent: boolean;
+  onGrantConsent: () => void;
   onRun: () => void;
 }) {
+  const [confirmingConsent, setConfirmingConsent] = useState(false);
+  const [consentChecked, setConsentChecked] = useState(false);
   if (!hasAccount) return null;
   const remaining = quota ? Math.max(0, quota.limit - quota.used) : 0;
 
@@ -692,8 +726,29 @@ function AiReviewCard({
     );
   }
 
+  function requestReview() {
+    if (hasConsent) {
+      onRun();
+      return;
+    }
+    setConsentChecked(false);
+    setConfirmingConsent(true);
+  }
+
+  function confirmAndSend() {
+    if (!consentChecked) return;
+    onGrantConsent();
+    setConfirmingConsent(false);
+    onRun();
+  }
+
   return (
-    <div className="panel space-y-2.5">
+    <div
+      className="panel space-y-3"
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && confirmingConsent) setConfirmingConsent(false);
+      }}
+    >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0 flex-1">
           <p className="text-[0.875rem] font-bold text-text">AI review</p>
@@ -705,16 +760,61 @@ function AiReviewCard({
               : "Score fit and fill missed fields."}
           </p>
         </div>
-        <button
-          type="button"
-          className="btn min-h-11 px-4 text-xs"
-          disabled={busy || (quota !== null && remaining === 0)}
-          onClick={onRun}
-        >
-          <Icon name="sparkles" className="size-3.5 text-accent-text" strokeWidth={2.2} />
-          {busy ? "Reviewing..." : "Review with AI"}
-        </button>
+        {!confirmingConsent && (
+          <button
+            type="button"
+            className="btn min-h-11 px-4 text-xs"
+            disabled={busy || (quota !== null && remaining === 0)}
+            onClick={requestReview}
+          >
+            <Icon name="sparkles" className="size-3.5 text-accent-text" strokeWidth={2.2} />
+            {busy ? "Reviewing..." : "Review with AI"}
+          </button>
+        )}
       </div>
+
+      {confirmingConsent && (
+        <div className="fade space-y-3 rounded-[18px] border border-accent/40 bg-accent-soft p-3.5 text-[0.8125rem]">
+          <p className="leading-relaxed text-body">
+            Review with AI sends this cropped card photo to our API and third-party AI provider
+            (GPUNET, or Gemini if configured) to read and score it. The image is not permanently
+            saved by AI review. See the{" "}
+            <a href="#/privacy" className="font-bold text-accent-text underline underline-offset-2">
+              Privacy Policy
+            </a>
+            .
+          </p>
+          <label className="flex cursor-pointer items-start gap-2.5 text-text">
+            <input
+              type="checkbox"
+              className="mt-0.5 size-4 shrink-0 accent-accent"
+              checked={consentChecked}
+              onChange={(event) => setConsentChecked(event.target.checked)}
+            />
+            <span className="font-semibold leading-snug">
+              I have permission to process this card&apos;s personal details with AI.
+            </span>
+          </label>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="btn btn-primary min-h-10 px-4 text-xs"
+              disabled={!consentChecked || busy}
+              onClick={confirmAndSend}
+            >
+              Send to AI
+            </button>
+            <button
+              type="button"
+              className="btn min-h-10 px-3.5 text-xs"
+              onClick={() => setConfirmingConsent(false)}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
       {error && (
         <p role="alert" className="text-[0.8125rem] font-semibold text-danger">
           {error}

@@ -145,7 +145,7 @@ export function LandingView() {
           <p className="text-pretty">LeadLens: business card and event badge scanner. Free tier stored locally on your device.</p>
           <SocialLinks variant="footer" />
         </div>
-        <div className="flex items-center gap-1 font-semibold sm:gap-2">
+        <div className="flex flex-wrap items-center gap-1 font-semibold sm:gap-2">
           <a href="#/scan" className="inline-flex min-h-11 items-center rounded-full px-2.5 transition-colors hover:text-text">
             Scan
           </a>
@@ -154,6 +154,12 @@ export function LandingView() {
           </a>
           <a href="#/settings" className="inline-flex min-h-11 items-center rounded-full px-2.5 transition-colors hover:text-text">
             Settings
+          </a>
+          <a href="#/privacy" className="inline-flex min-h-11 items-center rounded-full px-2.5 transition-colors hover:text-text">
+            Privacy
+          </a>
+          <a href="#/terms" className="inline-flex min-h-11 items-center rounded-full px-2.5 transition-colors hover:text-text">
+            Terms
           </a>
         </div>
       </footer>

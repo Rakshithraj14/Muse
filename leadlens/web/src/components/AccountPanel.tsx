@@ -79,6 +79,17 @@ export function SignIn({ status }: { status: SyncStatus }) {
           {result.message}
         </p>
       )}
+      <p className="text-[0.8125rem] text-muted">
+        By signing in, you agree to our{" "}
+        <a href="#/terms" className="font-semibold text-accent-text underline underline-offset-2">
+          Terms
+        </a>{" "}
+        and{" "}
+        <a href="#/privacy" className="font-semibold text-accent-text underline underline-offset-2">
+          Privacy Policy
+        </a>
+        .
+      </p>
     </>
   );
 }

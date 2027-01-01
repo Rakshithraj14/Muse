@@ -12,6 +12,7 @@ import { EventsView } from "./views/EventsView";
 import { JoinView } from "./views/JoinView";
 import { LandingView } from "./views/LandingView";
 import { LeadsView } from "./views/LeadsView";
+import { PrivacyView, TermsView } from "./views/LegalView";
 import { ScanView } from "./views/ScanView";
 import { SettingsView } from "./views/SettingsView";
 import { TeamView } from "./views/TeamView";
@@ -36,6 +37,8 @@ const VIEWS = {
   "#/settings": SettingsView,
   "#/card": CardSettings,
   "#/plans": PlansSettings,
+  "#/privacy": PrivacyView,
+  "#/terms": TermsView,
 } satisfies Record<Page, unknown>;
 
 export function App() {
@@ -45,11 +48,11 @@ export function App() {
   const page = requested === "#/" && hasLeads ? "#/scan" : requested;
   const leadsHref = useTeam()?.active ? "#/team" : "#/leads";
   const hrefOf = (hash: Page) => (hash === "#/leads" ? leadsHref : hash);
-  // Events, Stats and the team live under the Leads section; Card and Plans live under Settings.
+  // Events, Stats and the team live under the Leads section; Card, Plans and legal pages live under Settings.
   const section =
     page === "#/events" || page === "#/analytics" || page === "#/team"
       ? "#/leads"
-      : page === "#/card" || page === "#/plans"
+      : page === "#/card" || page === "#/plans" || page === "#/privacy" || page === "#/terms"
         ? "#/settings"
         : page;
   const View = VIEWS[page];

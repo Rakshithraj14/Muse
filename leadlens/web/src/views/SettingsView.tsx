@@ -10,6 +10,7 @@ import { ShareBar } from "../components/ShareBar";
 import { SocialLinks } from "../components/SocialLinks";
 import { SITE_URL } from "../core/landing-content";
 import { LEADLENS_SHARE_MESSAGE, LEADLENS_SHARE_TITLE } from "../core/social";
+import { consentStore, useConsent } from "../consent";
 import { downloadCsv, leadStore, useEvents, useLeads } from "../leads";
 import { useRoute } from "../route";
 import { useSyncStatus } from "../sync";
@@ -202,6 +203,23 @@ function GeneralTab() {
       <SocialLinks variant="settings" />
 
       <section className="space-y-3">
+        <h2>Privacy &amp; legal</h2>
+        <div className="panel flex flex-wrap items-center justify-between gap-3">
+          <p className="text-[0.875rem] text-body">
+            Review how OCR, sync, AI processing, KV cache, and data retention work.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <a href="#/privacy" className="btn min-h-10 px-4 text-xs">
+              Privacy Policy
+            </a>
+            <a href="#/terms" className="btn min-h-10 px-4 text-xs">
+              Terms
+            </a>
+          </div>
+        </div>
+      </section>
+
+      <section className="space-y-3">
         <h2>Danger zone</h2>
         <div
           className="panel space-y-4 border-danger/30 bg-danger/6"
@@ -281,6 +299,8 @@ const SCANNING_ITEMS: ReadonlyArray<{ icon: IconName; num: string; title: string
 ];
 
 function ScanningTab() {
+  const consent = useConsent();
+  const hasAiConsent = Boolean(consent.aiPhotoConsentAt);
   return (
     <div className="space-y-3.5">
       {SCANNING_ITEMS.map(({ icon, num, title, body }) => (
@@ -297,6 +317,30 @@ function ScanningTab() {
           </div>
         </section>
       ))}
+      <section className="panel space-y-3">
+        <div className="space-y-1">
+          <h2>AI photo processing consent</h2>
+          <p className="text-[0.9375rem] leading-relaxed text-body">
+            {hasAiConsent
+              ? "You allowed sending cropped card photos to AI review (GPUNET, or Gemini if configured). Revoking asks again before the next AI photo send."
+              : "LeadLens will ask for your confirmation before sending any card photo to AI review."}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {hasAiConsent && (
+            <button
+              type="button"
+              className="btn min-h-10 px-4 text-xs"
+              onClick={() => consentStore.revokeAiPhotoConsent()}
+            >
+              Revoke AI photo consent
+            </button>
+          )}
+          <a href="#/privacy" className="btn btn-quiet min-h-10 px-3 text-xs">
+            Read Privacy Policy
+          </a>
+        </div>
+      </section>
     </div>
   );
 }
