@@ -1,0 +1,710 @@
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import { GMAIL_READONLY_SCOPE, GMAIL_SEND_SCOPE } from "@leadlens/shared/mail";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import worker from "../src/index";
+import { decryptRefreshToken, encryptRefreshToken } from "../src/mail/crypto";
+import { setGmailTransport } from "../src/mail/gmail-oauth";
+import { processMailQueue } from "../src/mail/queue";
+import { isWithinScheduleWindow, localDayKey, nextScheduledAt } from "../src/mail/scheduler";
+import { createApi, eventInput, idOf, leadInput } from "./helpers";
+
+type Api = ReturnType<typeof createApi>;
+type Person = Awaited<ReturnType<Api["signIn"]>>;
+
+const GMAIL_KEY = "gmail-token-encryption-key-with-plenty-of-length-12345";
+const REDIRECT_URI = "https://app.example.com/";
+const NOW = new Date("2027-01-04T09:45:00.000Z"); // Monday 09:45 UTC / 15:15 IST
+
+let api: Api;
+let asha: Person;
+
+function sqlRun(sql: string, ...values: Array<string | number | null>) {
+  return api.db.sqlite.prepare(sql).run(...values);
+}
+
+function sqlAll<T = Record<string, unknown>>(sql: string, ...values: Array<string | number>): T[] {
+  return api.db.sqlite.prepare(sql).all(...values) as T[];
+}
+
+function upgradeToPro(userId: string) {
+  sqlRun("UPDATE users SET plan = 'pro' WHERE id = ?", userId);
+}
+
+async function seedLead(
+  person: Person,
+  id: string,
+  overrides: Record<string, unknown> = {},
+) {
+  const hasRating = "scoreRating" in overrides && overrides.scoreRating !== null;
+  const scoreDefaults = hasRating
+    ? {
+        scorePoints: overrides.scorePoints ?? 75,
+        scoreWhy: overrides.scoreWhy ?? "Matches ideal customer profile",
+        scorePitch: overrides.scorePitch ?? "Share a short pilot overview.",
+      }
+    : {};
+  const res = await person.send("POST", "/leads", leadInput(id, { ...scoreDefaults, ...overrides }));
+  expect(res.status).toBe(201);
+}
+
+async function connectViaOAuth(
+  person: Person,
+  options: { scope?: string; email?: string; refreshToken?: string } = {},
+) {
+  const scope = options.scope ?? `${GMAIL_SEND_SCOPE} openid email`;
+  const email = options.email ?? "asha.gmail@example.com";
+  const refreshToken = options.refreshToken ?? "1//refresh-token-secret-xyz";
+
+  setGmailTransport({
+    fetcher: async (url) => {
+      const target = String(url);
+      if (target.includes("/token")) {
+        return Response.json({
+          access_token: "ya29.access-token-1",
+          refresh_token: refreshToken,
+          scope,
+          id_token: `hdr.${btoa(JSON.stringify({ email }))}.sig`,
+        });
+      }
+      if (target.includes("/userinfo")) {
+        return Response.json({ email });
+      }
+      return Response.json({ id: "gmail-msg-1", threadId: "thread-1" });
+    },
+  });
+
+  const start = await person.send(
+    "GET",
+    `/mail/oauth/url?redirectUri=${encodeURIComponent(REDIRECT_URI)}`,
+  );
+  expect(start.status).toBe(200);
+  expect(start.body.url).toContain("access_type=offline");
+  expect(start.body.url).toContain("prompt=consent");
+  expect(start.body.url).toContain(encodeURIComponent(GMAIL_SEND_SCOPE));
+
+  const finish = await person.send("POST", "/mail/oauth/callback", {
+    code: "4/oauth-auth-code-123",
+    redirectUri: REDIRECT_URI,
+    state: start.body.state,
+  });
+  expect(finish.status).toBe(200);
+  expect(finish.body.connection.status).toBe("connected");
+  expect(finish.body.connection.email).toBe(email);
+  return { state: start.body.state, email, refreshToken };
+}
+
+async function confirmAndEnable(
+  person: Person,
+  overrides: Record<string, unknown> = {},
+) {
+  const confirmed = await person.send("POST", "/mail/preview/confirm");
+  expect(confirmed.status).toBe(200);
+  const saved = await person.send("PUT", "/mail/settings", {
+    enabled: true,
+    daysOfWeek: [1, 2, 3, 4, 5],
+    sendTime: "09:30",
+    timezone: "UTC",
+    dailyCap: 30,
+    ratings: ["hot", "warm", "cold"],
+    unsubscribeText: "Reply unsubscribe or use the link below to opt out.",
+    links: {
+      website: "https://raotextiles.example",
+      whatsapp: "https://wa.me/919845012345",
+      calendly: "https://calendly.com/asha/15min",
+    },
+    ...overrides,
+  });
+  expect(saved.status).toBe(200);
+  return saved.body.settings;
+}
+
+beforeEach(async () => {
+  api = createApi();
+  api.env.GOOGLE_CLIENT_SECRET = "google-client-secret-test";
+  api.env.GMAIL_TOKEN_KEY = GMAIL_KEY;
+  api.env.API_PUBLIC_URL = "https://api.example.com";
+  asha = await api.signIn("asha");
+  upgradeToPro(asha.id);
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.spyOn(console, "log").mockImplementation(() => {});
+});
+
+afterEach(() => {
+  setGmailTransport(null);
+  vi.useRealTimers();
+});
+
+describe("Gmail token encryption at rest", () => {
+  it("encrypts with random IVs and refuses tampered data or wrong key", async () => {
+    const first = await encryptRefreshToken(api.env, "1//secret-refresh");
+    const second = await encryptRefreshToken(api.env, "1//secret-refresh");
+    expect(first).not.toBe(second);
+    expect(first.startsWith("v1:")).toBe(true);
+    expect(first).not.toContain("secret-refresh");
+    expect(await decryptRefreshToken(api.env, first)).toBe("1//secret-refresh");
+
+    const parts = first.split(":");
+    const tampered = `${parts[0]}:${parts[1]}:AAAA${parts[2]!.slice(4)}`;
+    await expect(decryptRefreshToken(api.env, tampered)).rejects.toThrow();
+
+    const wrongEnv = { ...api.env, GMAIL_TOKEN_KEY: "different-key-with-plenty-of-length-987654321" };
+    await expect(decryptRefreshToken(wrongEnv, first)).rejects.toThrow();
+
+    const missingEnv = { ...api.env, GMAIL_TOKEN_KEY: "short" };
+    await expect(encryptRefreshToken(missingEnv, "1//secret")).rejects.toThrow();
+  });
+});
+
+describe("OAuth code flow", () => {
+  it("stores encrypted refresh token, consumes state once, and never exposes token", async () => {
+    const { state, refreshToken } = await connectViaOAuth(asha);
+
+    // Token stored in D1 must be encrypted ciphertext, never plaintext.
+    const [row] = sqlAll<{ encrypted_refresh_token: string }>(
+      "SELECT encrypted_refresh_token FROM gmail_connections WHERE user_id = ?",
+      asha.id,
+    );
+    expect(row!.encrypted_refresh_token).toMatch(/^v1:/);
+    expect(row!.encrypted_refresh_token).not.toContain(refreshToken);
+    expect(await decryptRefreshToken(api.env, row!.encrypted_refresh_token)).toBe(refreshToken);
+
+    // Overview never includes refresh token or ciphertext.
+    const overview = await asha.send("GET", "/mail/overview");
+    expect(overview.status).toBe(200);
+    const serialized = JSON.stringify(overview.body);
+    expect(serialized).not.toContain(refreshToken);
+    expect(serialized).not.toContain(row!.encrypted_refresh_token);
+    expect(overview.body.connection.replyDetectionSupported).toBe(false);
+
+    // Replaying the same OAuth state fails cleanly.
+    const replay = await asha.send("POST", "/mail/oauth/callback", {
+      code: "4/other-code",
+      redirectUri: REDIRECT_URI,
+      state,
+    });
+    expect(replay.status).toBe(400);
+    expect(replay.body.error.code).toBe("invalid_oauth_state");
+  });
+
+  it("rejects missing gmail.send scope and missing refresh_token clearly", async () => {
+    const start = await asha.send(
+      "GET",
+      `/mail/oauth/url?redirectUri=${encodeURIComponent(REDIRECT_URI)}`,
+    );
+    setGmailTransport({
+      fetcher: async () =>
+        Response.json({
+          access_token: "ya29.tok",
+          refresh_token: "1//ref",
+          scope: "openid email",
+          id_token: `h.${btoa(JSON.stringify({ email: "a@b.com" }))}.s`,
+        }),
+    });
+    const noScope = await asha.send("POST", "/mail/oauth/callback", {
+      code: "code-1",
+      redirectUri: REDIRECT_URI,
+      state: start.body.state,
+    });
+    expect(noScope.status).toBe(422);
+    expect(noScope.body.error.code).toBe("missing_scope");
+
+    const start2 = await asha.send(
+      "GET",
+      `/mail/oauth/url?redirectUri=${encodeURIComponent(REDIRECT_URI)}`,
+    );
+    setGmailTransport({
+      fetcher: async () =>
+        Response.json({
+          access_token: "ya29.tok",
+          scope: `${GMAIL_SEND_SCOPE} openid email`,
+          id_token: `h.${btoa(JSON.stringify({ email: "a@b.com" }))}.s`,
+        }),
+    });
+    const noRefresh = await asha.send("POST", "/mail/oauth/callback", {
+      code: "code-2",
+      redirectUri: REDIRECT_URI,
+      state: start2.body.state,
+    });
+    expect(noRefresh.status).toBe(422);
+    expect(noRefresh.body.error.code).toBe("missing_refresh_token");
+  });
+
+  it("disconnects cleanly, disables schedule, and handles missing server config", async () => {
+    await connectViaOAuth(asha);
+    await confirmAndEnable(asha);
+    let revoked = false;
+    setGmailTransport({
+      fetcher: async (url) => {
+        if (String(url).includes("/revoke")) revoked = true;
+        return Response.json({});
+      },
+    });
+    const del = await asha.send("DELETE", "/mail/connection");
+    expect(del.status).toBe(200);
+    expect(revoked).toBe(true);
+    const overview = await asha.send("GET", "/mail/overview");
+    expect(overview.body.connection.status).toBe("disconnected");
+    expect(overview.body.settings.enabled).toBe(false);
+
+    delete api.env.GMAIL_TOKEN_KEY;
+    const unconfigured = await asha.send(
+      "GET",
+      `/mail/oauth/url?redirectUri=${encodeURIComponent(REDIRECT_URI)}`,
+    );
+    expect(unconfigured.status).toBe(503);
+    expect(unconfigured.body.error.code).toBe("gmail_not_configured");
+  });
+});
+
+describe("Schedule helpers, templates, preview gate, and unsubscribe", () => {
+  it("evaluates schedule window and local day across timezones", () => {
+    const settings = {
+      enabled: true,
+      daysOfWeek: [1, 2, 3, 4, 5],
+      sendTime: "09:30",
+      timezone: "Asia/Kolkata",
+      dailyCap: 10,
+      ratings: ["hot" as const],
+      previewConfirmedAt: "2027-01-01T00:00:00.000Z",
+      unsubscribeText: "Unsubscribe anytime.",
+      links: { website: "", whatsapp: "", calendly: "" },
+    };
+    // Monday 03:30 UTC == Monday 09:00 IST (before 09:30)
+    expect(isWithinScheduleWindow(settings, new Date("2027-01-04T03:30:00.000Z"))).toBe(false);
+    // Monday 04:00 UTC == Monday 09:30 IST (at sendTime)
+    expect(isWithinScheduleWindow(settings, new Date("2027-01-04T04:00:00.000Z"))).toBe(true);
+    // Saturday 06:00 UTC == Saturday 11:30 IST (disallowed day)
+    expect(isWithinScheduleWindow(settings, new Date("2027-01-09T06:00:00.000Z"))).toBe(false);
+    // Late UTC day rolls into next IST day
+    expect(localDayKey("Asia/Kolkata", new Date("2027-01-04T19:30:00.000Z"))).toBe("2027-01-05");
+    expect(localDayKey("UTC", new Date("2027-01-04T19:30:00.000Z"))).toBe("2027-01-04");
+    const next = nextScheduledAt(settings, new Date("2027-01-09T06:00:00.000Z"));
+    expect(next).toBe("2027-01-11T04:00:00.000Z"); // Monday 09:30 IST
+  });
+
+  it("blocks enabling or enqueueing before preview confirmation, renders links and Outlook mailto fallback", async () => {
+    const blocked = await asha.send("PUT", "/mail/settings", {
+      enabled: true,
+      daysOfWeek: [1, 2, 3, 4, 5],
+      sendTime: "09:30",
+      timezone: "UTC",
+      dailyCap: 25,
+      ratings: ["hot", "warm", "cold"],
+      unsubscribeText: "Reply unsubscribe anytime to opt out.",
+      links: {
+        website: "https://raotextiles.example",
+        whatsapp: "https://wa.me/919845012345",
+        calendly: "https://calendly.com/asha/15min",
+      },
+    });
+    expect(blocked.status).toBe(422);
+    expect(blocked.body.error.code).toBe("preview_required");
+
+    await seedLead(asha, idOf(1), {
+      name: "Meera Nair",
+      email: "meera@northline.example",
+      company: "Northline",
+      scoreRating: "cold",
+      scorePoints: 35,
+      scorePitch: "Quick check-in",
+    });
+
+    const enqueueBlocked = await asha.send("POST", "/mail/queue", { leadIds: [idOf(1)] });
+    expect(enqueueBlocked.status).toBe(422);
+
+    await confirmAndEnable(asha);
+
+    // Cold preview includes website + WhatsApp + Calendly + unsubscribe + mailto + Outlook links.
+    const coldPreview = await asha.send("POST", "/mail/preview", { leadId: idOf(1), rating: "cold" });
+    expect(coldPreview.status).toBe(200);
+    expect(coldPreview.body.body).toContain("https://raotextiles.example");
+    expect(coldPreview.body.body).toContain("https://wa.me/919845012345");
+    expect(coldPreview.body.body).toContain("https://calendly.com/asha/15min");
+    expect(coldPreview.body.body).toContain("unsubscribe");
+    expect(coldPreview.body.mailtoUrl).toMatch(/^mailto:meera@northline\.example\?/);
+    expect(coldPreview.body.outlookUrl).toMatch(/^https:\/\/outlook\.office\.com\/mail\/deeplink\/compose\?/);
+
+    // Hot preview has strong meeting ask
+    const hotPreview = await asha.send("POST", "/mail/preview", { leadId: idOf(1), rating: "hot" });
+    expect(hotPreview.body.body).toContain("15 minutes");
+
+    // Warm preview is personalised
+    const warmPreview = await asha.send("POST", "/mail/preview", { leadId: idOf(1), rating: "warm" });
+    expect(warmPreview.body.body).toContain("Northline");
+  });
+
+  it("handles missing email/rating cleanly, prevents duplicate enqueue, and enforces suppression & unsubscribe", async () => {
+    await confirmAndEnable(asha);
+    await seedLead(asha, idOf(1), { email: "", scoreRating: "hot" });
+    await seedLead(asha, idOf(2), { email: "norating@example.com", scoreRating: null });
+    await seedLead(asha, idOf(3), { email: "good@example.com", scoreRating: "warm" });
+
+    // Parallel enqueue for same lead only creates 1 queue row.
+    const [r1, r2] = await Promise.all([
+      asha.send("POST", "/mail/queue", { leadIds: [idOf(1), idOf(2), idOf(3)], sendNow: true }),
+      asha.send("POST", "/mail/queue", { leadIds: [idOf(3)], sendNow: true }),
+    ]);
+    const totalQueued = r1.body.queued.length + r2.body.queued.length;
+    expect(totalQueued).toBe(1);
+    expect(r1.body.skipped).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ leadId: idOf(1), reason: expect.stringContaining("email") }),
+        expect.objectContaining({ leadId: idOf(2), reason: expect.stringContaining("not rated") }),
+      ]),
+    );
+
+    // Public unsubscribe link suppresses the email and stops the queued item.
+    const [tokenRow] = sqlAll<{ unsubscribe_token: string }>(
+      "SELECT unsubscribe_token FROM mail_queue WHERE user_id = ? AND lead_id = ?",
+      asha.id,
+      idOf(3),
+    );
+    const unsubRes = await api.send("GET", `/mail/unsubscribe/${tokenRow!.unsubscribe_token}`);
+    expect(unsubRes.status).toBe(200);
+    const html = new TextDecoder().decode(unsubRes.body as Uint8Array);
+    expect(html).toContain("You are unsubscribed");
+    expect(html).toContain("good@example.com");
+
+    const overview = await asha.send("GET", "/mail/overview");
+    expect(overview.body.queue[0].status).toBe("suppressed");
+    expect(overview.body.suppressionList).toEqual([
+      expect.objectContaining({ email: "good@example.com", reason: "unsubscribe" }),
+    ]);
+
+    // Enqueueing a suppressed email later is skipped.
+    const reEnqueue = await asha.send("POST", "/mail/queue", { leadIds: [idOf(3)], sendNow: true });
+    expect(reEnqueue.body.queued).toHaveLength(0);
+    expect(reEnqueue.body.skipped[0].reason).toContain("suppression");
+  });
+
+  it("enforces free-tier plan gating on queue/send while keeping settings readable", async () => {
+    const free = await api.signIn("freeuser");
+    expect((await free.send("GET", "/mail/overview")).status).toBe(200);
+    expect((await free.send("POST", "/mail/preview/confirm")).status).toBe(200);
+    expect((await free.send("POST", "/mail/queue", { rating: "hot" })).status).toBe(402);
+    expect((await free.send("POST", "/mail/queue/process")).status).toBe(402);
+  });
+});
+
+describe("Queue failure paths and cron handler", () => {
+  it("handles token revoked: flags reconnect, preserves item without burning attempts, and recovers on reconnect", async () => {
+    await connectViaOAuth(asha);
+    await confirmAndEnable(asha);
+    await seedLead(asha, idOf(10), { email: "lead10@example.com", scoreRating: "hot" });
+    const enq = await asha.send("POST", "/mail/queue", { leadIds: [idOf(10)], sendNow: true });
+    expect(enq.body.queued).toHaveLength(1);
+
+    setGmailTransport({
+      fetcher: async (url) => {
+        if (String(url).includes("/token")) {
+          return Response.json(
+            { error: "invalid_grant", error_description: "Token has been expired or revoked." },
+            { status: 400 },
+          );
+        }
+        throw new Error("Should not call send after revoked token");
+      },
+    });
+
+    const summary = await processMailQueue(api.env, { now: NOW });
+    expect(summary.tokenRevoked).toBe(1);
+    expect(summary.sent).toBe(0);
+
+    const overview = await asha.send("GET", "/mail/overview");
+    expect(overview.body.connection.status).toBe("revoked");
+    expect(overview.body.connection.needsReconnect).toBe(true);
+    expect(overview.body.queue[0].status).toBe("pending");
+
+    // Now test 401 token revoked during send call itself.
+    await connectViaOAuth(asha);
+    setGmailTransport({
+      fetcher: async (url) => {
+        if (String(url).includes("/token")) return Response.json({ access_token: "ya29.fresh" });
+        return Response.json({ error: { message: "Invalid Credentials" } }, { status: 401 });
+      },
+    });
+    const sendRevoked = await processMailQueue(api.env, { now: NOW });
+    expect(sendRevoked.tokenRevoked).toBe(1);
+    expect(sendRevoked.retried).toBe(1);
+    const after401 = await asha.send("GET", "/mail/overview");
+    expect(after401.body.connection.status).toBe("revoked");
+    expect(after401.body.queue[0].attempts).toBe(0); // attempt counter preserved!
+    expect(after401.body.queue[0].status).toBe("retry");
+
+    // Reconnect and verify recovery sends cleanly.
+    await connectViaOAuth(asha);
+    const sentPayloads: string[] = [];
+    setGmailTransport({
+      fetcher: async (url, init) => {
+        if (String(url).includes("/token")) return Response.json({ access_token: "ya29.ok" });
+        sentPayloads.push(String(init?.body ?? ""));
+        return Response.json({ id: "gmail-recovered-1", threadId: "thr-recovered-1" });
+      },
+    });
+    const recovered = await processMailQueue(api.env, { now: NOW });
+    expect(recovered.sent).toBe(1);
+    expect(sentPayloads).toHaveLength(1);
+  });
+
+  it("handles Gmail quota exceeded (429): backs off 60m, halts user batch, keeps connection active", async () => {
+    await connectViaOAuth(asha);
+    await confirmAndEnable(asha);
+    await seedLead(asha, idOf(11), { email: "q1@example.com", scoreRating: "hot" });
+    await seedLead(asha, idOf(12), { email: "q2@example.com", scoreRating: "hot" });
+    await asha.send("POST", "/mail/queue", { leadIds: [idOf(11), idOf(12)], sendNow: true });
+
+    let sendCalls = 0;
+    setGmailTransport({
+      fetcher: async (url) => {
+        if (String(url).includes("/token")) return Response.json({ access_token: "ya29.ok" });
+        sendCalls++;
+        return Response.json(
+          { error: { message: "User-rate limit exceeded.", errors: [{ reason: "userRateLimitExceeded" }] } },
+          { status: 429 },
+        );
+      },
+    });
+
+    const summary = await processMailQueue(api.env, { now: NOW });
+    expect(summary.quotaHit).toBe(1);
+    expect(summary.retried).toBe(1);
+    expect(sendCalls).toBe(1); // Halted rest of batch immediately!
+
+    const overview = await asha.send("GET", "/mail/overview");
+    expect(overview.body.connection.status).toBe("connected");
+    const retried = overview.body.queue.find((q: { toEmail: string }) => q.toEmail === "q1@example.com");
+    expect(retried.status).toBe("retry");
+    expect(retried.lastErrorCode).toBe("quota_exceeded");
+    expect(Date.parse(retried.nextAttemptAt) - NOW.getTime()).toBe(60 * 60 * 1000);
+  });
+
+  it("handles bounces (550 / invalid recipient): marks failed and auto-suppresses email and siblings", async () => {
+    await connectViaOAuth(asha);
+    await confirmAndEnable(asha);
+    await seedLead(asha, idOf(20), { email: "bounce@invalid.example", scoreRating: "warm" });
+    await seedLead(asha, idOf(21), { email: "bounce@invalid.example", scoreRating: "hot" });
+    await seedLead(asha, idOf(22), { email: "valid@example.com", scoreRating: "hot" });
+    await asha.send("POST", "/mail/queue", { leadIds: [idOf(20), idOf(21), idOf(22)], sendNow: true });
+
+    setGmailTransport({
+      fetcher: async (url, init) => {
+        if (String(url).includes("/token")) return Response.json({ access_token: "ya29.ok" });
+        const raw = JSON.parse(String(init?.body)).raw as string;
+        const decoded = atob(raw.replace(/-/g, "+").replace(/_/g, "/"));
+        if (decoded.includes("bounce@invalid.example")) {
+          return Response.json(
+            { error: { message: "550 5.1.1 Address not found" } },
+            { status: 400 },
+          );
+        }
+        return Response.json({ id: "ok-msg", threadId: "ok-thr" });
+      },
+    });
+
+    const summary = await processMailQueue(api.env, { now: NOW });
+    expect(summary.failed).toBe(1);
+    expect(summary.sent).toBe(1); // valid@example.com still sent!
+
+    const overview = await asha.send("GET", "/mail/overview");
+    expect(overview.body.suppressionList).toEqual([
+      expect.objectContaining({ email: "bounce@invalid.example", reason: "bounce" }),
+    ]);
+    const sibling = overview.body.queue.find((q: { leadId: string }) => q.leadId === idOf(21));
+    expect(sibling.status).toBe("suppressed");
+  });
+
+  it("enforces daily cap threshold even when cap is lowered below already-sent count", async () => {
+    await connectViaOAuth(asha);
+    await confirmAndEnable(asha, { dailyCap: 2 });
+    await seedLead(asha, idOf(30), { email: "a@example.com", scoreRating: "hot" });
+    await seedLead(asha, idOf(31), { email: "b@example.com", scoreRating: "hot" });
+    await seedLead(asha, idOf(32), { email: "c@example.com", scoreRating: "hot" });
+    await asha.send("POST", "/mail/queue", { leadIds: [idOf(30), idOf(31), idOf(32)], sendNow: true });
+
+    let sentCount = 0;
+    setGmailTransport({
+      fetcher: async (url) => {
+        if (String(url).includes("/token")) return Response.json({ access_token: "ya29.ok" });
+        sentCount++;
+        return Response.json({ id: `m-${sentCount}`, threadId: `t-${sentCount}` });
+      },
+    });
+
+    const first = await processMailQueue(api.env, { now: NOW });
+    expect(first.sent).toBe(2);
+    expect(sentCount).toBe(2);
+
+    // Lower cap below already-sent count (2 >= 1).
+    await confirmAndEnable(asha, { dailyCap: 1 });
+    const second = await processMailQueue(api.env, { now: NOW });
+    expect(second.sent).toBe(0);
+    expect(second.skippedDailyCap).toBe(1);
+    expect(sentCount).toBe(2);
+  });
+
+  it("prevents double-send during concurrent cron runs", async () => {
+    await connectViaOAuth(asha);
+    await confirmAndEnable(asha);
+    await seedLead(asha, idOf(40), { email: "race@example.com", scoreRating: "hot" });
+    await asha.send("POST", "/mail/queue", { leadIds: [idOf(40)], sendNow: true });
+
+    let sendCalls = 0;
+    setGmailTransport({
+      fetcher: async (url) => {
+        if (String(url).includes("/token")) return Response.json({ access_token: "ya29.ok" });
+        await new Promise((r) => setTimeout(r, 10));
+        sendCalls++;
+        return Response.json({ id: "single-msg", threadId: "single-thr" });
+      },
+    });
+
+    const [a, b] = await Promise.all([
+      processMailQueue(api.env, { now: NOW }),
+      processMailQueue(api.env, { now: NOW }),
+    ]);
+    expect(a.sent + b.sent).toBe(1);
+    expect(sendCalls).toBe(1);
+  });
+
+  it("stops remaining sends when reply is detected in Gmail thread (readonly scope) or marked manually", async () => {
+    await connectViaOAuth(asha, { scope: `${GMAIL_SEND_SCOPE} ${GMAIL_READONLY_SCOPE} openid email` });
+    await confirmAndEnable(asha);
+    await seedLead(asha, idOf(50), { email: "replier@example.com", scoreRating: "warm" });
+    await seedLead(asha, idOf(51), { email: "replier@example.com", scoreRating: "hot" });
+
+    const event = idOf("e5");
+    await asha.send("POST", "/events", eventInput(event));
+    await asha.send("POST", `/leads/${idOf(50)}/sequence`);
+
+    // Seed an already-sent email with a Gmail threadId.
+    sqlRun(
+      `INSERT INTO mail_queue (
+         user_id, id, lead_id, lead_name, to_email, rating, subject, body, unsubscribe_token,
+         status, attempts, max_attempts, scheduled_for, next_attempt_at, sent_at, sent_day,
+         gmail_message_id, gmail_thread_id, created_at, updated_at
+       ) VALUES (?, ?, ?, 'Replier', 'replier@example.com', 'hot', 'First', 'Body', 'tok-rep-1',
+                 'sent', 1, 3, ?, ?, ?, '2027-01-03', 'msg-old', 'thr-replied', ?, ?)`,
+      asha.id,
+      idOf(59),
+      idOf(50),
+      NOW.toISOString(),
+      NOW.toISOString(),
+      NOW.toISOString(),
+      NOW.toISOString(),
+      NOW.toISOString(),
+    );
+
+    await asha.send("POST", "/mail/queue", { leadIds: [idOf(50), idOf(51)], sendNow: true });
+
+    let sendCalls = 0;
+    setGmailTransport({
+      fetcher: async (url) => {
+        const target = String(url);
+        if (target.includes("/token")) return Response.json({ access_token: "ya29.ok" });
+        if (target.includes("/threads/thr-replied")) {
+          return Response.json({
+            messages: [
+              { payload: { headers: [{ name: "From", value: "asha.gmail@example.com" }] } },
+              { payload: { headers: [{ name: "From", value: "Replier <replier@example.com>" }] } },
+            ],
+          });
+        }
+        sendCalls++;
+        return Response.json({ id: "should-not-send" });
+      },
+    });
+
+    const summary = await processMailQueue(api.env, { now: NOW });
+    expect(summary.stoppedOnReply).toBe(1);
+    expect(summary.sent).toBe(0);
+    expect(sendCalls).toBe(0);
+
+    const overview = await asha.send("GET", "/mail/overview");
+    expect(overview.body.queue.filter((q: { status: string }) => q.status === "stopped")).toHaveLength(2);
+    const seqs = await asha.send("GET", `/sequences?leadId=${idOf(50)}`);
+    expect(seqs.body.sequences[0].status).toBe("replied");
+  });
+
+  it("retries transient failures against a real local HTTP server and recovers when it comes back", async () => {
+    let failWith503 = true;
+    const server = http.createServer((req, res) => {
+      if (req.url?.startsWith("/token")) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ access_token: "ya29.local" }));
+        return;
+      }
+      if (req.url?.includes("/messages/send")) {
+        if (failWith503) {
+          res.writeHead(503, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: { message: "Backend unavailable" } }));
+          return;
+        }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ id: "local-sent-1", threadId: "local-thr-1" }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+
+    try {
+      await connectViaOAuth(asha);
+      await confirmAndEnable(asha);
+      await seedLead(asha, idOf(60), { email: "local@example.com", scoreRating: "hot" });
+      await asha.send("POST", "/mail/queue", { leadIds: [idOf(60)], sendNow: true });
+
+      setGmailTransport({
+        fetcher: (...args) => fetch(...args),
+        tokenUrl: `http://127.0.0.1:${port}/token`,
+        gmailApiBase: `http://127.0.0.1:${port}`,
+      });
+
+      const first = await processMailQueue(api.env, { now: NOW });
+      expect(first.retried).toBe(1);
+      expect(first.sent).toBe(0);
+
+      // Server comes back; after backoff window elapses, item sends successfully.
+      failWith503 = false;
+      const later = new Date(NOW.getTime() + 6 * 60 * 1000);
+      const second = await processMailQueue(api.env, { now: later });
+      expect(second.sent).toBe(1);
+      expect(second.failed).toBe(0);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("runs via the Worker scheduled() cron handler", async () => {
+    await connectViaOAuth(asha);
+    await confirmAndEnable(asha);
+    await seedLead(asha, idOf(70), { email: "cron@example.com", scoreRating: "warm" });
+    await asha.send("POST", "/mail/queue", { leadIds: [idOf(70)], sendNow: true });
+
+    let called = false;
+    setGmailTransport({
+      fetcher: async (url) => {
+        if (String(url).includes("/token")) return Response.json({ access_token: "ya29.cron" });
+        called = true;
+        return Response.json({ id: "cron-msg-1", threadId: "cron-thr-1" });
+      },
+    });
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    const pending: Promise<unknown>[] = [];
+    await worker.scheduled!(
+      { cron: "*/15 * * * *", scheduledTime: NOW.getTime(), noRetry() {} } as ScheduledController,
+      api.env,
+      { waitUntil: (p: Promise<unknown>) => void pending.push(p), passThroughOnException() {} } as ExecutionContext,
+    );
+    await Promise.all(pending);
+    expect(called).toBe(true);
+
+    const overview = await asha.send("GET", "/mail/overview");
+    expect(overview.body.queue[0].status).toBe("sent");
+    expect(overview.body.sentToday).toBe(1);
+  });
+});

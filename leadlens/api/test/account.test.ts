@@ -79,6 +79,26 @@ async function fillEverything(): Promise<string> {
   run("INSERT INTO card_leads VALUES (?, ?, 'hash-of-address', ?)", asha.id, LEAD, AT);
   run("INSERT INTO followup_sequences VALUES (?, 'seq1', ?, 'active', NULL, ?, ?)", asha.id, LEAD, AT, AT);
   run("INSERT INTO followup_steps VALUES (?, 'seq1', 0, 'Hi', 'Body', 'draft', ?, NULL, NULL)", asha.id, AT);
+  run(
+    "INSERT INTO gmail_connections (user_id, gmail_email, scope, encrypted_refresh_token, status, last_error, last_error_code, connected_at, updated_at, last_reply_check_at) VALUES (?, 'asha@example.com', 'https://www.googleapis.com/auth/gmail.send', 'v1:secretiv:secretciphertext', 'connected', NULL, NULL, ?, ?, NULL)",
+    asha.id, AT, AT,
+  );
+  run(
+    "INSERT INTO mail_oauth_states (state, user_id, redirect_uri, expires_at, created_at) VALUES ('state123456', ?, 'https://app.example.com', ?, ?)",
+    asha.id, LATER, AT,
+  );
+  run(
+    "INSERT INTO mail_schedule_settings (user_id, enabled, days_of_week_json, send_time, timezone, daily_cap, ratings_json, preview_confirmed_at, unsubscribe_text, links_json, templates_json, updated_at) VALUES (?, 1, '[1,2,3]', '09:30', 'UTC', 20, '[\"hot\"]', ?, 'Unsubscribe anytime', '{}', '{}', ?)",
+    asha.id, AT, AT,
+  );
+  run(
+    "INSERT INTO mail_queue (user_id, id, lead_id, lead_name, to_email, rating, subject, body, unsubscribe_token, status, attempts, max_attempts, scheduled_for, next_attempt_at, created_at, updated_at) VALUES (?, ?, ?, 'Asha', 'lead@example.com', 'hot', 'Hello', 'Body', 'unsub123', 'pending', 0, 3, ?, ?, ?, ?)",
+    asha.id, idOf(91), LEAD, AT, AT, AT, AT,
+  );
+  run(
+    "INSERT INTO mail_suppression_list (user_id, email, reason, source, created_at) VALUES (?, 'blocked@example.com', 'manual', 'manual', ?)",
+    asha.id, AT,
+  );
   run("INSERT INTO workspace_links VALUES (?, 'code1', ?, ?, ?)", team, asha.id, AT, LATER);
   run("INSERT INTO workspace_transfers VALUES (?, ?, ?, ?, ?)", team, asha.id, ravi.id, AT, LATER);
   await asha.send("POST", `/workspaces/${team}/invites`, { email: "friend@example.com" });
@@ -127,11 +147,14 @@ describe("GET /account/export", () => {
     // A new table with user data has to be added to the export, or named here with a reason.
     const exported = [
       "users", "leads", "events", "reminders", "push_subscriptions", "company_profiles", "scoring_criteria", "message_templates", "cards", "card_leads", "followup_sequences", "followup_steps",
+      "gmail_connections", "mail_schedule_settings", "mail_queue", "mail_suppression_list",
       "scans", "ocr_scans", "company_profile_lookups", "subscriptions", "payment_orders", "refunds",
       "workspaces", "workspace_members", "workspace_invites",
     ];
-    const leftOut = ["plans", "workspace_links", "workspace_transfers", "workspace_lead_merges"];
+    const leftOut = ["plans", "mail_oauth_states", "workspace_links", "workspace_transfers", "workspace_lead_merges"];
     expect(tables().sort()).toEqual([...exported, ...leftOut].sort());
+    expect(JSON.stringify(body)).not.toContain("secretciphertext");
+    expect(JSON.stringify(body)).not.toContain("unsub123");
   });
 
   it("holds nothing of anybody else", async () => {
