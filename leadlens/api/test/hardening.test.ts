@@ -53,6 +53,25 @@ describe("a body without a stated length", () => {
   });
 });
 
+describe("security headers", () => {
+  it("are on every kind of answer", async () => {
+    for (const [method, path, status] of [
+      ["GET", "/health", 200],
+      ["GET", "/leads", 401],
+      ["GET", "/nothing", 404],
+      ["GET", "/c/nobody", 404],
+      ["OPTIONS", "/leads", 204],
+    ] as const) {
+      const { status: got, headers } = await api.send(method, path);
+      expect([path, got]).toEqual([path, status]);
+      expect(headers.get("X-Content-Type-Options")).toBe("nosniff");
+      expect(headers.get("Strict-Transport-Security")).toMatch(/max-age=\d{8}/);
+      expect(headers.get("Referrer-Policy")).toBe("no-referrer");
+      expect(headers.get("Content-Security-Policy")).toMatch(/default-src 'none'.*frame-ancestors 'none'/);
+    }
+  });
+});
+
 describe("another user's records", () => {
   it("look missing on every route that takes an id", async () => {
     api.env.WORKSPACES_ENABLED = "true";
