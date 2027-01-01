@@ -11,6 +11,7 @@ import {
   setAccountCache,
 } from "../core/account-cache";
 import { cardUrl } from "../core/card-link";
+import { previewNote } from "../core/card-note";
 import { isCardPlanBlocked } from "../core/live-plan";
 import { cardShareMessage } from "../core/social";
 import { ApiError } from "../core/sync/api-client";
@@ -54,17 +55,6 @@ const VISIBILITY_OPTIONS = [
 /** What visitors would get, with stand-ins for what every card has to have. */
 function previewOf(card: Card): PublicCard {
   return toPublicCard({ ...card, name: card.name.trim() || "Your name", slug: card.slug.trim() || "your-name" });
-}
-
-function previewNote({ visibility, hiddenFields }: Card, isSaved: boolean): string {
-  if (!isSaved) return "Save it to get your link and QR code.";
-  const audience = {
-    public: "Anyone can find it",
-    unlisted: "Only people with the link see it",
-    private: "Nobody can open it",
-  }[visibility];
-  const hidden = new Set(hiddenFields).size;
-  return hidden > 0 ? `${audience}. ${hidden} ${hidden === 1 ? "detail is" : "details are"} hidden.` : `${audience}.`;
 }
 
 /** Owner editor for the public e-visiting card (/c/<slug>). */
@@ -302,7 +292,7 @@ export function CardEditorPanel() {
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-1">
           <div>
             <h2>{savedSlug ? "Your card" : "Draft of your card"}</h2>
-            <p className="text-[0.875rem] text-muted">{previewNote(card, savedSlug !== null)}</p>
+            <p className="text-[0.875rem] text-muted">{previewNote(card, savedSlug === null ? null : (getCachedAccount(cacheKey, "card") ?? null))}</p>
           </div>
           {shareUrl && (
             <a href={shareUrl} target="_blank" rel="noreferrer" className="btn min-h-11 px-4 text-sm">
@@ -311,7 +301,8 @@ export function CardEditorPanel() {
             </a>
           )}
         </div>
-        <CardProfile card={previewOf(card)} url={shareUrl || null} nameAs="p" />
+        {/* No QR code for an address that is still being changed: the old one stops working. */}
+        <CardProfile card={previewOf(card)} url={card.slug === savedSlug ? shareUrl : null} nameAs="p" />
         {shareUrl && (
           <div className="space-y-2.5">
             <p className="label px-1">Share this card</p>

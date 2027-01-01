@@ -4,6 +4,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { CardProfile } from "./components/CardProfile";
+import { previewNote } from "./core/card-note";
 
 // The real API on an in-memory database, as in core/card-page.test.ts.
 const files = import.meta.glob<any>("../../api/test/helpers.ts");
@@ -44,5 +45,15 @@ describe("the card", () => {
     const html = render({ card: toPublicCard(card), url: null });
     expect(html).toContain("ready once the card is saved");
     expect(html).not.toContain("QR code of");
+  });
+});
+
+describe("the note above the owner's preview", () => {
+  it("does not call a card hidden before that is saved", () => {
+    expect(previewNote(card, null)).toContain("Save it");
+    expect(previewNote(card, { ...card })).toBe("Anyone can find it.");
+    const edited: Card = { ...card, visibility: "private", hiddenFields: ["phone"] };
+    expect(previewNote(edited, card)).toContain("Not saved yet");
+    expect(previewNote(edited, { ...edited })).toBe("Nobody can open it. 1 detail is hidden.");
   });
 });
