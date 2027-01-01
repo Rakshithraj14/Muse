@@ -3,6 +3,7 @@ import { ConflictNotice } from "./components/ConflictNotice";
 import { Icon, type IconName } from "./components/Icon";
 import { Logo } from "./components/Logo";
 import { UnreadableNotice } from "./components/UnreadableNotice";
+import { GMAIL_OAUTH_STATE_KEY } from "./core/scheduled-mail";
 import { useLeads } from "./leads";
 import { useRoute, type Page } from "./route";
 import { useSyncStatus } from "./sync";
@@ -64,6 +65,21 @@ export function App() {
         ? "#/settings"
         : page;
   const View = VIEWS[page];
+
+  useEffect(() => {
+    // Route Google OAuth code callbacks back to Settings > Mail without dropping query params.
+    const params = new URLSearchParams(window.location.search);
+    const state = params.get("state");
+    if (!state) return;
+    try {
+      const saved = window.sessionStorage.getItem(GMAIL_OAUTH_STATE_KEY);
+      if (saved && saved === state && window.location.hash !== "#/settings?tab=mail") {
+        window.location.hash = "#/settings?tab=mail";
+      }
+    } catch {
+      // Storage may be blocked.
+    }
+  }, []);
 
   useEffect(() => {
     // Braces matter: newer browsers return a promise here, which React would call as a cleanup.

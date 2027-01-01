@@ -36,6 +36,19 @@ import type {
   WorkspaceLead,
   WorkspaceLink,
 } from "@leadlens/shared";
+import type {
+  GmailConnectionStatus,
+  MailEnqueueResult,
+  MailOverview,
+  MailPreviewResult,
+  MailProcessResult,
+  MailQueueItem,
+  MailScheduleSettings,
+  MailSuppressionEntry,
+  MailSuppressionReason,
+  RatingMailTemplates,
+} from "@leadlens/shared/mail";
+import type { MessageRating } from "@leadlens/shared/messages";
 import { companyProfileDraftSchema, leadScoreSchema, type WorkspaceMergeInput } from "@leadlens/shared/schemas";
 
 export type SyncedRecord = SyncedLead | SyncedEvent;
@@ -552,6 +565,127 @@ export class ApiClient {
 
   async mergeLeads(token: string, workspaceId: string, merge: WorkspaceMergeInput): Promise<void> {
     await this.#send("POST", `/workspaces/${workspaceId}/merge`, { token, body: merge });
+  }
+
+  async getMailOverview(token: string): Promise<MailOverview> {
+    return (await this.#send("GET", "/mail/overview", { token })) as MailOverview;
+  }
+
+  async startGmailOAuth(
+    token: string,
+    redirectUri: string,
+  ): Promise<{ url: string; state: string; expiresAt: string }> {
+    return (await this.#send(
+      "GET",
+      `/mail/oauth/url?redirectUri=${encodeURIComponent(redirectUri)}`,
+      { token },
+    )) as { url: string; state: string; expiresAt: string };
+  }
+
+  async completeGmailOAuth(
+    token: string,
+    input: { code: string; redirectUri: string; state?: string },
+  ): Promise<GmailConnectionStatus> {
+    const data = (await this.#send("POST", "/mail/oauth/callback", { token, body: input })) as {
+      connection: GmailConnectionStatus;
+    };
+    return data.connection;
+  }
+
+  async disconnectGmail(token: string): Promise<void> {
+    await this.#send("DELETE", "/mail/connection", { token });
+  }
+
+  async saveMailSettings(
+    token: string,
+    settings: MailScheduleSettings,
+  ): Promise<MailScheduleSettings> {
+    const data = (await this.#send("PUT", "/mail/settings", { token, body: settings })) as {
+      settings: MailScheduleSettings;
+    };
+    return data.settings;
+  }
+
+  async saveRatingMailTemplates(
+    token: string,
+    templates: RatingMailTemplates,
+  ): Promise<{ templates: RatingMailTemplates; templatesCustomized: boolean }> {
+    return (await this.#send("PUT", "/mail/templates", { token, body: templates })) as {
+      templates: RatingMailTemplates;
+      templatesCustomized: boolean;
+    };
+  }
+
+  async resetRatingMailTemplates(
+    token: string,
+  ): Promise<{ templates: RatingMailTemplates; templatesCustomized: boolean }> {
+    return (await this.#send("DELETE", "/mail/templates", { token })) as {
+      templates: RatingMailTemplates;
+      templatesCustomized: boolean;
+    };
+  }
+
+  async previewScheduledMail(
+    token: string,
+    input: { leadId?: string | null; rating?: MessageRating },
+  ): Promise<MailPreviewResult> {
+    return (await this.#send("POST", "/mail/preview", { token, body: input })) as MailPreviewResult;
+  }
+
+  async confirmMailPreview(token: string): Promise<MailScheduleSettings> {
+    const data = (await this.#send("POST", "/mail/preview/confirm", { token })) as {
+      settings: MailScheduleSettings;
+    };
+    return data.settings;
+  }
+
+  async enqueueScheduledMail(
+    token: string,
+    input: { leadIds?: string[]; rating?: MessageRating; sendNow?: boolean },
+  ): Promise<MailEnqueueResult> {
+    return (await this.#send("POST", "/mail/queue", { token, body: input })) as MailEnqueueResult;
+  }
+
+  async processMailQueueNow(token: string): Promise<MailProcessResult> {
+    const data = (await this.#send("POST", "/mail/queue/process", { token })) as {
+      result: MailProcessResult;
+    };
+    return data.result;
+  }
+
+  async cancelMailQueueItem(token: string, id: string): Promise<MailQueueItem> {
+    const data = (await this.#send("POST", `/mail/queue/${encodeURIComponent(id)}/cancel`, { token })) as {
+      item: MailQueueItem;
+    };
+    return data.item;
+  }
+
+  async retryMailQueueItem(token: string, id: string): Promise<MailQueueItem> {
+    const data = (await this.#send("POST", `/mail/queue/${encodeURIComponent(id)}/retry`, { token })) as {
+      item: MailQueueItem;
+    };
+    return data.item;
+  }
+
+  async markMailQueueItemReplied(token: string, id: string): Promise<MailQueueItem> {
+    const data = (await this.#send("POST", `/mail/queue/${encodeURIComponent(id)}/replied`, { token })) as {
+      item: MailQueueItem;
+    };
+    return data.item;
+  }
+
+  async addMailSuppression(
+    token: string,
+    input: { email: string; reason: MailSuppressionReason; source?: string },
+  ): Promise<MailSuppressionEntry> {
+    const data = (await this.#send("POST", "/mail/suppression", { token, body: input })) as {
+      entry: MailSuppressionEntry;
+    };
+    return data.entry;
+  }
+
+  async removeMailSuppression(token: string, email: string): Promise<void> {
+    await this.#send("DELETE", `/mail/suppression?email=${encodeURIComponent(email)}`, { token });
   }
 
   async #workspace(method: string, path: string, token: string, body?: object): Promise<WorkspaceDetail> {

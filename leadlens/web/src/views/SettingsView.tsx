@@ -7,6 +7,7 @@ import { EmailClientSetting } from "../components/EmailClientSetting";
 import { Icon, type IconName } from "../components/Icon";
 import { MessagesMatrixPanel } from "../components/MessagesMatrixPanel";
 import { PlansPanel } from "../components/PlansPanel";
+import { ScheduledMailPanel } from "../components/ScheduledMailPanel";
 import { ScoringCriteriaPanel } from "../components/ScoringCriteriaPanel";
 import { Segmented } from "../components/Segmented";
 import { ShareBar } from "../components/ShareBar";
@@ -36,6 +37,7 @@ const TABS: ReadonlyArray<{ id: string; label: string; Panel: ComponentType }> =
   { id: "ai", label: "AI", Panel: CompanyProfilePanel },
   { id: "scoring", label: "Scoring", Panel: ScoringCriteriaPanel },
   { id: "messages", label: "Messages", Panel: MessagesMatrixPanel },
+  { id: "mail", label: "Mail", Panel: ScheduledMailPanel },
   { id: "card", label: "Card", Panel: CardEditorPanel },
   { id: "plans", label: "Plans", Panel: PlansPanel },
   { id: "scanning", label: "Scanning", Panel: ScanningTab },

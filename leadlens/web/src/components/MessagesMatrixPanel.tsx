@@ -232,9 +232,15 @@ export function MessagesMatrixPanel() {
               Hot, Warm, and Cold templates across Email and WhatsApp. Tap any cell to edit and preview.
             </p>
           </div>
-          <span className="chip border-hairline bg-panel-subtle text-text">
-            {editedCount === 0 ? "6 defaults" : `${editedCount}/6 customized`}
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <a href="#/settings?tab=mail" className="btn min-h-9 px-3 text-xs">
+              <Icon name="clock" className="size-3.5 text-accent-text" strokeWidth={2.2} />
+              Schedule via Gmail
+            </a>
+            <span className="chip border-hairline bg-panel-subtle text-text">
+              {editedCount === 0 ? "6 defaults" : `${editedCount}/6 customized`}
+            </span>
+          </div>
         </div>
 
         <div className="space-y-3 sm:space-y-2.5">
