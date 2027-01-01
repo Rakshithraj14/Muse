@@ -1,4 +1,5 @@
 import type { ContactFields } from "@leadlens/shared";
+import { withScheme } from "./lead-actions";
 
 const MAX_LINE_BYTES = 75;
 
@@ -22,7 +23,7 @@ export function toVcard(contact: VcardFields): string {
     title && `TITLE:${escapeText(title)}`,
     phone && `TEL;TYPE=CELL:${escapeText(phone)}`,
     email && `EMAIL;TYPE=INTERNET:${escapeText(email)}`,
-    website && `URL:${escapeText(/^[a-z]+:\/\//i.test(website) ? website : `https://${website}`)}`,
+    website && `URL:${escapeText(withScheme(website))}`,
     location && `ADR;TYPE=WORK:;;${escapeText(location)};;;;`,
     notes && `NOTE:${escapeText(notes)}`,
     "END:VCARD",

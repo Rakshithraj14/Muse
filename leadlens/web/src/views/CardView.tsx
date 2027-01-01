@@ -7,7 +7,7 @@ import { Logo } from "../components/Logo";
 import { ShareBar } from "../components/ShareBar";
 import { VisitingCard } from "../components/VisitingCard";
 import { cardUrl } from "../core/card-link";
-import { contactLinks, greetingName, introMessage, introSubject } from "../core/lead-actions";
+import { contactLinks, greetingName, introMessage, introSubject, websiteUrl } from "../core/lead-actions";
 import { cardShareMessage } from "../core/social";
 import { ApiClient, ApiError } from "../core/sync/api-client";
 import { readApiUrl } from "../core/sync/config";
@@ -165,12 +165,11 @@ function CardDetails({ card }: { card: PublicCard }) {
 
 function ContactList({ card }: { card: PublicCard }) {
   const links = contactLinks(card);
-  const website = card.website && (/^https?:\/\//i.test(card.website) ? card.website : `https://${card.website}`);
   const map = card.location && `https://www.google.com/maps/search/?${new URLSearchParams({ api: "1", query: card.location })}`;
   const rows: Array<{ icon: IconName; label: string; text: string; href: string | null }> = [
     { icon: "phone", label: "Call", text: card.phone, href: links.call },
     { icon: "mail", label: "Email", text: card.email, href: links.email },
-    { icon: "globe", label: "Website", text: card.website.replace(/^https?:\/\/|\/$/gi, ""), href: website },
+    { icon: "globe", label: "Website", text: card.website.replace(/^https?:\/\/|\/$/gi, ""), href: websiteUrl(card.website) },
     { icon: "mapPin", label: "Map", text: card.location, href: map },
   ];
   const shown = rows.filter(({ text }) => text);

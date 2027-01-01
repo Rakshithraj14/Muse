@@ -36,6 +36,11 @@ describe("toVcard", () => {
     );
   });
 
+  it("links to a website that opens", () => {
+    expect(toVcard({ ...lead, website: "www.services.global.ntt" })).toContain("\r\nURL:https://services.global.ntt\r\n");
+    expect(toVcard({ ...lead, website: "www.zenith.co.in" })).toContain("\r\nURL:https://www.zenith.co.in\r\n");
+  });
+
   it("falls back to the company when there is no name", () => {
     const card = toVcard({ ...lead, name: "" });
     expect(card).toContain("\r\nN:;;;;\r\nFN:Northline Textiles\r\n");

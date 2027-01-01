@@ -29,6 +29,26 @@ describe("websiteUrl", () => {
   });
 
   it.each([
+    ["www.services.global.ntt", "https://services.global.ntt/"],
+    ["www.services.example.com", "https://services.example.com/"],
+    ["HTTP://WWW.Services.Example.com:8080/a?b=www.x.y.z#c", "http://services.example.com:8080/a?b=www.x.y.z#c"],
+    ["www.shop.zenith.co.in", "https://shop.zenith.co.in/"],
+  ])("drops the www. in front of another subdomain: %s", (text, link) => {
+    expect(websiteUrl(text)).toBe(link);
+  });
+
+  it.each([
+    "www.example.com",
+    "www.zenith.co.in",
+    "www.zenith.com.au",
+    "services.example.com",
+    "www2.services.example.com",
+    "example.com/www.services.example.com",
+  ])("keeps the host of %s", (text) => {
+    expect(websiteUrl(text)).toBe(new URL(`https://${text}`).href);
+  });
+
+  it.each([
     "",
     "   ",
     "n/a",
