@@ -26,15 +26,15 @@ export const integrationRoutes: Route[] = [
     handler: signedIn(async ({ request, env }, user) => {
       const { provider, leadIds } = await readBody(request, crmPushSchema);
       const uniqueIds = [...new Set(leadIds)];
-      const placeholders = uniqueIds.map((_, i) => `?${i + 2}`).join(", ");
+      // One value for all ids, as D1 takes at most 100 values in a query.
       const { results } = await env.DB.prepare(
         `SELECT l.id, l.name, l.phone, l.email, l.company, l.website, l.notes, l.status,
                 l.created_at AS createdAt, e.name AS eventName
          FROM leads l
          LEFT JOIN events e ON e.user_id = l.user_id AND e.id = l.event_id AND e.deleted_at IS NULL
-         WHERE l.user_id = ?1 AND l.deleted_at IS NULL AND l.id IN (${placeholders})`,
+         WHERE l.user_id = ?1 AND l.deleted_at IS NULL AND l.id IN (SELECT value FROM json_each(?2))`,
       )
-        .bind(user.id, ...uniqueIds)
+        .bind(user.id, JSON.stringify(uniqueIds))
         .all<CrmLeadRecord>();
 
       const foundIds = new Set(results.map((r) => r.id));

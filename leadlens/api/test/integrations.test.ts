@@ -94,6 +94,21 @@ describe("CRM push adapters (HubSpot / Zoho / Sheets, mocked)", () => {
     expect(toSheetRow(record)).toHaveLength(9);
   });
 
+  it("pushes as many leads as one request may name", async () => {
+    const api = createApi();
+    const user = await api.signIn("asha");
+    const leadIds = Array.from({ length: 200 }, (_, i) => idOf(1000 + i));
+    for (const id of leadIds) await user.send("POST", "/leads", leadInput(id));
+    const other = await api.signIn("mallory");
+
+    const mine = await user.send("POST", "/integrations/crm/push", { provider: "sheets", leadIds });
+    expect(mine.status).toBe(200);
+    expect(mine.body.result).toMatchObject({ pushed: 200, skipped: 0 });
+
+    const theirs = await other.send("POST", "/integrations/crm/push", { provider: "sheets", leadIds });
+    expect(theirs.body.result).toMatchObject({ pushed: 0, skipped: 200 });
+  });
+
   it("returns 503 when CRM adapter is unavailable and recovers when back", async () => {
     const api = createApi();
     const user = await api.signIn("asha");

@@ -6,6 +6,9 @@ const migrations = import.meta.glob<string>("../migrations/*.sql", {
   import: "default",
 });
 
+/** D1 takes no more than this in one query, unlike SQLite itself. */
+const MAX_BOUND_VALUES = 100;
+
 /**
  * Stands in for D1: real SQLite with the real migrations, behind the parts of the D1 client
  * that the API uses. Every call answers a moment later, so parallel requests interleave
@@ -84,6 +87,7 @@ class FakeStatement {
     if (values.includes(undefined as never)) {
       throw new Error("D1_TYPE_ERROR: Type 'undefined' not supported for value 'undefined'");
     }
+    if (values.length > MAX_BOUND_VALUES) throw new Error("D1_ERROR: too many SQL variables: SQLITE_ERROR");
     return new FakeStatement(this.db, this.sql, values);
   }
 
