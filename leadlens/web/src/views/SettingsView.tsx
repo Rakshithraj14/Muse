@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ComponentType, type KeyboardEvent } f
 import { AccountPanel } from "../components/AccountPanel";
 import { CardEditorPanel } from "../components/CardEditorPanel";
 import { CompanyProfilePanel } from "../components/CompanyProfilePanel";
+import { CrmMappingPanel } from "../components/CrmMappingPanel";
 import { EmailClientSetting } from "../components/EmailClientSetting";
 import { Icon, type IconName } from "../components/Icon";
 import { MessagesMatrixPanel } from "../components/MessagesMatrixPanel";
@@ -38,10 +39,17 @@ const TABS: ReadonlyArray<{ id: string; label: string; Panel: ComponentType }> =
   { id: "scoring", label: "Scoring", Panel: ScoringCriteriaPanel },
   { id: "messages", label: "Messages", Panel: MessagesMatrixPanel },
   { id: "mail", label: "Mail", Panel: ScheduledMailPanel },
+  { id: "crm", label: "CRM", Panel: CrmSettingsTab },
   { id: "card", label: "Card", Panel: CardEditorPanel },
   { id: "plans", label: "Plans", Panel: PlansPanel },
   { id: "scanning", label: "Scanning", Panel: ScanningTab },
 ];
+
+function CrmSettingsTab() {
+  const leads = useLeads();
+  const events = useEvents();
+  return <CrmMappingPanel leads={leads} events={events} />;
+}
 
 export function SettingsView({ initialTab }: { initialTab?: string } = {}) {
   const { options } = useRoute();

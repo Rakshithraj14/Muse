@@ -1,5 +1,6 @@
-import type { AnalyticsSummary, CrmProviderId, CrmPushResult } from "@leadlens/shared";
+import type { AnalyticsSummary } from "@leadlens/shared";
 import { useEffect, useState } from "react";
+import { CrmMappingPanel } from "../components/CrmMappingPanel";
 import { Icon } from "../components/Icon";
 import { SectionTabs } from "../components/SectionTabs";
 import {
@@ -14,6 +15,7 @@ import { leadsForEvent } from "../core/csv";
 import { STATUS_LABELS, STATUSES } from "../core/lead-status";
 import { ApiError } from "../core/sync/api-client";
 import { downloadCsv, downloadEventCsv, useEvents, useLeads } from "../leads";
+import { useReminders } from "../reminders";
 import { leadsLink } from "../route";
 import { sync, useSyncStatus } from "../sync";
 
@@ -22,20 +24,18 @@ const dayFormat = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "s
 export function AnalyticsView() {
   const leads = useLeads();
   const events = useEvents();
+  const reminders = useReminders();
   const account = useSyncStatus();
   const user = account?.user ?? null;
   const token = user && sync ? sync.getToken() : null;
   const cacheKey = accountCacheKey(user?.id, token);
-  const localStats = computeLocalAnalytics(leads, events);
+  const localStats = computeLocalAnalytics(leads, events, reminders);
   const [serverStats, setServerStats] = useState<AnalyticsSummary | null>(
     () => getCachedAccount(cacheKey, "analytics") ?? null,
   );
   const [statsSource, setStatsSource] = useState<"local" | "cloud">(() =>
     getCachedAccount(cacheKey, "analytics") !== undefined ? "cloud" : "local",
   );
-  const [crmResult, setCrmResult] = useState<CrmPushResult | null>(null);
-  const [crmError, setCrmError] = useState("");
-  const [pushing, setPushing] = useState<CrmProviderId | null>(null);
 
   useEffect(() => {
     if (!user || !sync || !token) {
@@ -77,37 +77,27 @@ export function AnalyticsView() {
     return () => {
       active = false;
     };
-  }, [user?.id, token, cacheKey, leads.length]);
+  }, [user?.id, token, cacheKey, leads.length, reminders.length]);
 
   const stats = statsSource === "cloud" && serverStats ? serverStats : localStats;
   const maxDay = Math.max(1, ...stats.scansPerDay.map((d) => d.count));
+  const ratingTotal =
+    stats.byRating.hot + stats.byRating.warm + stats.byRating.cold + stats.byRating.unrated;
+  const remindersOpen = stats.remindersDue.overdue + stats.remindersDue.today + stats.remindersDue.upcoming;
 
-  async function pushCrm(provider: CrmProviderId) {
-    const token = sync?.getToken();
-    if (!token || !sync || leads.length === 0) return;
-    setPushing(provider);
-    setCrmError("");
-    setCrmResult(null);
-    try {
-      const result = await sync.getApi().pushToCrm(
-        token,
-        provider,
-        leads.slice(0, 200).map((lead) => lead.id),
-      );
-      setCrmResult(result);
-    } catch (err) {
-      setCrmError(err instanceof ApiError ? err.message : `Could not push to ${provider}.`);
-    } finally {
-      setPushing(null);
-    }
-  }
+  const ratingSegments = [
+    { id: "hot", label: "Hot", count: stats.byRating.hot, bar: "bg-danger", text: "text-danger" },
+    { id: "warm", label: "Warm", count: stats.byRating.warm, bar: "bg-warning", text: "text-warning" },
+    { id: "cold", label: "Cold", count: stats.byRating.cold, bar: "bg-muted/70", text: "text-muted" },
+    { id: "unrated", label: "Unrated", count: stats.byRating.unrated, bar: "bg-pill", text: "text-muted" },
+  ] as const;
 
   return (
     <div className="space-y-5">
       <div className="space-y-3 sm:flex sm:items-end sm:justify-between sm:gap-3 sm:space-y-0">
         <SectionTabs current="Stats" />
         <div className="flex items-center justify-between gap-3 sm:justify-end">
-          <span className="text-[0.875rem] font-semibold text-muted sm:hidden">Overview</span>
+          <span className="text-[0.875rem] font-semibold text-muted sm:hidden">Dashboard</span>
           <span className="chip border-hairline bg-panel text-muted">
             <span
               aria-hidden="true"
@@ -118,41 +108,280 @@ export function AnalyticsView() {
         </div>
       </div>
 
-      {/* Hero KPI row */}
-      <div className="grid grid-cols-2 gap-3">
-        <div className="stat-hero flex flex-col justify-between p-4 sm:p-5">
-          <span className="text-[0.75rem] font-bold tracking-[0.04em] text-stat-hero-muted uppercase">
-            Total leads
+      {/* Dashboard widgets: Opportunities & Reminders due */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <a
+          href="#/leads"
+          className="stat-hero group flex flex-col justify-between p-4 transition-transform duration-150 hover:scale-[1.005] sm:p-5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-[0.75rem] font-bold tracking-[0.04em] text-stat-hero-muted uppercase">
+              <Icon name="sparkles" className="size-3.5 text-lime-frame" strokeWidth={2.2} />
+              Opportunities
+            </span>
+            <Icon
+              name="arrowRight"
+              className="size-4 text-stat-hero-muted transition-transform group-hover:translate-x-0.5 group-hover:text-lime-frame"
+              strokeWidth={2.2}
+            />
+          </div>
+          <div className="mt-3 flex items-baseline justify-between gap-3">
+            <p className="numeral text-[3rem] text-lime-frame sm:text-[3.5rem]">
+              {stats.opportunities}
+            </p>
+            <p className="text-right text-[0.8125rem] font-semibold text-stat-hero-muted tabular-nums">
+              {stats.byRating.hot} hot · {stats.byRating.warm} warm
+              <br />
+              {stats.byStatus["follow-up"]} follow-up
+            </p>
+          </div>
+        </a>
+
+        <a
+          href="#/reminders"
+          className="panel panel-interactive group flex flex-col justify-between p-4 sm:p-5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-[0.75rem] font-bold tracking-[0.04em] text-muted uppercase">
+              <Icon name="bell" className="size-3.5 text-accent-text" strokeWidth={2.2} />
+              Reminders due
+            </span>
+            <Icon
+              name="arrowRight"
+              className="size-4 text-muted transition-transform group-hover:translate-x-0.5 group-hover:text-accent-text"
+              strokeWidth={2.2}
+            />
+          </div>
+          <div className="mt-3 flex flex-wrap items-end justify-between gap-3">
+            <p
+              className={`numeral text-[3rem] sm:text-[3.5rem] ${
+                stats.remindersDue.overdue > 0 ? "text-danger" : "text-text"
+              }`}
+            >
+              {stats.remindersDue.overdue > 0 ? stats.remindersDue.overdue : remindersOpen}
+            </p>
+            <div className="flex flex-wrap justify-end gap-1.5 text-[0.75rem] font-bold tabular-nums">
+              <span
+                className={`chip ${
+                  stats.remindersDue.overdue > 0
+                    ? "border-danger/40 bg-danger/12 text-danger"
+                    : "border-hairline bg-panel-subtle text-muted"
+                }`}
+              >
+                {stats.remindersDue.overdue} overdue
+              </span>
+              <span
+                className={`chip ${
+                  stats.remindersDue.today > 0
+                    ? "border-accent-text/40 bg-accent-soft text-accent-text"
+                    : "border-hairline bg-panel-subtle text-muted"
+                }`}
+              >
+                {stats.remindersDue.today} today
+              </span>
+              <span className="chip border-hairline bg-panel-subtle text-muted">
+                {stats.remindersDue.upcoming} upcoming
+              </span>
+            </div>
+          </div>
+        </a>
+      </div>
+
+      {/* Rating mix widget */}
+      <section className="panel space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2>Rating mix</h2>
+          <span className="text-[0.8125rem] font-semibold text-muted tabular-nums">
+            {ratingTotal} active {ratingTotal === 1 ? "lead" : "leads"}
           </span>
-          <p className="numeral mt-3 text-[3rem] text-lime-frame sm:text-[3.5rem]">
-            {stats.totalLeads}
-          </p>
         </div>
-        <div className="panel flex flex-col justify-between p-4 sm:p-5">
+
+        {ratingTotal === 0 ? (
+          <p className="py-2 text-[0.9375rem] text-muted">
+            Score leads or scan cards to see your Hot, Warm, and Cold pipeline mix here.
+          </p>
+        ) : (
+          <div className="space-y-3.5">
+            <div
+              className="flex h-4 w-full overflow-hidden rounded-full bg-input"
+              role="img"
+              aria-label={`Rating mix: ${stats.byRating.hot} hot, ${stats.byRating.warm} warm, ${stats.byRating.cold} cold, ${stats.byRating.unrated} unrated`}
+            >
+              {ratingSegments.map((seg) => {
+                if (seg.count === 0) return null;
+                const pct = (seg.count / ratingTotal) * 100;
+                return (
+                  <div
+                    key={seg.id}
+                    className={`h-full transition-[width] duration-300 ${seg.bar}`}
+                    style={{ width: `${pct}%` }}
+                    title={`${seg.label}: ${seg.count} (${Math.round(pct)}%)`}
+                  />
+                );
+              })}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {ratingSegments.map((seg) => {
+                const pct = ratingTotal > 0 ? Math.round((seg.count / ratingTotal) * 100) : 0;
+                return (
+                  <div
+                    key={seg.id}
+                    className="rounded-[16px] border border-hairline bg-panel-subtle px-3 py-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className={`text-[0.75rem] font-bold ${seg.text}`}>{seg.label}</span>
+                      <span className="text-[0.7rem] font-semibold text-muted tabular-nums">
+                        {pct}%
+                      </span>
+                    </div>
+                    <p className="numeral mt-1 text-[1.75rem] text-text">{seg.count}</p>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Secondary KPI row */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div className="panel flex flex-col justify-between p-4">
+          <span className="text-[0.75rem] font-bold tracking-[0.02em] text-muted">Total leads</span>
+          <p className="numeral mt-2 text-[2.25rem] text-text">{stats.totalLeads}</p>
+        </div>
+        <div className="panel flex flex-col justify-between p-4">
           <span className="text-[0.75rem] font-bold tracking-[0.02em] text-muted">Last 7 days</span>
-          <p className="numeral mt-3 text-[2.75rem] text-text sm:text-[3.25rem]">
-            {stats.leadsLast7Days}
-          </p>
+          <p className="numeral mt-2 text-[2.25rem] text-text">{stats.leadsLast7Days}</p>
         </div>
-        <div className="panel flex flex-col justify-between p-4 sm:p-5">
-          <span className="text-[0.75rem] font-bold tracking-[0.02em] text-muted">Complete contact</span>
-          <p className="numeral mt-3 text-[2.5rem] text-success sm:text-[2.75rem]">
-            {stats.withBoth}
-          </p>
-          <p className="mt-1 text-[0.75rem] text-muted">Has phone and email</p>
+        <div className="panel flex flex-col justify-between p-4">
+          <span className="text-[0.75rem] font-bold tracking-[0.02em] text-muted">Complete</span>
+          <p className="numeral mt-2 text-[2.25rem] text-success">{stats.withBoth}</p>
+          <p className="mt-0.5 text-[0.7rem] text-muted">Phone + email</p>
         </div>
-        <div className="panel flex flex-col justify-between p-4 sm:p-5">
-          <span className="text-[0.75rem] font-bold tracking-[0.02em] text-muted">Missing contact</span>
+        <div className="panel flex flex-col justify-between p-4">
+          <span className="text-[0.75rem] font-bold tracking-[0.02em] text-muted">Missing info</span>
           <p
-            className={`numeral mt-3 text-[2.5rem] sm:text-[2.75rem] ${
+            className={`numeral mt-2 text-[2.25rem] ${
               stats.missingContact > 0 ? "text-warning" : "text-text"
             }`}
           >
             {stats.missingContact}
           </p>
-          <p className="mt-1 text-[0.75rem] text-muted">No phone or email</p>
+          <p className="mt-0.5 text-[0.7rem] text-muted">No phone/email</p>
         </div>
       </div>
+
+      {/* Event performance widget + per-event CSV export */}
+      <section className="panel space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2>Event performance</h2>
+            <p className="text-[0.8125rem] text-muted">
+              Leads, ratings, and follow-up progress ranked by event.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="btn min-h-11 px-4 text-[0.8125rem]"
+            disabled={leads.length === 0}
+            onClick={() => downloadCsv(leads, events)}
+          >
+            <Icon name="download" className="size-4" strokeWidth={2} />
+            Export all CSV
+          </button>
+        </div>
+        {stats.byEvent.length === 0 ? (
+          <p className="text-[0.9375rem] text-muted">No leads grouped by event yet.</p>
+        ) : (
+          <ul className="space-y-2.5">
+            {stats.byEvent.map((item) => {
+              const localCount = leadsForEvent(leads, events, item.eventId).length;
+              const hot = item.hotCount ?? 0;
+              const warm = item.warmCount ?? 0;
+              const cold = item.coldCount ?? 0;
+              const connected = item.connectedCount ?? 0;
+              const connectedPct = item.count > 0 ? Math.round((connected / item.count) * 100) : 0;
+              const sharePct =
+                stats.totalLeads > 0 ? Math.max(4, Math.round((item.count / stats.totalLeads) * 100)) : 0;
+              const exportLabel =
+                localCount > 0
+                  ? `Export CSV for ${item.eventName}`
+                  : `No leads on this device to export for ${item.eventName}`;
+              return (
+                <li
+                  key={item.eventId ?? "none"}
+                  className="rounded-[18px] border border-hairline bg-panel-subtle p-3.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <a
+                      href={leadsLink(item.eventId)}
+                      className="min-w-0 flex-1 space-y-1 hover:text-accent-text"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="truncate font-heading text-[1rem] font-extrabold text-text">
+                          {item.eventName}
+                        </span>
+                        <span className="rounded-full bg-pill px-2.5 py-0.5 text-[0.75rem] font-bold text-text tabular-nums">
+                          {item.count} {item.count === 1 ? "lead" : "leads"}
+                        </span>
+                      </div>
+                      {(item.date || item.location) && (
+                        <p className="text-[0.75rem] font-medium text-muted">
+                          {[item.date, item.location].filter(Boolean).join(" · ")}
+                        </p>
+                      )}
+                    </a>
+                    <button
+                      type="button"
+                      className="icon-btn shrink-0 border border-hairline text-text disabled:cursor-not-allowed disabled:opacity-35"
+                      aria-label={exportLabel}
+                      title={exportLabel}
+                      disabled={localCount === 0}
+                      onClick={() => downloadEventCsv(leads, events, item.eventId, item.eventName)}
+                    >
+                      <Icon name="download" className="size-4.5" strokeWidth={2} />
+                    </button>
+                  </div>
+
+                  <div className="mt-2.5 h-2 overflow-hidden rounded-full bg-input">
+                    <div
+                      className="h-full rounded-full bg-accent transition-[width] duration-300"
+                      style={{ width: `${sharePct}%` }}
+                    />
+                  </div>
+
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[0.75rem] font-semibold tabular-nums">
+                    <div className="flex flex-wrap gap-1.5">
+                      {hot > 0 && (
+                        <span className="chip border-danger/35 bg-danger/12 px-2 py-0.5 text-[0.6875rem] text-danger">
+                          {hot} hot
+                        </span>
+                      )}
+                      {warm > 0 && (
+                        <span className="chip border-warning/35 bg-warning/12 px-2 py-0.5 text-[0.6875rem] text-warning">
+                          {warm} warm
+                        </span>
+                      )}
+                      {cold > 0 && (
+                        <span className="chip border-border bg-pill px-2 py-0.5 text-[0.6875rem] text-muted">
+                          {cold} cold
+                        </span>
+                      )}
+                      {hot === 0 && warm === 0 && cold === 0 && (
+                        <span className="text-muted">No ratings yet</span>
+                      )}
+                    </div>
+                    <span className="text-muted">
+                      {connected} connected ({connectedPct}%)
+                    </span>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
 
       {/* 14-day scans bar chart */}
       <section className="panel space-y-4">
@@ -255,111 +484,8 @@ export function AnalyticsView() {
         </section>
       )}
 
-      {/* Per-event stats and export */}
-      <section className="panel space-y-4">
-        <div className="flex items-center justify-between gap-2">
-          <h2>By event</h2>
-          <button
-            type="button"
-            className="btn min-h-11 px-4 text-[0.8125rem]"
-            disabled={leads.length === 0}
-            onClick={() => downloadCsv(leads, events)}
-          >
-            <Icon name="download" className="size-4" strokeWidth={2} />
-            Export CSV
-          </button>
-        </div>
-        {stats.byEvent.length === 0 ? (
-          <p className="text-[0.9375rem] text-muted">No leads grouped by event yet.</p>
-        ) : (
-          <ul className="divide-y divide-hairline">
-            {stats.byEvent.map((item) => {
-              const localCount = leadsForEvent(leads, events, item.eventId).length;
-              const exportLabel =
-                localCount > 0
-                  ? `Export CSV for ${item.eventName}`
-                  : `No leads on this device to export for ${item.eventName}`;
-              return (
-                <li
-                  key={item.eventId ?? "none"}
-                  className="flex items-center justify-between gap-2 py-1"
-                >
-                  <a
-                    href={leadsLink(item.eventId)}
-                    className="flex min-h-11 min-w-0 flex-1 items-center gap-2 py-1.5 font-semibold text-text hover:text-accent-text"
-                  >
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate">{item.eventName}</span>
-                      {localCount === 0 && (
-                        <span className="block text-[0.75rem] font-medium text-muted">
-                          No leads on this device
-                        </span>
-                      )}
-                    </span>
-                    <span className="shrink-0 rounded-full bg-pill px-2.5 py-0.5 text-[0.8125rem] font-bold text-text tabular-nums">
-                      {item.count}
-                    </span>
-                  </a>
-                  <button
-                    type="button"
-                    className="icon-btn shrink-0 border border-hairline text-text disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent disabled:hover:text-text disabled:active:scale-100"
-                    aria-label={exportLabel}
-                    title={exportLabel}
-                    disabled={localCount === 0}
-                    onClick={() => downloadEventCsv(leads, events, item.eventId, item.eventName)}
-                  >
-                    <Icon name="download" className="size-4.5" strokeWidth={2} />
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
-
-      {/* Mocked CRM push adapters */}
-      <section className="panel space-y-3.5">
-        <div className="space-y-1">
-          <h2>CRM export (preview adapters)</h2>
-          <p className="text-[0.875rem] text-muted">
-            {user
-              ? "Formats leads for HubSpot, Zoho or Google Sheets via mock API adapters until OAuth tokens are connected."
-              : sync
-                ? "Sign in on Settings to test the HubSpot, Zoho and Sheets export adapters."
-                : "Accounts are turned off on this build. Sign in when enabled to test HubSpot, Zoho and Sheets adapters."}
-          </p>
-        </div>
-        <div className="grid grid-cols-3 gap-2 sm:flex sm:flex-wrap">
-          {(
-            [
-              { id: "hubspot", label: "HubSpot" },
-              { id: "zoho", label: "Zoho" },
-              { id: "sheets", label: "Sheets" },
-            ] as const
-          ).map(({ id, label }) => (
-            <button
-              key={id}
-              type="button"
-              className="btn min-h-11 px-2.5 text-[0.8125rem] sm:px-4"
-              disabled={!user || leads.length === 0 || pushing !== null}
-              onClick={() => pushCrm(id)}
-            >
-              <Icon name="upload" className="size-3.5" strokeWidth={2} />
-              {pushing === id ? "Pushing..." : label}
-            </button>
-          ))}
-        </div>
-        {crmResult && (
-          <p role="status" className="text-[0.875rem] font-semibold text-success">
-            Mock push to {crmResult.provider}: {crmResult.pushed} formatted, {crmResult.skipped} skipped.
-          </p>
-        )}
-        {crmError && (
-          <p role="alert" className="text-[0.875rem] font-semibold text-danger">
-            {crmError}
-          </p>
-        )}
-      </section>
+      {/* CRM adapters (Salesforce, Pipedrive, HubSpot, Zoho, Sheets) + field mapping */}
+      <CrmMappingPanel leads={leads} events={events} />
     </div>
   );
 }

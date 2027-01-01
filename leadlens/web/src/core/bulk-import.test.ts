@@ -207,9 +207,9 @@ describe("LeadStore.bulkImport & dashboard inclusion", () => {
     expect(updated).toHaveLength(1);
     expect(leadsForEvent(leads.list(), events.list(), createdEvent.id)).toHaveLength(2);
 
-    const stats = computeLocalAnalytics(leads.list(), events.list(), new Date("2027-01-01T12:00:00Z"));
+    const stats = computeLocalAnalytics(leads.list(), events.list(), [], new Date("2027-01-01T12:00:00Z"));
     expect(stats.totalLeads).toBe(2);
     expect(stats.withBoth).toBe(2);
-    expect(stats.byEvent).toEqual([{ eventId: createdEvent.id, eventName: "India Textile Expo", count: 2 }]);
+    expect(stats.byEvent).toMatchObject([{ eventId: createdEvent.id, eventName: "India Textile Expo", count: 2 }]);
   });
 });

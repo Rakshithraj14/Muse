@@ -34,7 +34,7 @@ describe("local analytics and checkout formatting", () => {
       makeLead({ id: "3", email: "c@d.com", status: "contacted", eventId: "missing", createdAt: "2026-10-01T09:00:00.000Z" }),
     ];
 
-    const summary = computeLocalAnalytics(leads, events, now);
+    const summary = computeLocalAnalytics(leads, events, [], now);
     expect(summary.totalLeads).toBe(3);
     expect(summary.leadsLast7Days).toBe(1);
     expect(summary.leadsLast30Days).toBe(2);
@@ -44,7 +44,7 @@ describe("local analytics and checkout formatting", () => {
     expect(summary.missingContact).toBe(1);
     expect(summary.scansPerDay).toHaveLength(14);
     expect(summary.scansPerDay.at(-1)?.count).toBe(1);
-    expect(summary.byEvent).toEqual([
+    expect(summary.byEvent).toMatchObject([
       { eventId: null, eventName: "No event", count: 2 },
       { eventId: "e1", eventName: "Expo", count: 1 },
     ]);

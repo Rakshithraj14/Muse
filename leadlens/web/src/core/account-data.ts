@@ -15,6 +15,7 @@ export const ACCOUNT_DATA_KEYS = [
   "leadlens.team.v1",
   "leadlens.plan.v1",
   "leadlens.consent.v1",
+  "leadlens.crmMappings.v1",
   "leadlens.gmailOAuthState.v1",
 ] as const;
 

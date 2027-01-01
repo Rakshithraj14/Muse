@@ -9,6 +9,8 @@ import type {
   CompanyProfile,
   CompanyProfileDraft,
   ContactFields,
+  CrmFieldMapping,
+  CrmFieldMappingMap,
   CrmProviderId,
   CrmPushResult,
   EnrichmentResult,
@@ -399,10 +401,41 @@ export class ApiClient {
     return data.sequence;
   }
 
-  async pushToCrm(token: string, provider: CrmProviderId, leadIds: string[]): Promise<CrmPushResult> {
+  async getCrmMappings(token: string): Promise<CrmFieldMapping[]> {
+    const data = (await this.#send("GET", "/integrations/crm/mappings", { token })) as {
+      mappings?: CrmFieldMapping[];
+    };
+    return Array.isArray(data?.mappings) ? data.mappings : [];
+  }
+
+  async saveCrmMapping(
+    token: string,
+    provider: CrmProviderId,
+    mapping: CrmFieldMappingMap,
+  ): Promise<CrmFieldMapping> {
+    const data = (await this.#send("PUT", "/integrations/crm/mapping", {
+      token,
+      body: { provider, mapping },
+    })) as { mapping: CrmFieldMapping };
+    return data.mapping;
+  }
+
+  async resetCrmMapping(token: string, provider: CrmProviderId): Promise<CrmFieldMapping> {
+    const data = (await this.#send("DELETE", `/integrations/crm/mapping/${encodeURIComponent(provider)}`, {
+      token,
+    })) as { mapping: CrmFieldMapping };
+    return data.mapping;
+  }
+
+  async pushToCrm(
+    token: string,
+    provider: CrmProviderId,
+    leadIds: string[],
+    mapping?: CrmFieldMappingMap,
+  ): Promise<CrmPushResult> {
     const data = (await this.#send("POST", "/integrations/crm/push", {
       token,
-      body: { provider, leadIds },
+      body: { provider, leadIds, ...(mapping ? { mapping } : {}) },
     })) as { result: CrmPushResult };
     return data.result;
   }
