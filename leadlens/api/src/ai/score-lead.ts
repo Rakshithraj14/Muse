@@ -4,6 +4,7 @@ import { HttpError } from "../http";
 import type { Env } from "../router";
 import { checkLeadScore } from "./answer";
 import { findProfile } from "./company-profile";
+import { findScoringCriteria } from "./scoring-criteria";
 import { TIMEOUT_MS } from "./gpunet";
 import { leadScorer, ProviderError, type LeadScorer } from "./provider";
 import {
@@ -83,12 +84,13 @@ export async function scoreLead(
     company: input.company,
     website: input.website,
   };
-  const profileHash = companyProfileFingerprint(profile);
+  const scoring = await findScoringCriteria(env.DB, user.id);
+  const profileHash = companyProfileFingerprint(profile, scoring);
 
   try {
     // One deadline for both tries, so the reservation cannot run out while the second is running.
     const deadline = Date.now() + TIMEOUT_MS;
-    const tryOnce = async () => checkLeadScore(await ask(scoreWithAi, contact, profile, deadline));
+    const tryOnce = async () => checkLeadScore(await ask(scoreWithAi, contact, profile, deadline, scoring));
     // If the second try gets no answer at all, the first one still decides: an unusable answer,
     // not an outage, so the app goes on with the next lead. `ask` has logged the reason.
     const score = (await tryOnce()) ?? (await tryOnce().catch(() => null));
@@ -108,9 +110,10 @@ async function ask(
   contact: ContactFields,
   profile: Parameters<LeadScorer>[1],
   deadline: number,
+  scoring: Parameters<LeadScorer>[3],
 ): Promise<unknown> {
   try {
-    return await scoreWithAi(contact, profile, deadline);
+    return await scoreWithAi(contact, profile, deadline, scoring);
   } catch (error) {
     if (!(error instanceof ProviderError)) throw error;
     console.error(`AI lead scoring failed (${error.kind}).`, error);

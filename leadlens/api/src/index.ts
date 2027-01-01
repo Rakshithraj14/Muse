@@ -10,9 +10,11 @@ import { eventRoutes } from "./routes/events";
 import { healthRoutes } from "./routes/health";
 import { integrationRoutes } from "./routes/integrations";
 import { leadRoutes } from "./routes/leads";
+import { messageRoutes } from "./routes/messages";
 import { photoRoutes } from "./routes/photos";
 import { planRoutes } from "./routes/plans";
 import { scanRoutes } from "./routes/scan";
+import { scoringRoutes } from "./routes/scoring";
 import { sequenceRoutes } from "./routes/sequences";
 import { workspaceRoutes } from "./routes/workspaces";
 
@@ -26,6 +28,8 @@ const routes: Route[] = [
   ...planRoutes,
   ...billingRoutes,
   ...scanRoutes,
+  ...scoringRoutes,
+  ...messageRoutes,
   ...cardRoutes,
   ...sequenceRoutes,
   ...workspaceRoutes,

@@ -1,4 +1,4 @@
-import type { ContactFields, LeadScore } from "@leadlens/shared";
+import type { ContactFields, LeadScore, ScoringBreakdownItem } from "@leadlens/shared";
 import { z } from "@leadlens/shared/schemas";
 
 const text = (max: number) => z.string().trim().max(max);
@@ -19,6 +19,7 @@ const answerSchema = z.object({
       points: z.number().min(0).max(100),
       why: text(1000).min(1),
       pitch: text(1000).min(1),
+      breakdown: z.unknown().optional(),
     })
     .nullish(),
 });
@@ -41,7 +42,36 @@ const looseScoreSchema = z.object({
   points: z.preprocess(looseNumber, z.number().min(0).max(100)),
   why: cutText,
   pitch: cutText,
+  breakdown: z.unknown().optional(),
 });
+
+const looseBreakdownItemSchema = z.object({
+  id: z.string().trim().max(60).optional(),
+  name: z.string().trim().min(1).max(80),
+  score: z.preprocess(looseNumber, z.number().min(0).max(100)),
+  maxPoints: z.preprocess(looseNumber, z.number().min(0).max(100)),
+  note: z.string().trim().max(300).default(""),
+});
+
+function checkBreakdown(raw: unknown): ScoringBreakdownItem[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const items: ScoringBreakdownItem[] = [];
+  for (const entry of raw.slice(0, 12)) {
+    const parsed = looseBreakdownItemSchema.safeParse(entry);
+    if (!parsed.success) continue;
+    const maxPoints = Math.round(parsed.data.maxPoints);
+    const score = Math.min(maxPoints, Math.max(0, Math.round(parsed.data.score)));
+    const item: ScoringBreakdownItem = {
+      name: parsed.data.name,
+      score,
+      maxPoints,
+      note: parsed.data.note,
+    };
+    if (parsed.data.id) item.id = parsed.data.id;
+    items.push(item);
+  }
+  return items.length > 0 ? items : undefined;
+}
 
 export interface CardReading {
   contact: ContactFields;
@@ -71,10 +101,13 @@ export function checkAnswer(answer: unknown, wantsScore: boolean): CardReading |
     return null;
   }
   const points = Math.round(score.points);
-  return { contact, unclear, score: { rating: ratingOf(points), points, why: score.why, pitch: score.pitch } };
+  const breakdown = checkBreakdown(score.breakdown);
+  const leadScore: LeadScore = { rating: ratingOf(points), points, why: score.why, pitch: score.pitch };
+  if (breakdown) leadScore.breakdown = breakdown;
+  return { contact, unclear, score: leadScore };
 }
 
-/** Reads `{ score: { points, why, pitch } }`, or the same without the wrapper. Null if unusable. */
+/** Reads `{ score: { points, why, pitch, breakdown? } }`, or the same without the wrapper. Null if unusable. */
 export function checkLeadScore(answer: unknown): LeadScore | null {
   const wrapped = (answer as { score?: unknown } | null | undefined)?.score;
   const result = looseScoreSchema.safeParse(wrapped && typeof wrapped === "object" ? wrapped : answer);
@@ -88,7 +121,10 @@ export function checkLeadScore(answer: unknown): LeadScore | null {
   }
   const { why, pitch } = result.data;
   const points = Math.round(result.data.points);
-  return { rating: ratingOf(points), points, why, pitch };
+  const breakdown = checkBreakdown(result.data.breakdown);
+  const score: LeadScore = { rating: ratingOf(points), points, why, pitch };
+  if (breakdown) score.breakdown = breakdown;
+  return score;
 }
 
 const PLAUSIBLE = {

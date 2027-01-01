@@ -37,6 +37,7 @@ export function renderCardOgHtml(card: PublicCard, canonicalUrl: string): string
     [card.title, card.company].filter(Boolean).join(" at "),
   );
   const safeBio = card.bio ? `<p>${escapeHtml(card.bio)}</p>` : "";
+  const accent = card.brandColor && /^#[0-9a-f]{6}$/i.test(card.brandColor) ? card.brandColor : "#c8f135";
 
   return `<!doctype html>
 <html lang="en">
@@ -60,7 +61,7 @@ export function renderCardOgHtml(card: PublicCard, canonicalUrl: string): string
     <h1>${safeName}</h1>
     ${safeSubtitle ? `<p>${safeSubtitle}</p>` : ""}
     ${safeBio}
-    <p><a href="${safeUrl}" style="color:#c8f135">Open visiting card</a></p>
+    <p><a href="${safeUrl}" style="color:${accent}">Open visiting card</a></p>
   </main>
 </body>
 </html>`;

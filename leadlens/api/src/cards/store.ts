@@ -10,6 +10,10 @@ type CardRow = Record<(typeof TEXT_FIELDS)[number], string> & {
   visibility: Card["visibility"];
   hidden_fields: string;
   lead_form: number;
+  linkedin?: string;
+  brand_color?: string;
+  logo_url?: string;
+  company_brand_color?: string | null;
 };
 
 export async function findCard(db: D1Database, userId: string): Promise<Card | null> {
@@ -19,7 +23,16 @@ export async function findCard(db: D1Database, userId: string): Promise<Card | n
 
 /** Creates or replaces the user's card in one statement. */
 export async function saveCard(db: D1Database, userId: string, card: Card): Promise<Card> {
-  const columns = ["slug", "visibility", "hidden_fields", "lead_form", ...TEXT_FIELDS];
+  const columns = [
+    "slug",
+    "visibility",
+    "hidden_fields",
+    "lead_form",
+    ...TEXT_FIELDS,
+    "linkedin",
+    "brand_color",
+    "logo_url",
+  ];
   try {
     const row = await db
       .prepare(
@@ -37,6 +50,9 @@ export async function saveCard(db: D1Database, userId: string, card: Card): Prom
         JSON.stringify([...new Set(card.hiddenFields)]),
         card.leadForm ? 1 : 0,
         ...TEXT_FIELDS.map((field) => card[field]),
+        card.linkedin ?? "",
+        card.brandColor ?? "",
+        card.logoUrl ?? "",
       )
       .first<CardRow>();
     return toCard(row!);
@@ -52,21 +68,30 @@ export async function deleteCard(db: D1Database, userId: string): Promise<void> 
   await db.prepare("DELETE FROM cards WHERE user_id = ?1").bind(userId).run();
 }
 
-/** A private card looks exactly like one that does not exist. */
+/** A private card looks exactly like one that does not exist. Falls back to the owner's company brand colour. */
 export async function findPublicCard(
   db: D1Database,
   slug: string,
 ): Promise<{ ownerId: string; card: PublicCard } | null> {
   const row = await db
-    .prepare("SELECT * FROM cards WHERE slug = ?1 AND visibility IN ('public', 'unlisted')")
+    .prepare(
+      `SELECT c.*, p.brand_color AS company_brand_color
+       FROM cards c
+       LEFT JOIN company_profiles p ON p.user_id = c.user_id
+       WHERE c.slug = ?1 AND c.visibility IN ('public', 'unlisted')`,
+    )
     .bind(slug.toLowerCase())
     .first<CardRow>();
   if (!row) return null;
-  return { ownerId: row.user_id, card: toPublicCard(toCard(row)) };
+  const card = toCard(row);
+  if (!card.brandColor && row.company_brand_color) {
+    card.brandColor = row.company_brand_color;
+  }
+  return { ownerId: row.user_id, card: toPublicCard(card) };
 }
 
 function toCard(row: CardRow): Card {
-  return {
+  const card: Card = {
     slug: row.slug,
     visibility: row.visibility,
     hiddenFields: JSON.parse(row.hidden_fields) as HideableField[],
@@ -80,4 +105,8 @@ function toCard(row: CardRow): Card {
     location: row.location,
     bio: row.bio,
   };
+  if (row.linkedin) card.linkedin = row.linkedin;
+  if (row.brand_color) card.brandColor = row.brand_color;
+  if (row.logo_url) card.logoUrl = row.logo_url;
+  return card;
 }

@@ -1,4 +1,4 @@
-import type { CompanyProfile, ContactFields } from "@leadlens/shared";
+import type { CompanyProfile, ContactFields, ScoringCriteriaConfig, ScoringCriterion } from "@leadlens/shared";
 import type { Env } from "../router";
 import { geminiReader } from "./gemini";
 import {
@@ -6,6 +6,7 @@ import {
   DEFAULT_GPUNET_SCORING_MODEL,
   DEFAULT_GPUNET_VISION_MODEL,
   gpunetCompanyProfiler,
+  gpunetCriteriaAllocator,
   gpunetLeadScorer,
   gpunetReader,
 } from "./gpunet";
@@ -20,14 +21,32 @@ export interface CardImage {
  * Asks an AI model to read and score a card. Returns the model's answer as it is, which may
  * be anything: `scan.ts` checks it. Throws a ProviderError if there is no answer.
  */
-export type CardReader = (image: CardImage, profile: CompanyProfile | null) => Promise<unknown>;
+export type CardReader = (
+  image: CardImage,
+  profile: CompanyProfile | null,
+  scoring?: ScoringCriteriaConfig | null,
+) => Promise<unknown>;
 
 /**
  * Asks the GPUNET scoring model to score an existing lead against the seller's profile.
  * Returns the model's raw JSON answer, which `score-lead.ts` validates with Zod.
  * `deadline` (epoch ms) lets a repeated request share the time of the first one.
  */
-export type LeadScorer = (contact: ContactFields, profile: CompanyProfile, deadline?: number) => Promise<unknown>;
+export type LeadScorer = (
+  contact: ContactFields,
+  profile: CompanyProfile,
+  deadline?: number,
+  scoring?: ScoringCriteriaConfig | null,
+) => Promise<unknown>;
+
+/**
+ * Asks the GPUNET scoring model to allocate 100 points across the user's scoring criteria.
+ */
+export type CriteriaAllocator = (
+  profile: CompanyProfile,
+  criteria: ReadonlyArray<ScoringCriterion>,
+  deadline?: number,
+) => Promise<unknown>;
 
 export interface CompanyProfileContext {
   websiteUrl?: string;
@@ -123,6 +142,22 @@ export function companyProfileFetcher(env: Env): CompanyProfileFetcher | null {
   const gpunetKey = env.GPUNET_API_KEY?.trim();
   if (!gpunetKey) return null;
   return gpunetCompanyProfiler({
+    apiKey: gpunetKey,
+    baseUrl: env.GPUNET_BASE_URL?.trim() || DEFAULT_GPUNET_BASE_URL,
+    scoringModel: env.GPUNET_SCORING_MODEL?.trim() || DEFAULT_GPUNET_SCORING_MODEL,
+  });
+}
+
+/** GPUNET scoring model allocator for 100-point scoring criteria, or null if not configured. */
+export function criteriaAllocator(env: Env): CriteriaAllocator | null {
+  const choice = env.AI_PROVIDER?.trim().toLowerCase();
+  if (choice && choice !== "gpunet") {
+    console.error(`AI criteria allocation is off: AI_PROVIDER "${choice}" is not "gpunet".`);
+    return null;
+  }
+  const gpunetKey = env.GPUNET_API_KEY?.trim();
+  if (!gpunetKey) return null;
+  return gpunetCriteriaAllocator({
     apiKey: gpunetKey,
     baseUrl: env.GPUNET_BASE_URL?.trim() || DEFAULT_GPUNET_BASE_URL,
     scoringModel: env.GPUNET_SCORING_MODEL?.trim() || DEFAULT_GPUNET_SCORING_MODEL,

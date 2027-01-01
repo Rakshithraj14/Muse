@@ -29,6 +29,7 @@ describe("leads", () => {
       scorePoints: null,
       scoreWhy: null,
       scorePitch: null,
+      scoreBreakdown: null,
       scoreProfileHash: null,
       version: 1,
       deletedAt: null,

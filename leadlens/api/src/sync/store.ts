@@ -12,7 +12,7 @@ export interface SyncRow {
   deleted_at: string | null;
 }
 
-type Fields = Record<string, string | number | null>;
+type Fields = Record<string, unknown>;
 
 export interface SyncTable<Item> {
   /** Table and column names go into the SQL as they are, so they must be constants. */
@@ -108,7 +108,7 @@ export class SyncStore<Item> {
         notInFuture(createdAt),
         notInFuture(updatedAt),
         eventId,
-        ...keys.map((key) => fields[key] ?? null),
+        ...keys.map((key) => serializeField(fields[key])),
       )
       .first<SyncRow>();
     if (row) return { item: this.table.toItem(row), created: true };
@@ -161,7 +161,7 @@ export class SyncStore<Item> {
           saved.version,
           editedAt,
           next.eventId ?? null,
-          ...keys.map((key) => changes[key] ?? null),
+          ...keys.map((key) => serializeField(changes[key])),
         )
         .first<SyncRow>();
       if (row) return this.table.toItem(row);
@@ -233,7 +233,7 @@ export class SyncStore<Item> {
 
   #matches(row: SyncRow, fields: Fields): boolean {
     const saved = this.#fields(row);
-    return Object.keys(fields).every((key) => (fields[key] ?? null) === (saved[key] ?? null));
+    return Object.keys(fields).every((key) => serializeField(fields[key]) === serializeField(saved[key]));
   }
 
   #conflict(row: SyncRow): HttpError {
@@ -260,6 +260,12 @@ const EVENT_EXISTS = `(?5 IS NULL OR EXISTS (
 function notInFuture(time: string): string {
   const now = new Date().toISOString();
   return time < now ? time : now;
+}
+
+function serializeField(value: unknown): string | number | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "object") return JSON.stringify(value);
+  return value as string | number;
 }
 
 function notFound(): HttpError {

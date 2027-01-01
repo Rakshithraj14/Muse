@@ -1,5 +1,6 @@
 import type { LeadScore, LeadStatus, SyncedLead } from "@leadlens/shared";
 import { leadCreateSchema, leadPatchSchema } from "@leadlens/shared/schemas";
+import { safeParseBreakdown } from "@leadlens/shared/scoring";
 import { HttpError } from "../http";
 import { removePhotosOfDeletedLeads } from "../media/photo-storage";
 import { syncRoutes } from "../sync/routes";
@@ -21,6 +22,7 @@ interface LeadRow extends SyncRow {
   score_points: number | null;
   score_why: string | null;
   score_pitch: string | null;
+  score_breakdown: string | null;
   score_profile_hash: string | null;
 }
 
@@ -69,6 +71,7 @@ export const leads: SyncTable<SyncedLead> = {
     scorePoints: "score_points",
     scoreWhy: "score_why",
     scorePitch: "score_pitch",
+    scoreBreakdown: "score_breakdown",
     scoreProfileHash: "score_profile_hash",
   },
   check: (fields) => {
@@ -99,6 +102,7 @@ export const leads: SyncTable<SyncedLead> = {
     scorePoints: row.score_points ?? null,
     scoreWhy: row.score_why ?? null,
     scorePitch: row.score_pitch ?? null,
+    scoreBreakdown: safeParseBreakdown(row.score_breakdown),
     scoreProfileHash: row.score_profile_hash ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,

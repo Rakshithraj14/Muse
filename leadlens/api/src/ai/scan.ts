@@ -3,6 +3,7 @@ import { HttpError } from "../http";
 import type { Env } from "../router";
 import { checkAnswer, type CardReading } from "./answer";
 import { findProfile } from "./company-profile";
+import { findScoringCriteria } from "./scoring-criteria";
 import { cardReader, ProviderError, type CardImage, type CardReader } from "./provider";
 import { isStoredLeadScore, reserveScan, settleScan } from "./scan-quota";
 
@@ -20,6 +21,7 @@ export async function scanCard(
     throw new HttpError(503, "ai_unavailable", `AI review is not available. ${FALLBACK}`);
   }
   const profile = await findProfile(env.DB, user.id);
+  const scoring = profile ? await findScoringCriteria(env.DB, user.id) : null;
   const reservation = await reserveScan(env, user.id, id);
   if (reservation.kind === "limit") throw limitReached(reservation.quota);
   if (reservation.kind === "pending") {
@@ -41,7 +43,7 @@ export async function scanCard(
     }
   };
   try {
-    const reading = checkAnswer(await ask(read, image, profile), profile !== null);
+    const reading = checkAnswer(await ask(read, image, profile, scoring), profile !== null);
     if (!reading) {
       throw new HttpError(502, "ai_bad_answer", `The AI's answer could not be used. ${FALLBACK}`);
     }

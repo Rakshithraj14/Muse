@@ -1,5 +1,7 @@
 import { contactSchema } from "./answer";
 import {
+  ALLOCATE_CRITERIA_INSTRUCTIONS,
+  allocateCriteriaRequestText,
   COMPANY_PROFILE_INSTRUCTIONS,
   COMPANY_PROFILE_WEBSITE_INSTRUCTIONS,
   companyProfileRequestText,
@@ -8,7 +10,13 @@ import {
   VISION_INSTRUCTIONS,
   visionRequestText,
 } from "./prompt";
-import { ProviderError, type CardReader, type CompanyProfileFetcher, type LeadScorer } from "./provider";
+import {
+  ProviderError,
+  type CardReader,
+  type CompanyProfileFetcher,
+  type CriteriaAllocator,
+  type LeadScorer,
+} from "./provider";
 
 export const DEFAULT_GPUNET_BASE_URL = "https://ai.gpunet.dev/api/v1";
 export const DEFAULT_GPUNET_VISION_MODEL = "z.ai/glm-5v-turbo";
@@ -113,7 +121,7 @@ export function gpunetReader({
 }: GpunetOptions): CardReader {
   const { complete } = makeGpunetClient({ apiKey, baseUrl, timeoutMs });
 
-  return async (image, profile) => {
+  return async (image, profile, scoring) => {
     const deadline = Date.now() + timeoutMs;
     const visionAnswer = await complete(
       visionModel,
@@ -144,7 +152,7 @@ export function gpunetReader({
       scoringModel,
       [
         { role: "system", content: SCORING_INSTRUCTIONS },
-        { role: "user", content: scoringRequestText(contact, profile) },
+        { role: "user", content: scoringRequestText(contact, profile, scoring) },
       ],
       deadline,
       "scoring",
@@ -166,12 +174,33 @@ export function gpunetLeadScorer({
 }: Omit<GpunetOptions, "visionModel">): LeadScorer {
   const { complete } = makeGpunetClient({ apiKey, baseUrl, timeoutMs });
 
-  return async (contact, profile, deadline = Date.now() + timeoutMs) => {
+  return async (contact, profile, deadline = Date.now() + timeoutMs, scoring) => {
     return complete(
       scoringModel,
       [
         { role: "system", content: SCORING_INSTRUCTIONS },
-        { role: "user", content: scoringRequestText({ ...contact }, profile) },
+        { role: "user", content: scoringRequestText({ ...contact }, profile, scoring) },
+      ],
+      deadline,
+      "scoring",
+    );
+  };
+}
+
+export function gpunetCriteriaAllocator({
+  apiKey,
+  baseUrl = DEFAULT_GPUNET_BASE_URL,
+  scoringModel = DEFAULT_GPUNET_SCORING_MODEL,
+  timeoutMs = TIMEOUT_MS,
+}: Omit<GpunetOptions, "visionModel">): CriteriaAllocator {
+  const { complete } = makeGpunetClient({ apiKey, baseUrl, timeoutMs });
+
+  return async (profile, criteria, deadline = Date.now() + timeoutMs) => {
+    return complete(
+      scoringModel,
+      [
+        { role: "system", content: ALLOCATE_CRITERIA_INSTRUCTIONS },
+        { role: "user", content: allocateCriteriaRequestText(profile, criteria) },
       ],
       deadline,
       "scoring",

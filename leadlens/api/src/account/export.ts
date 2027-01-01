@@ -6,6 +6,8 @@ const PARTS = {
   leads: "SELECT * FROM leads WHERE user_id = ?1 ORDER BY created_at, id",
   events: "SELECT * FROM events WHERE user_id = ?1 ORDER BY created_at, id",
   companyProfile: "SELECT * FROM company_profiles WHERE user_id = ?1",
+  scoringCriteria: "SELECT * FROM scoring_criteria WHERE user_id = ?1",
+  messageTemplates: "SELECT * FROM message_templates WHERE user_id = ?1",
   visitingCard: "SELECT * FROM cards WHERE user_id = ?1",
   visitingCardLeads: "SELECT lead_id, created_at FROM card_leads WHERE user_id = ?1 ORDER BY created_at",
   followUpSequences: "SELECT * FROM followup_sequences WHERE user_id = ?1 ORDER BY created_at",
@@ -27,7 +29,7 @@ const PARTS = {
 } as const;
 
 /** Columns that hold JSON. */
-const JSON_COLUMNS = new Set(["hidden_fields", "result"]);
+const JSON_COLUMNS = new Set(["hidden_fields", "result", "criteria_json", "matrix_json", "score_breakdown"]);
 
 type Row = Record<string, unknown>;
 

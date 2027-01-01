@@ -55,7 +55,9 @@ async function fillEverything(): Promise<string> {
     asha.id, AT, AT,
   );
   run("INSERT INTO refunds VALUES ('rfnd_1', 'pay_1', 100, 'INR', ?)", AT);
-  run("INSERT INTO company_profiles VALUES (?, 'Rao', 'Cloth', 'Shops', ?)", asha.id, AT);
+  run("INSERT INTO company_profiles (user_id, company, offering, ideal_customer, brand_color, updated_at) VALUES (?, 'Rao', 'Cloth', 'Shops', '#ff6a00', ?)", asha.id, AT);
+  run("INSERT INTO scoring_criteria (user_id, criteria_json, mode, updated_at) VALUES (?, '[]', 'custom', ?)", asha.id, AT);
+  run("INSERT INTO message_templates (user_id, matrix_json, updated_at) VALUES (?, '{}', ?)", asha.id, AT);
   run(
     "INSERT INTO scans (user_id, id, period, status, started_at, result) VALUES (?, 'scan1', '2026-12', 'done', ?, ?)",
     asha.id, AT, '{"contact":{"name":"Meera"}}',
@@ -63,7 +65,7 @@ async function fillEverything(): Promise<string> {
   run("INSERT INTO ocr_scans VALUES (?, 'ocr1', '2026-12', ?)", asha.id, AT);
   run("INSERT INTO company_profile_lookups VALUES ('look1', ?, ?)", asha.id, AT);
   run(
-    "INSERT INTO cards VALUES (?, 'asha', 'public', '[\"phone\"]', 1, 'Asha', '', '', '', '', '', '', '', ?, ?)",
+    "INSERT INTO cards (user_id, slug, visibility, hidden_fields, lead_form, name, title, company, phone, email, website, location, bio, created_at, updated_at) VALUES (?, 'asha', 'public', '[\"phone\"]', 1, 'Asha', '', '', '', '', '', '', '', ?, ?)",
     asha.id, AT, AT,
   );
   run("INSERT INTO card_leads VALUES (?, ?, 'hash-of-address', ?)", asha.id, LEAD, AT);
@@ -116,7 +118,7 @@ describe("GET /account/export", () => {
 
     // A new table with user data has to be added to the export, or named here with a reason.
     const exported = [
-      "users", "leads", "events", "company_profiles", "cards", "card_leads", "followup_sequences", "followup_steps",
+      "users", "leads", "events", "company_profiles", "scoring_criteria", "message_templates", "cards", "card_leads", "followup_sequences", "followup_steps",
       "scans", "ocr_scans", "company_profile_lookups", "subscriptions", "payment_orders", "refunds",
       "workspaces", "workspace_members", "workspace_invites",
     ];
