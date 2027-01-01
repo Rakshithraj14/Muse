@@ -1,5 +1,7 @@
 import { useState } from "react";
 import type { SignInResult, SyncStatus } from "../core/sync/sync-client";
+import { ApiError } from "../core/sync/api-client";
+import { download } from "../download";
 import { titleOf, useEvents, useLeads } from "../leads";
 import { sync, syncConfig, useSyncStatus } from "../sync";
 import { GoogleButton } from "./GoogleButton";
@@ -103,11 +105,38 @@ function SignedIn({ status }: { status: SyncStatus }) {
   const { user, phase, rejected } = status;
   const leads = useLeads();
   const events = useEvents();
+  const [exportBusy, setExportBusy] = useState<"json" | "csv" | null>(null);
+  const [exportMessage, setExportMessage] = useState("");
+  const [exportError, setExportError] = useState("");
   const nameOf = ({ table, id }: SyncStatus["rejected"][number]) => {
     if (table === "events") return events.find((event) => event.id === id)?.name ?? "";
     const lead = leads.find((item) => item.id === id);
     return lead ? titleOf(lead) : "";
   };
+
+  async function downloadAccountData(format: "json" | "csv") {
+    const token = sync?.getToken();
+    if (!token || !sync) {
+      setExportError("Session expired. Sign in again to download your data.");
+      return;
+    }
+    setExportBusy(format);
+    setExportMessage("");
+    setExportError("");
+    try {
+      const blob = await sync.getApi().exportAccount(token, format);
+      download(blob, `leadlens-account.${format}`);
+      setExportMessage(`${format.toUpperCase()} account export downloaded.`);
+    } catch (error) {
+      setExportError(
+        error instanceof ApiError
+          ? error.message
+          : "Could not download your data. Check your connection and try again.",
+      );
+    } finally {
+      setExportBusy(null);
+    }
+  }
 
   return (
     <>
@@ -146,6 +175,42 @@ function SignedIn({ status }: { status: SyncStatus }) {
         <button type="button" className="btn btn-quiet min-h-12" onClick={() => sync!.signOut()}>
           Sign out
         </button>
+      </div>
+      <div className="space-y-2 border-t border-hairline pt-4">
+        <p className="text-[0.8125rem] font-bold text-text">Download your account data</p>
+        <p className="text-[0.8125rem] text-muted">
+          Includes synced leads, events, scans, visiting card, follow-ups, billing, and team memberships.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            className="btn min-h-10 px-4 text-xs"
+            disabled={exportBusy !== null}
+            onClick={() => void downloadAccountData("json")}
+          >
+            <Icon name="download" className="size-3.5" strokeWidth={2.2} />
+            {exportBusy === "json" ? "Downloading..." : "Export JSON"}
+          </button>
+          <button
+            type="button"
+            className="btn min-h-10 px-4 text-xs"
+            disabled={exportBusy !== null}
+            onClick={() => void downloadAccountData("csv")}
+          >
+            <Icon name="download" className="size-3.5" strokeWidth={2.2} />
+            {exportBusy === "csv" ? "Downloading..." : "Export CSV"}
+          </button>
+        </div>
+        {exportMessage && (
+          <p role="status" className="text-[0.8125rem] font-semibold text-success">
+            {exportMessage}
+          </p>
+        )}
+        {exportError && (
+          <p role="alert" className="text-[0.8125rem] font-semibold text-danger">
+            {exportError}
+          </p>
+        )}
       </div>
       <p className="text-[0.8125rem] text-muted">Signing out keeps your leads on this device.</p>
     </>

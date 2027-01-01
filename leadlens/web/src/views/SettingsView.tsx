@@ -1,3 +1,4 @@
+import type { OwnedTeam } from "@leadlens/shared";
 import { useEffect, useRef, useState, type ComponentType, type KeyboardEvent } from "react";
 import { AccountPanel } from "../components/AccountPanel";
 import { CardEditorPanel } from "../components/CardEditorPanel";
@@ -8,12 +9,17 @@ import { PlansPanel } from "../components/PlansPanel";
 import { Segmented } from "../components/Segmented";
 import { ShareBar } from "../components/ShareBar";
 import { SocialLinks } from "../components/SocialLinks";
+import { clearLocalAccountStorage } from "../core/account-data";
 import { SITE_URL } from "../core/landing-content";
 import { LEADLENS_SHARE_MESSAGE, LEADLENS_SHARE_TITLE } from "../core/social";
+import { ApiError } from "../core/sync/api-client";
 import { consentStore, useConsent } from "../consent";
-import { downloadCsv, leadStore, useEvents, useLeads } from "../leads";
+import { downloadCsv, eventStore, leadStore, useEvents, useLeads } from "../leads";
+import { planStore } from "../plan";
 import { useRoute } from "../route";
-import { useSyncStatus } from "../sync";
+import { browserStorage } from "../storage";
+import { sync, useSyncStatus } from "../sync";
+import { team } from "../team";
 import { getTheme, setTheme, type Theme } from "../theme";
 
 const THEMES: ReadonlyArray<{ value: Theme; label: string; icon: IconName }> = [
@@ -106,6 +112,7 @@ function GeneralTab() {
   const [theme, setSelectedTheme] = useState(getTheme);
   const [exported, setExported] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [accountDeleted, setAccountDeleted] = useState(false);
   const photos = leads.filter((lead) => lead.thumbnail).length;
 
   function chooseTheme(next: Theme) {
@@ -221,6 +228,11 @@ function GeneralTab() {
 
       <section className="space-y-3">
         <h2>Danger zone</h2>
+        {accountDeleted && (
+          <div role="status" className="panel border-success/35 bg-success/10 text-[0.9375rem] font-semibold text-success">
+            Your account, server records, uploaded photos, and local device data have been permanently deleted.
+          </div>
+        )}
         <div
           className="panel space-y-4 border-danger/30 bg-danger/6"
           onKeyDown={(event) => {
@@ -260,8 +272,151 @@ function GeneralTab() {
             </button>
           )}
         </div>
+        {isSignedIn && <DeleteAccountCard onDeleted={() => setAccountDeleted(true)} />}
       </section>
     </>
+  );
+}
+
+function DeleteAccountCard({ onDeleted }: { onDeleted: () => void }) {
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [blockingTeams, setBlockingTeams] = useState<OwnedTeam[]>([]);
+  const [selectedTeams, setSelectedTeams] = useState<Record<string, boolean>>({});
+
+  function reset() {
+    setConfirming(false);
+    setBusy(false);
+    setError("");
+    setBlockingTeams([]);
+    setSelectedTeams({});
+  }
+
+  function toggleTeam(id: string) {
+    setSelectedTeams((current) => ({ ...current, [id]: !current[id] }));
+  }
+
+  async function confirmDeleteAccount() {
+    const token = sync?.getToken();
+    if (!token || !sync) {
+      setError("Your session expired. Sign in again to delete your account.");
+      return;
+    }
+    const chosenTeams = blockingTeams.filter((item) => selectedTeams[item.id]).map((item) => item.id);
+    setBusy(true);
+    setError("");
+    try {
+      await sync.getApi().deleteAccount(token, chosenTeams);
+      clearLocalAccountStorage(browserStorage);
+      sync.forgetAccount();
+      leadStore.notify();
+      eventStore.notify();
+      consentStore.clear();
+      planStore.storageChanged();
+      team?.storageChanged();
+      reset();
+      onDeleted();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409 && err.code === "owns_teams") {
+        setBlockingTeams(err.teams);
+        setError(err.message);
+      } else {
+        setError(
+          err instanceof ApiError
+            ? err.message
+            : "Could not delete your account. Your data was not wiped. Check your connection and try again.",
+        );
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const allBlockingSelected =
+    blockingTeams.length === 0 || blockingTeams.every((item) => Boolean(selectedTeams[item.id]));
+
+  return (
+    <div
+      className="panel space-y-4 border-danger/40 bg-danger/8"
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && confirming && !busy) reset();
+      }}
+    >
+      <div className="space-y-1">
+        <p className="font-heading text-[1.0625rem] font-extrabold text-text">Delete account</p>
+        <p className="text-[0.9375rem] text-body">
+          Permanently wipes your account, synced leads, events, scan history, visiting card,
+          follow-ups, uploaded R2 photos, and local browser data. This cannot be undone.
+        </p>
+      </div>
+
+      {!confirming ? (
+        <button type="button" className="btn btn-danger" onClick={() => setConfirming(true)}>
+          <Icon name="trash" className="size-4.5" strokeWidth={2} />
+          Delete account
+        </button>
+      ) : (
+        <div className="fade space-y-3 pt-1">
+          {blockingTeams.length > 0 && (
+            <div className="space-y-2.5 rounded-[18px] border border-warning/45 bg-warning/10 p-3.5 text-[0.875rem]">
+              <p className="font-bold text-text">
+                You own teams with other members
+              </p>
+              <p className="text-body">
+                Hand a team over in{" "}
+                <a href="#/team?tab=people" className="font-bold text-accent-text underline underline-offset-2">
+                  Team &rarr; People
+                </a>
+                , or select the teams below to permanently delete them for everyone.
+              </p>
+              <ul className="space-y-2">
+                {blockingTeams.map((item) => (
+                  <li key={item.id}>
+                    <label className="flex cursor-pointer items-center gap-2.5 font-semibold text-text">
+                      <input
+                        type="checkbox"
+                        className="size-4 shrink-0 accent-danger"
+                        checked={Boolean(selectedTeams[item.id])}
+                        onChange={() => toggleTeam(item.id)}
+                      />
+                      <span>
+                        Delete &ldquo;{item.name}&rdquo; ({item.memberCount}{" "}
+                        {item.memberCount === 1 ? "member" : "members"})
+                      </span>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {error && (
+            <p role="alert" className="text-[0.875rem] font-semibold text-danger">
+              {error}
+            </p>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              className="btn btn-danger-solid"
+              disabled={busy || !allBlockingSelected}
+              onClick={() => void confirmDeleteAccount()}
+            >
+              {busy
+                ? "Deleting..."
+                : blockingTeams.length > 0
+                  ? "Delete account & selected teams"
+                  : "Permanently delete account"}
+            </button>
+            <button type="button" className="btn" disabled={busy} onClick={reset}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 

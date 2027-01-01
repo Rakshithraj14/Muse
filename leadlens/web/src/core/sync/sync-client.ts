@@ -151,6 +151,20 @@ export class SyncClient {
     this.#session.clear();
   }
 
+  /** After the server confirms account deletion: drops both session and sync state cleanly. */
+  forgetAccount(): void {
+    this.#runner.stop();
+    clearAccountCache();
+    try {
+      this.#state.clear();
+    } catch (error) {
+      console.warn("Sync state could not be cleared.", error);
+    }
+    this.#session.clear();
+    this.#lastSyncedAt = null;
+    this.#changed();
+  }
+
   /** Call when the app is opened, comes back into view or online, and when the user asks. */
   syncNow = (): void => {
     if (this.#session.get()) this.#runner.now();

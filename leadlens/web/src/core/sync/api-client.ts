@@ -12,6 +12,7 @@ import type {
   EnrichmentResult,
   Entitlements,
   FollowUpSequence,
+  OwnedTeam,
   PaidPlan,
   PlanInfo,
   PublicCard,
@@ -40,6 +41,8 @@ export class ApiError extends Error {
     /** The saved copy, sent with 409 and 410. */
     readonly current: SyncedRecord | null = null,
     readonly retryAfterMs = 0,
+    /** Owned teams blocking account deletion on 409 `owns_teams`. */
+    readonly teams: OwnedTeam[] = [],
   ) {
     super(message);
   }
@@ -209,6 +212,46 @@ export class ApiClient {
 
   async deleteMyCard(token: string): Promise<void> {
     await this.#send("DELETE", "/card", { token });
+  }
+
+  async exportAccount(token: string, format: "json" | "csv"): Promise<Blob> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+    let response: Response;
+    let text: string;
+    try {
+      response = await this.fetcher(`${this.baseUrl}/account/export?format=${format}`, {
+        method: "GET",
+        headers: { Authorization: `Bearer ${token}` },
+        credentials: "omit",
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      text = await response.text();
+    } catch (cause) {
+      throw new NetworkError("No answer.", { cause });
+    } finally {
+      clearTimeout(timer);
+    }
+    if (response.ok) {
+      const mime = format === "csv" ? "text/csv;charset=utf-8" : "application/json;charset=utf-8";
+      return new Blob([text], { type: mime });
+    }
+    const answer = parseJson(text) as { error?: { code?: string; message?: string } } | undefined;
+    throw new ApiError(
+      response.status,
+      answer?.error?.code ?? "unknown",
+      answer?.error?.message ?? `The server answered ${response.status}.`,
+      null,
+      (Number(response.headers.get("Retry-After")) || 0) * 1000,
+    );
+  }
+
+  async deleteAccount(token: string, deleteTeams: string[] = []): Promise<{ deleted: true }> {
+    const query = deleteTeams.length > 0 ? `?deleteTeams=${encodeURIComponent(deleteTeams.join(","))}` : "";
+    const data = (await this.#send("DELETE", `/account${query}`, { token })) as { deleted?: boolean };
+    if (data?.deleted !== true) throw new NetworkError("Unexpected delete response.");
+    return { deleted: true };
   }
 
   async getAnalytics(token: string): Promise<AnalyticsSummary> {
@@ -424,17 +467,29 @@ export class ApiClient {
     } finally {
       clearTimeout(timer);
     }
-    const answer = parseJson(text) as { error?: { code?: string; message?: string }; current?: unknown } | undefined;
+    const answer = parseJson(text) as
+      | { error?: { code?: string; message?: string }; current?: unknown; teams?: unknown }
+      | undefined;
     if (response.ok) {
       if (answer === undefined) throw new NetworkError("Not an answer of the API.");
       return answer;
     }
+    const teams = Array.isArray(answer?.teams)
+      ? answer.teams.filter(
+          (item): item is OwnedTeam =>
+            Boolean(item) &&
+            typeof (item as OwnedTeam).id === "string" &&
+            typeof (item as OwnedTeam).name === "string" &&
+            typeof (item as OwnedTeam).memberCount === "number",
+        )
+      : [];
     throw new ApiError(
       response.status,
       answer?.error?.code ?? "unknown",
       answer?.error?.message ?? `The server answered ${response.status}.`,
       isRecord(answer?.current) ? answer.current : null,
       (Number(response.headers.get("Retry-After")) || 0) * 1000,
+      teams,
     );
   }
 }
