@@ -9,6 +9,7 @@
     "./mail": "./src/mail.ts",
     "./messages": "./src/messages.ts",
     "./public-card": "./src/public-card.ts",
+    "./scan-cycle": "./src/scan-cycle.ts",
     "./schemas": "./src/schemas.ts",
     "./scoring": "./src/scoring.ts"
   },

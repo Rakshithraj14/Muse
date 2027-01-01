@@ -114,7 +114,7 @@ export interface PlanInfo {
   name: string;
   /** AI scans per calendar month (UTC). */
   scansPerMonth: number;
-  /** Card photos read on the device per calendar month (UTC). Null means no limit. */
+  /** Card photos read on the device per monthly cycle (UTC). Null means no limit. */
   ocrScansPerMonth: number | null;
   /** For one month. Null while the plan is not for sale. */
   pricePaise: number | null;
@@ -126,7 +126,7 @@ export interface Entitlements {
   plan: Plan;
   /** In a team whose owner has the Team plan. Lifts Free limits and shares the owner's AI quota pool. */
   hasTeamAccess: boolean;
-  /** Photos read on the device this calendar month (UTC). A limit of null means no limit. */
+  /** Photos read on the device in the current monthly cycle anchored to account creation (UTC). Null means no limit. */
   ocr: { used: number; limit: number | null; resetsAt: IsoDateTime };
 }
 
