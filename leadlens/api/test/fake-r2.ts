@@ -60,4 +60,13 @@ export class FakeR2 {
       this.objects.delete(key);
     }
   }
+
+  async list({ prefix = "", limit = 1000 }: R2ListOptions = {}): Promise<R2Objects> {
+    if (this.outage) throw this.outage;
+    const keys = [...this.objects.keys()].filter((key) => key.startsWith(prefix)).sort();
+    return {
+      objects: keys.slice(0, limit).map((key) => ({ key })),
+      truncated: keys.length > limit,
+    } as unknown as R2Objects;
+  }
 }

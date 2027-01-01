@@ -1,3 +1,4 @@
+import { HttpError } from "../http";
 import type { Env } from "../router";
 
 /** Each lead has one place for its photo, so a new upload replaces the last one. */
@@ -56,13 +57,43 @@ export async function removePhotosOfDeletedLeads(env: Env, userId: string, lead:
   }
 }
 
-async function inTime(work: Promise<void>): Promise<void> {
+/**
+ * For an account that is being deleted. Goes by what is in the bucket, as a photo can be there without
+ * its lead knowing. Throws unless all of them are gone.
+ */
+export async function removeAllPhotos(env: Env, userId: string): Promise<void> {
+  const bucket = photoBucket(env);
+  try {
+    if (!bucket) {
+      const known = await env.DB.prepare("SELECT 1 FROM leads WHERE user_id = ?1 AND photo_key IS NOT NULL")
+        .bind(userId)
+        .first();
+      if (known) throw new Error("There are photos, but the PHOTOS R2 binding is missing.");
+      return;
+    }
+    // Always the first page, as what was on it is gone the next time.
+    for (;;) {
+      const { objects, truncated } = await inTime(
+        bucket.list({ prefix: photoKeyFor(userId, ""), limit: MAX_DELETED_AT_ONCE }),
+      );
+      if (objects.length > 0) await inTime(bucket.delete(objects.map(({ key }) => key)));
+      if (!truncated) return;
+    }
+  } catch (error) {
+    console.error(`Photos of user ${userId} could not be removed.`, error);
+    throw new HttpError(503, "storage_unavailable", "Your photos could not be removed just now. Please try again shortly.", {}, {
+      "Retry-After": "5",
+    });
+  }
+}
+
+async function inTime<Result>(work: Promise<Result>): Promise<Result> {
   let timer: ReturnType<typeof setTimeout> | null = null;
   const late = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error("Photo storage took too long.")), MAX_WAIT_MS);
   });
   try {
-    await Promise.race([work, late]);
+    return await Promise.race([work, late]);
   } finally {
     clearTimeout(timer);
   }

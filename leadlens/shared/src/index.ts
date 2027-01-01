@@ -268,6 +268,14 @@ export interface WorkspaceDetail extends Workspace {
   transfer: { toUserId: string; expiresAt: IsoDateTime } | null;
 }
 
+/** A team with other people in it, which its owner has to decide about before deleting their account. */
+export interface OwnedTeam {
+  id: string;
+  name: string;
+  /** The owner included. */
+  memberCount: number;
+}
+
 /** An invite for one email address. Only that person can accept it. */
 export interface WorkspaceInvite {
   id: string;

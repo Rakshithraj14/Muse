@@ -37,7 +37,8 @@ export function signedIn(
   };
 }
 
-async function sessionUserId(request: Request, env: Env): Promise<string> {
+/** Whose session it is, also if that user has been deleted since. */
+export async function sessionUserId(request: Request, env: Env): Promise<string> {
   const key = sessionKey(env);
   const token = /^Bearer +(\S+)$/i.exec(request.headers.get("Authorization") ?? "")?.[1];
   if (!token) throw notSignedIn();
@@ -55,7 +56,7 @@ async function sessionUserId(request: Request, env: Env): Promise<string> {
   }
 }
 
-function notSignedIn(): HttpError {
+export function notSignedIn(): HttpError {
   return new HttpError(401, "not_signed_in", "Sign in again.", {}, { "WWW-Authenticate": "Bearer" });
 }
 

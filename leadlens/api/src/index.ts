@@ -1,6 +1,7 @@
 import { withCors } from "./cors";
 import { errorResponse, HttpError } from "./http";
 import { handleRequest, type Env, type Route } from "./router";
+import { accountRoutes } from "./routes/account";
 import { analyticsRoutes } from "./routes/analytics";
 import { authRoutes } from "./routes/auth";
 import { billingRoutes } from "./routes/billing";
@@ -18,6 +19,7 @@ import { workspaceRoutes } from "./routes/workspaces";
 const routes: Route[] = [
   ...healthRoutes,
   ...authRoutes,
+  ...accountRoutes,
   ...leadRoutes,
   ...photoRoutes,
   ...eventRoutes,
