@@ -40,7 +40,7 @@ const PLAN_FEATURES: Record<PlanInfo["id"], string[]> = {
   ],
   team: [
     "Everything in Pro",
-    "Higher monthly AI scan quota",
+    "Higher monthly AI scan quota, shared with team members",
     "A team you own, with invites and one shared list",
     "Your members scan and message without a limit",
   ],

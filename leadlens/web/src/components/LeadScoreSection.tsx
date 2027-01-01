@@ -32,8 +32,10 @@ export function LeadScoreSection({ lead, quota, variant }: LeadScoreSectionProps
     return (
       <UpgradeNotice>
         {quota.limit === 0
-          ? "Your team covers scans and messages. Ratings by AI need your own paid plan."
-          : "Monthly AI limit reached."}
+          ? "With a paid plan or a running team, AI rates your leads as Hot, Warm or Cold."
+          : quota.shared
+            ? "Your team's monthly AI limit is reached."
+            : "Monthly AI limit reached."}
       </UpgradeNotice>
     );
   }

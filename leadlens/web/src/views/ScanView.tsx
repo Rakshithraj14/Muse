@@ -438,10 +438,10 @@ export function ScanView() {
             <a
               href="#/settings?tab=ai"
               className="chip shrink-0 border-accent/45 bg-accent-soft text-accent-text"
-              title="AI scans left this month"
+              title={quota.shared ? "Shared team AI scans left this month" : "AI scans left this month"}
             >
               <Icon name="sparkles" className="size-3.5" strokeWidth={2.2} />
-              {Math.max(0, quota.limit - quota.used)} AI left
+              {Math.max(0, quota.limit - quota.used)} {quota.shared ? "team AI left" : "AI left"}
             </a>
           )}
         </div>
@@ -698,7 +698,11 @@ function AiReviewCard({
         <div className="min-w-0 flex-1">
           <p className="text-[0.875rem] font-bold text-text">AI review</p>
           <p className="text-[0.8125rem] text-muted">
-            {quota ? `${remaining} of ${quota.limit} scans left this month.` : "Score fit and fill missed fields."}
+            {quota
+              ? quota.shared
+                ? `${remaining} of ${quota.limit} left in ${quota.teamName ? `${quota.teamName} team pool` : "team pool"}.`
+                : `${remaining} of ${quota.limit} scans left this month.`
+              : "Score fit and fill missed fields."}
           </p>
         </div>
         <button

@@ -27,13 +27,18 @@ export function companyProfileDraftNote(draft: CompanyProfileDraft): string {
 
 /**
  * Formats monthly AI scan usage without showing a stale "free plan" label when the
- * cached sign-in session lags behind an upgraded subscription.
+ * cached sign-in session lags behind an upgraded subscription, and labels shared team pools.
  */
 export function quotaUsageSummary(
   quota: ScanQuota,
   livePlan: Plan | null,
   sessionPlan: Plan | null,
 ): string {
+  if (quota.shared) {
+    return quota.teamName
+      ? `${quota.used} used this month from the ${quota.teamName} team pool.`
+      : `${quota.used} used this month from your team's shared pool.`;
+  }
   const plan = livePlan ?? (quota.limit > 0 && sessionPlan === "free" ? null : sessionPlan);
   return plan
     ? `${quota.used} used this month on the ${plan} plan.`

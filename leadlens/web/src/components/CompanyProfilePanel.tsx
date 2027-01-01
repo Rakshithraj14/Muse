@@ -301,7 +301,7 @@ export function CompanyProfilePanel() {
         <div className="flex items-start justify-between gap-3">
           <div>
             <p className="text-[0.75rem] font-bold tracking-[0.04em] text-stat-hero-muted uppercase">
-              AI scans remaining
+              {quota?.shared ? "Team AI scans remaining" : "AI scans remaining"}
             </p>
             {phase === "loading" ? (
               <div className="mt-2 h-12 w-28 animate-pulse rounded-xl bg-white/10" />

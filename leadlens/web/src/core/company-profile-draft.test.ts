@@ -78,6 +78,15 @@ describe("quotaUsageSummary", () => {
     );
     expect(quotaUsageSummary({ ...proQuota, used: 4 }, null, null)).toBe("4 used this month.");
   });
+
+  it("labels shared team quota pools clearly", () => {
+    expect(
+      quotaUsageSummary({ ...proQuota, used: 12, limit: 1000, shared: true, teamName: "Expo" }, "free", "free"),
+    ).toBe("12 used this month from the Expo team pool.");
+    expect(
+      quotaUsageSummary({ ...proQuota, used: 3, limit: 1000, shared: true }, null, "free"),
+    ).toBe("3 used this month from your team's shared pool.");
+  });
 });
 
 describe("describeProfileLookupError", () => {
