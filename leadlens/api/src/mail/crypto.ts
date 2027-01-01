@@ -1,6 +1,9 @@
 import type { Env } from "../router";
 
-const ENVELOPE_PREFIX = "v1";
+/** Bound to the user it was made for. */
+const ENVELOPE_PREFIX = "v2";
+/** From before tokens were bound to a user. Still read, as those users would have to reconnect Gmail. */
+const UNBOUND_PREFIX = "v1";
 const IV_BYTES = 12;
 const MIN_KEY_LENGTH = 32;
 
@@ -31,25 +34,33 @@ async function importEncryptionKey(env: Env): Promise<CryptoKey> {
   return crypto.subtle.importKey("raw", digest, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
 }
 
+/** True for a token that should be encrypted again, so that it is bound to its user. */
+export function isUnboundToken(envelope: string): boolean {
+  return envelope.startsWith(`${UNBOUND_PREFIX}:`);
+}
+
 /**
- * Encrypts a Gmail refresh token at rest using AES-256-GCM with a random 96-bit IV.
- * Format: `v1:<iv_base64>:<ciphertext_and_tag_base64>`.
+ * Encrypts a Gmail refresh token at rest using AES-256-GCM with a random 96-bit IV. The user is part
+ * of what is authenticated, so a token copied into another user's row cannot be decrypted there.
+ * Format: `v2:<iv_base64>:<ciphertext_and_tag_base64>`.
  */
-export async function encryptRefreshToken(env: Env, plaintext: string): Promise<string> {
+export async function encryptRefreshToken(env: Env, plaintext: string, userId: string): Promise<string> {
   const key = await importEncryptionKey(env);
   const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
   const encoded = new TextEncoder().encode(plaintext);
-  const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, encoded);
+  const additionalData = new TextEncoder().encode(userId);
+  const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData }, key, encoded);
   return `${ENVELOPE_PREFIX}:${toBase64(iv)}:${toBase64(new Uint8Array(ciphertext))}`;
 }
 
 /**
  * Decrypts a refresh token envelope produced by `encryptRefreshToken`.
- * Throws if the key changed or the ciphertext was tampered with.
+ * Throws if the key changed, the ciphertext was tampered with, or it belongs to another user.
  */
-export async function decryptRefreshToken(env: Env, envelope: string): Promise<string> {
+export async function decryptRefreshToken(env: Env, envelope: string, userId: string): Promise<string> {
   const parts = envelope.split(":");
-  if (parts.length !== 3 || parts[0] !== ENVELOPE_PREFIX || !parts[1] || !parts[2]) {
+  const isBound = parts[0] === ENVELOPE_PREFIX;
+  if (parts.length !== 3 || !(isBound || parts[0] === UNBOUND_PREFIX) || !parts[1] || !parts[2]) {
     throw new Error("Stored Gmail token envelope is invalid.");
   }
   const key = await importEncryptionKey(env);
@@ -58,7 +69,10 @@ export async function decryptRefreshToken(env: Env, envelope: string): Promise<s
     throw new Error("Stored Gmail token IV length is invalid.");
   }
   const ciphertext = fromBase64(parts[2]);
-  const plaintext = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext);
+  const algorithm = isBound
+    ? { name: "AES-GCM", iv, additionalData: new TextEncoder().encode(userId) }
+    : { name: "AES-GCM", iv };
+  const plaintext = await crypto.subtle.decrypt(algorithm, key, ciphertext);
   return new TextDecoder().decode(plaintext);
 }
 

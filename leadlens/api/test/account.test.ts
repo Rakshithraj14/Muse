@@ -75,7 +75,7 @@ async function fillEverything(): Promise<string> {
     asha.id, AT, '{"contact":{"name":"Meera"}}',
   );
   run("INSERT INTO ocr_scans VALUES (?, 'ocr1', '2026-12', ?)", asha.id, AT);
-  run("INSERT INTO company_profile_lookups VALUES ('look1', ?, ?)", asha.id, AT);
+  run("INSERT INTO company_profile_lookups (id, user_id, created_at) VALUES ('look1', ?, ?)", asha.id, AT);
   run(
     "INSERT INTO cards (user_id, slug, visibility, hidden_fields, lead_form, name, title, company, phone, email, website, location, bio, created_at, updated_at) VALUES (?, 'asha', 'public', '[\"phone\"]', 1, 'Asha', '', '', '', '', '', '', '', ?, ?)",
     asha.id, AT, AT,
@@ -294,7 +294,7 @@ describe("DELETE /account", () => {
 
   it("revokes a stored Gmail refresh token on deletion, and still deletes if revocation fails", async () => {
     api.env.GMAIL_TOKEN_KEY = "gmail-token-encryption-key-with-plenty-of-length-12345";
-    const encrypted = await encryptRefreshToken(api.env, "1//refresh-to-revoke");
+    const encrypted = await encryptRefreshToken(api.env, "1//refresh-to-revoke", asha.id);
     run(
       `INSERT INTO gmail_connections (user_id, gmail_email, scope, encrypted_refresh_token, status, connected_at, updated_at)
        VALUES (?, 'asha@example.com', 'https://www.googleapis.com/auth/gmail.send', ?, 'connected', ?, ?)`,

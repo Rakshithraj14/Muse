@@ -23,7 +23,7 @@ import { planAt, teamRuns } from "../billing/entitlement";
 import { findProfile } from "../ai/company-profile";
 import { HttpError } from "../http";
 import type { Env } from "../router";
-import { decryptRefreshToken, encryptRefreshToken, randomUrlToken } from "./crypto";
+import { decryptRefreshToken, encryptRefreshToken, isUnboundToken, randomUrlToken } from "./crypto";
 import {
   buildGmailAuthUrl,
   detectThreadReply,
@@ -35,6 +35,9 @@ import {
   sendViaGmailApi,
 } from "./gmail-oauth";
 import { isWithinScheduleWindow, localDayKey, nextScheduledAt, retryBackoffMs } from "./scheduler";
+
+/** Far longer than one run can take, so that no mail still being sent is taken for a lost one. */
+const INTERRUPTED_AFTER_MS = 60 * 60 * 1000;
 
 interface ConnectionRow {
   user_id: string;
@@ -234,6 +237,14 @@ function unsubscribeUrlFor(env: Env, token: string): string | null {
   return `${base}/mail/unsubscribe/${encodeURIComponent(token)}`;
 }
 
+/**
+ * One plain address. A list such as "a@x.com, b@x.com" would reach several people as one email of the
+ * daily cap, and when one of them unsubscribes, the address on its own would not be suppressed.
+ */
+function isSingleAddress(email: string): boolean {
+  return /^[^\s@,;<>]+@[^\s@,;<>]+$/.test(email);
+}
+
 function firstNameOf(name: string): string {
   return name.trim().split(/\s+/)[0] ?? "";
 }
@@ -352,7 +363,7 @@ export async function completeGmailOAuth(
     throw error;
   }
 
-  const encrypted = await encryptRefreshToken(env, tokens.refreshToken);
+  const encrypted = await encryptRefreshToken(env, tokens.refreshToken, user.id);
   await env.DB.prepare(
     `INSERT INTO gmail_connections (
        user_id, gmail_email, scope, encrypted_refresh_token, status,
@@ -385,7 +396,7 @@ export async function disconnectGmail(env: Env, user: User): Promise<void> {
     .first<{ encrypted_refresh_token: string }>();
   if (existing) {
     try {
-      const refreshToken = await decryptRefreshToken(env, existing.encrypted_refresh_token);
+      const refreshToken = await decryptRefreshToken(env, existing.encrypted_refresh_token, user.id);
       await revokeGmailToken(refreshToken);
     } catch {
       // Best-effort revocation; still remove stored token row cleanly.
@@ -659,7 +670,7 @@ export async function enqueueMail(
 
   for (const lead of leadRows) {
     const email = lead.email.trim().toLowerCase();
-    if (!email || !email.includes("@")) {
+    if (!isSingleAddress(email)) {
       skipped.push({ leadId: lead.id, reason: "Missing valid email address" });
       continue;
     }
@@ -960,6 +971,21 @@ export async function processMailQueue(
       .first<ConnectionRow>();
     if (!conn || conn.status !== "connected") continue;
 
+    // A run that was cut off leaves its mail in 'sending', where it takes a place of the daily cap and
+    // cannot be cancelled. It may have been sent, so only the user can decide to send it again.
+    await env.DB.prepare(
+      `UPDATE mail_queue
+       SET status = 'failed', last_error = ?3, last_error_code = 'interrupted', updated_at = ?4
+       WHERE user_id = ?1 AND status = 'sending' AND updated_at <= ?2`,
+    )
+      .bind(
+        sRow.user_id,
+        new Date(now.getTime() - INTERRUPTED_AFTER_MS).toISOString(),
+        "Sending was interrupted. Check your Gmail Sent folder before you retry.",
+        nowIso,
+      )
+      .run();
+
     const today = localDayKey(settings.timezone, now);
     const sentRow = await env.DB.prepare(
       "SELECT COUNT(*) AS count FROM mail_queue WHERE user_id = ?1 AND sent_day = ?2 AND status = 'sent'",
@@ -974,7 +1000,7 @@ export async function processMailQueue(
 
     let refreshToken: string;
     try {
-      refreshToken = await decryptRefreshToken(env, conn.encrypted_refresh_token);
+      refreshToken = await decryptRefreshToken(env, conn.encrypted_refresh_token, sRow.user_id);
     } catch (error) {
       console.error(`Could not decrypt Gmail token for user ${sRow.user_id}.`, error);
       await markConnectionError(
@@ -987,6 +1013,12 @@ export async function processMailQueue(
       );
       summary.tokenRevoked++;
       continue;
+    }
+    if (isUnboundToken(conn.encrypted_refresh_token)) {
+      await bindToken(env, conn, refreshToken).catch((error: unknown) => {
+        // The token works as it is, and the next run tries again.
+        console.error(`Could not bind the Gmail token of user ${sRow.user_id}.`, error);
+      });
     }
 
     let accessToken: string;
@@ -1028,14 +1060,18 @@ export async function processMailQueue(
         break;
       }
 
-      // Atomically claim the row so parallel cron runs never send the same message twice.
+      // Atomically claim the row so parallel cron runs never send the same message twice. The claim
+      // also takes one place of the daily cap, which counts what other runs are sending right now.
+      // A send that fails leaves 'sending', which gives its place back.
       const claimed = await env.DB.prepare(
         `UPDATE mail_queue
-         SET status = 'sending', attempts = attempts + 1, updated_at = ?3
+         SET status = 'sending', attempts = attempts + 1, sent_day = ?4, updated_at = ?3
          WHERE user_id = ?1 AND id = ?2 AND status IN ('pending', 'retry') AND next_attempt_at <= ?3
+           AND (SELECT COUNT(*) FROM mail_queue
+                WHERE user_id = ?1 AND sent_day = ?4 AND status IN ('sent', 'sending')) < ?5
          RETURNING *`,
       )
-        .bind(sRow.user_id, candidate.id, nowIso)
+        .bind(sRow.user_id, candidate.id, nowIso, today, settings.dailyCap)
         .first<QueueRow>();
       if (!claimed) continue;
 
@@ -1065,8 +1101,27 @@ export async function processMailQueue(
         continue;
       }
 
-      // Re-check follow-up sequence reply state before sending.
       if (claimed.lead_id) {
+        // Deleting a lead leaves its queued mail, so this is where that mail ends. Merging two leads
+        // deletes one of them too, but then the person is still there as the other lead.
+        const lead = await env.DB.prepare(
+          `SELECT 1 FROM leads
+           WHERE user_id = ?1 AND deleted_at IS NULL AND (id = ?2 OR lower(trim(email)) = ?3) LIMIT 1`,
+        )
+          .bind(sRow.user_id, claimed.lead_id, emailLower)
+          .first();
+        if (!lead) {
+          await env.DB.prepare(
+            `UPDATE mail_queue
+             SET status = 'stopped', last_error = 'Stopped: lead deleted', last_error_code = 'lead_deleted', updated_at = ?3
+             WHERE user_id = ?1 AND id = ?2`,
+          )
+            .bind(sRow.user_id, claimed.id, nowIso)
+            .run();
+          continue;
+        }
+
+        // Re-check follow-up sequence reply state before sending.
         const repliedSeq = await env.DB.prepare(
           "SELECT 1 FROM followup_sequences WHERE user_id = ?1 AND lead_id = ?2 AND status = 'replied' LIMIT 1",
         )
@@ -1205,6 +1260,17 @@ export async function processMailQueue(
   }
 
   return summary;
+}
+
+/** Encrypts a token from before tokens were bound to their user again, so that it is. */
+async function bindToken(env: Env, conn: ConnectionRow, refreshToken: string): Promise<void> {
+  const bound = await encryptRefreshToken(env, refreshToken, conn.user_id);
+  // Only if it is still the same token, as the user may have connected Gmail again just now.
+  await env.DB.prepare(
+    "UPDATE gmail_connections SET encrypted_refresh_token = ?2 WHERE user_id = ?1 AND encrypted_refresh_token = ?3",
+  )
+    .bind(conn.user_id, bound, conn.encrypted_refresh_token)
+    .run();
 }
 
 async function markConnectionError(

@@ -120,6 +120,9 @@ async function confirmAndEnable(
 }
 
 beforeEach(async () => {
+  // Mail is queued by this clock and sent at NOW, so it must not be later than NOW.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(NOW.getTime() - 60 * 60 * 1000));
   api = createApi();
   api.env.GOOGLE_CLIENT_SECRET = "google-client-secret-test";
   api.env.GMAIL_TOKEN_KEY = GMAIL_KEY;
@@ -137,22 +140,87 @@ afterEach(() => {
 
 describe("Gmail token encryption at rest", () => {
   it("encrypts with random IVs and refuses tampered data or wrong key", async () => {
-    const first = await encryptRefreshToken(api.env, "1//secret-refresh");
-    const second = await encryptRefreshToken(api.env, "1//secret-refresh");
+    const first = await encryptRefreshToken(api.env, "1//secret-refresh", asha.id);
+    const second = await encryptRefreshToken(api.env, "1//secret-refresh", asha.id);
     expect(first).not.toBe(second);
-    expect(first.startsWith("v1:")).toBe(true);
+    expect(first.startsWith("v2:")).toBe(true);
     expect(first).not.toContain("secret-refresh");
-    expect(await decryptRefreshToken(api.env, first)).toBe("1//secret-refresh");
+    expect(await decryptRefreshToken(api.env, first, asha.id)).toBe("1//secret-refresh");
 
     const parts = first.split(":");
     const tampered = `${parts[0]}:${parts[1]}:AAAA${parts[2]!.slice(4)}`;
-    await expect(decryptRefreshToken(api.env, tampered)).rejects.toThrow();
+    await expect(decryptRefreshToken(api.env, tampered, asha.id)).rejects.toThrow();
 
     const wrongEnv = { ...api.env, GMAIL_TOKEN_KEY: "different-key-with-plenty-of-length-987654321" };
-    await expect(decryptRefreshToken(wrongEnv, first)).rejects.toThrow();
+    await expect(decryptRefreshToken(wrongEnv, first, asha.id)).rejects.toThrow();
 
     const missingEnv = { ...api.env, GMAIL_TOKEN_KEY: "short" };
-    await expect(encryptRefreshToken(missingEnv, "1//secret")).rejects.toThrow();
+    await expect(encryptRefreshToken(missingEnv, "1//secret", asha.id)).rejects.toThrow();
+  });
+});
+
+describe("Gmail tokens belong to one user", () => {
+  it("refuses a token row that was copied from another user, and sends nothing with it", async () => {
+    await connectViaOAuth(asha, { refreshToken: "1//asha-token" });
+    const ravi = await api.signIn("ravi");
+    upgradeToPro(ravi.id);
+    await connectViaOAuth(ravi, { refreshToken: "1//ravi-token", email: "ravi@example.com" });
+    await confirmAndEnable(ravi);
+    await seedLead(ravi, idOf(80), { email: "lead80@example.com", scoreRating: "hot" });
+    await ravi.send("POST", "/mail/queue", { leadIds: [idOf(80)], sendNow: true });
+    sqlRun(
+      `UPDATE gmail_connections SET encrypted_refresh_token =
+         (SELECT encrypted_refresh_token FROM gmail_connections WHERE user_id = ?) WHERE user_id = ?`,
+      asha.id,
+      ravi.id,
+    );
+
+    const bodies: string[] = [];
+    setGmailTransport({
+      fetcher: async (_url, init) => {
+        bodies.push(String(init?.body));
+        return Response.json({ access_token: "ya29.ok", id: "m-1", threadId: "t-1" });
+      },
+    });
+    const summary = await processMailQueue(api.env, { now: NOW });
+    expect(bodies).toEqual([]);
+    expect(summary).toMatchObject({ sent: 0, tokenRevoked: 1 });
+    expect((await ravi.send("GET", "/mail/overview")).body.connection.needsReconnect).toBe(true);
+  });
+
+  it("still reads a token saved before tokens were bound to their user, and binds it on first use", async () => {
+    await connectViaOAuth(asha);
+    await confirmAndEnable(asha);
+    // As the API wrote it before: AES-GCM without additional data.
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(GMAIL_KEY));
+    const key = await crypto.subtle.importKey("raw", digest, "AES-GCM", false, ["encrypt"]);
+    const iv = new Uint8Array(12).fill(7);
+    const sealed = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode("1//old-token"));
+    const old = `v1:${btoa(String.fromCharCode(...iv))}:${btoa(String.fromCharCode(...new Uint8Array(sealed)))}`;
+    sqlRun("UPDATE gmail_connections SET encrypted_refresh_token = ? WHERE user_id = ?", old, asha.id);
+
+    const used: string[] = [];
+    setGmailTransport({
+      fetcher: async (_url, init) => {
+        used.push(new URLSearchParams(String(init?.body)).get("refresh_token") ?? "");
+        return Response.json({ access_token: "ya29.ok" });
+      },
+    });
+    // The database fails just as the token is saved again: Gmail stays connected with the old one.
+    api.db.before("UPDATE gmail_connections SET encrypted_refresh_token", () => {
+      throw new Error("D1_ERROR: network connection lost");
+    });
+    expect(await processMailQueue(api.env, { now: NOW })).toMatchObject({ tokenRevoked: 0 });
+    expect(sqlAll("SELECT status, encrypted_refresh_token AS token FROM gmail_connections")).toEqual([
+      { status: "connected", token: old },
+    ]);
+
+    await processMailQueue(api.env, { now: NOW });
+    expect(used).toEqual(["1//old-token", "1//old-token"]);
+    const [row] = sqlAll<{ encrypted_refresh_token: string }>("SELECT encrypted_refresh_token FROM gmail_connections");
+    expect(row!.encrypted_refresh_token).toMatch(/^v2:/);
+    expect(await decryptRefreshToken(api.env, row!.encrypted_refresh_token, asha.id)).toBe("1//old-token");
+    await expect(decryptRefreshToken(api.env, row!.encrypted_refresh_token, "somebody-else")).rejects.toThrow();
   });
 });
 
@@ -165,9 +233,9 @@ describe("OAuth code flow", () => {
       "SELECT encrypted_refresh_token FROM gmail_connections WHERE user_id = ?",
       asha.id,
     );
-    expect(row!.encrypted_refresh_token).toMatch(/^v1:/);
+    expect(row!.encrypted_refresh_token).toMatch(/^v2:/);
     expect(row!.encrypted_refresh_token).not.toContain(refreshToken);
-    expect(await decryptRefreshToken(api.env, row!.encrypted_refresh_token)).toBe(refreshToken);
+    expect(await decryptRefreshToken(api.env, row!.encrypted_refresh_token, asha.id)).toBe(refreshToken);
 
     // Overview never includes refresh token or ciphertext.
     const overview = await asha.send("GET", "/mail/overview");
@@ -628,6 +696,130 @@ describe("Queue failure paths and cron handler", () => {
     ]);
     expect(a.sent + b.sent).toBe(1);
     expect(sendCalls).toBe(1);
+  });
+
+  it("keeps to the daily cap when runs overlap, and frees the slot of a send that failed", async () => {
+    await connectViaOAuth(asha);
+    await confirmAndEnable(asha, { dailyCap: 2 });
+    const ids = [41, 42, 43, 44, 45].map((n) => idOf(n));
+    for (const id of ids) await seedLead(asha, id, { email: `${id.slice(-2)}@example.com`, scoreRating: "hot" });
+    await asha.send("POST", "/mail/queue", { leadIds: ids, sendNow: true });
+
+    let isDown = true;
+    let delivered = 0;
+    setGmailTransport({
+      fetcher: async (url) => {
+        if (String(url).includes("/token")) return Response.json({ access_token: "ya29.ok" });
+        await new Promise((r) => setTimeout(r, 10));
+        if (isDown) return Response.json({ error: { message: "Backend unavailable" } }, { status: 503 });
+        delivered++;
+        return Response.json({ id: `m-${delivered}`, threadId: `t-${delivered}` });
+      },
+    });
+
+    // Nothing was delivered, so nothing may count against the cap afterwards.
+    await processMailQueue(api.env, { now: NOW });
+    expect(sqlAll("SELECT id FROM mail_queue WHERE status = 'sending'")).toHaveLength(0);
+
+    isDown = false;
+    const later = new Date(NOW.getTime() + 6 * 60 * 1000);
+    const runs = await Promise.all([1, 2, 3].map(() => processMailQueue(api.env, { now: later })));
+    expect(delivered).toBe(2);
+    expect(runs.reduce((sum, run) => sum + run.sent, 0)).toBe(2);
+    expect(sqlAll("SELECT id FROM mail_queue WHERE status = 'sent' AND sent_day = '2027-01-04'")).toHaveLength(2);
+    // The rest waits for the next day.
+    const tomorrow = new Date(NOW.getTime() + 24 * 60 * 60 * 1000);
+    expect((await processMailQueue(api.env, { now: tomorrow })).sent).toBe(2);
+  });
+
+  it("does not mail a lead that was deleted after it was queued, also when that mail is retried", async () => {
+    await connectViaOAuth(asha);
+    await confirmAndEnable(asha);
+    await seedLead(asha, idOf(46), { email: "deleted@example.com", scoreRating: "hot" });
+    await seedLead(asha, idOf(47), { email: "kept@example.com", scoreRating: "hot" });
+    const queued = await asha.send("POST", "/mail/queue", { leadIds: [idOf(46), idOf(47)], sendNow: true });
+    const item = queued.body.queued.find((entry: { leadId: string }) => entry.leadId === idOf(46));
+    const lead = await asha.send("GET", `/leads/${idOf(46)}`);
+    expect((await asha.send("DELETE", `/leads/${idOf(46)}?version=${lead.body.version}`)).status).toBe(200);
+
+    const recipients: string[] = [];
+    setGmailTransport({
+      fetcher: async (url, init) => {
+        if (String(url).includes("/token")) return Response.json({ access_token: "ya29.ok" });
+        const { raw } = JSON.parse(String(init?.body));
+        recipients.push(/^To: (.*)$/m.exec(atob(raw.replace(/-/g, "+").replace(/_/g, "/")))![1]!.trim());
+        return Response.json({ id: "m-1", threadId: "t-1" });
+      },
+    });
+    await processMailQueue(api.env, { now: NOW });
+    expect(recipients).toEqual(["kept@example.com"]);
+    const [row] = sqlAll("SELECT status, last_error_code FROM mail_queue WHERE lead_id = ?", idOf(46));
+    expect(row).toEqual({ status: "stopped", last_error_code: "lead_deleted" });
+
+    expect((await asha.send("POST", `/mail/queue/${item.id}/retry`)).status).toBe(200);
+    await processMailQueue(api.env, { now: new Date(Date.now() + 60_000), userId: asha.id, ignoreSchedule: true });
+    expect(recipients).toEqual(["kept@example.com"]);
+  });
+
+  it("still mails a person whose lead was merged into another one, which deletes the first", async () => {
+    await connectViaOAuth(asha);
+    await confirmAndEnable(asha);
+    await seedLead(asha, idOf(52), { email: "Meera@example.com", scoreRating: "hot" });
+    await seedLead(asha, idOf(53), { email: "meera@example.com", scoreRating: "hot" });
+    await asha.send("POST", "/mail/queue", { leadIds: [idOf(53)], sendNow: true });
+    const lead = await asha.send("GET", `/leads/${idOf(53)}`);
+    await asha.send("DELETE", `/leads/${idOf(53)}?version=${lead.body.version}`);
+    expect((await processMailQueue(api.env, { now: NOW })).sent).toBe(1);
+  });
+
+  it("gives up mail that a cut-off run left behind, so that it blocks neither the cap nor its lead", async () => {
+    await connectViaOAuth(asha);
+    await confirmAndEnable(asha, { dailyCap: 1 });
+    await seedLead(asha, idOf(54), { email: "lost@example.com", scoreRating: "hot" });
+    await seedLead(asha, idOf(55), { email: "next@example.com", scoreRating: "hot" });
+    await asha.send("POST", "/mail/queue", { leadIds: [idOf(54)], sendNow: true });
+    await asha.send("POST", "/mail/queue", { leadIds: [idOf(55)], sendNow: true });
+    sqlRun(
+      "UPDATE mail_queue SET status = 'sending', sent_day = '2027-01-04', updated_at = ? WHERE lead_id = ?",
+      NOW.toISOString(),
+      idOf(54),
+    );
+    const at = (minutes: number) => ({ now: new Date(NOW.getTime() + minutes * 60 * 1000) });
+
+    // It may still be on its way, and takes the only place of the day.
+    expect((await processMailQueue(api.env, at(15))).sent).toBe(0);
+    expect((await processMailQueue(api.env, at(75))).sent).toBe(1);
+    const [lost] = sqlAll("SELECT status, last_error_code FROM mail_queue WHERE lead_id = ?", idOf(54));
+    expect(lost).toEqual({ status: "failed", last_error_code: "interrupted" });
+  });
+
+  it("sends nothing more once the account is deleted in the middle of a run", async () => {
+    await connectViaOAuth(asha);
+    await confirmAndEnable(asha);
+    for (const n of [48, 49]) await seedLead(asha, idOf(n), { email: `${n}@example.com`, scoreRating: "hot" });
+    await asha.send("POST", "/mail/queue", { leadIds: [idOf(48), idOf(49)], sendNow: true });
+    let sends = 0;
+    setGmailTransport({
+      fetcher: async (url) => {
+        if (String(url).includes("/token")) return Response.json({ access_token: "ya29.ok" });
+        if (String(url).includes("/revoke")) return Response.json({});
+        sends++;
+        expect((await asha.send("DELETE", "/account")).status).toBe(200);
+        return Response.json({ id: "m-1", threadId: "t-1" });
+      },
+    });
+    await processMailQueue(api.env, { now: NOW });
+    expect(sends).toBe(1);
+    expect(sqlAll("SELECT id FROM mail_queue")).toHaveLength(0);
+  });
+
+  it("does not queue a lead whose email field holds several addresses, as an opt-out would not match", async () => {
+    await confirmAndEnable(asha);
+    const fields = ["a@example.com, b@example.com", "a@example.com;b@example.com", "Asha <a@example.com>"];
+    for (const [i, email] of fields.entries()) await seedLead(asha, idOf(90 + i), { email, scoreRating: "hot" });
+    const res = await asha.send("POST", "/mail/queue", { rating: "hot", sendNow: true });
+    expect(res.body.queued).toHaveLength(0);
+    expect(res.body.skipped).toHaveLength(3);
   });
 
   it("stops remaining sends when reply is detected in Gmail thread (readonly scope) or marked manually", async () => {

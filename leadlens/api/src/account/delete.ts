@@ -41,7 +41,7 @@ export async function deleteAccount(env: Env, userId: string, teamsToDelete: str
     .first<{ encrypted_refresh_token: string }>();
   if (gmailRow) {
     try {
-      await revokeGmailToken(await decryptRefreshToken(env, gmailRow.encrypted_refresh_token));
+      await revokeGmailToken(await decryptRefreshToken(env, gmailRow.encrypted_refresh_token, userId));
     } catch {
       // Never block account deletion if Google or the encryption key is unavailable.
     }
