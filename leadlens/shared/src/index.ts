@@ -44,6 +44,7 @@ export interface Lead extends ContactFields {
   scorePoints?: number | null;
   scoreWhy?: string | null;
   scorePitch?: string | null;
+  scoreBreakdown?: ScoringBreakdownItem[] | null;
   /** Deterministic fingerprint of the company profile used to compute the current score. */
   scoreProfileHash?: string | null;
 }
@@ -148,7 +149,42 @@ export interface CompanyProfile {
   company: string;
   offering: string;
   idealCustomer: string;
+  /** Optional hex brand colour (e.g. "#ff6a00") that adapts the e-visiting card. */
+  brandColor?: string | undefined;
 }
+
+/** One scoring criterion whose points contribute to the total of 100. */
+export interface ScoringCriterion {
+  id: string;
+  name: string;
+  guidance: string;
+  /** Integer 0 to 100. All criteria together must sum to 100. */
+  points: number;
+}
+
+export interface ScoringCriteriaConfig {
+  criteria: ScoringCriterion[];
+  /** "default" means AI allocates weights per lead; "custom" / "ai" use the saved weights. */
+  mode: "default" | "custom" | "ai";
+}
+
+/** Per-criterion result returned alongside an AI lead score. */
+export interface ScoringBreakdownItem {
+  id?: string;
+  name: string;
+  score: number;
+  maxPoints: number;
+  note: string;
+}
+
+export type MessageChannel = "email" | "whatsapp";
+
+export interface MessageTemplate {
+  subject: string;
+  body: string;
+}
+
+export type MessageMatrix = Record<LeadScore["rating"], Record<MessageChannel, MessageTemplate>>;
 
 export type CompanyProfileConfidence = "high" | "medium" | "low";
 
@@ -179,6 +215,8 @@ export interface LeadScore {
   points: number;
   why: string;
   pitch: string;
+  /** Optional per-criterion scoring breakdown summing toward `points`. */
+  breakdown?: ScoringBreakdownItem[];
 }
 
 /** The answer of `POST /ai/scan`. */
@@ -210,10 +248,16 @@ export interface CardFields {
   website: string;
   location: string;
   bio: string;
+  /** Optional LinkedIn URL or handle, shown as the IN chip on the split card. */
+  linkedin?: string | undefined;
+  /** Optional hex brand colour override (e.g. "#ff6a00"). Falls back to company brand colour. */
+  brandColor?: string | undefined;
+  /** Optional company logo URL (https:// or small raster image data URL). */
+  logoUrl?: string | undefined;
 }
 
 /** Fields that can be kept off the public page. The name is always shown. */
-export type HideableField = Exclude<keyof CardFields, "name">;
+export type HideableField = Exclude<keyof CardFields, "name" | "brandColor" | "logoUrl">;
 
 /** The user's own view of their card. */
 export interface Card extends CardFields {

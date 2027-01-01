@@ -6,7 +6,9 @@ import type {
   Lead,
   LeadEvent,
   LeadStatus,
+  MessageMatrix,
   PaidPlan,
+  ScoringCriteriaConfig,
 } from "./index";
 
 /** For the API to use the same copy of Zod as these schemas. */
@@ -23,11 +25,20 @@ const version = z.number().int().positive();
 const statusSchema = z.enum(["follow-up", "contacted", "connected"] satisfies LeadStatus[]);
 const scoreRatingSchema = z.enum(["hot", "warm", "cold"]);
 
+export const scoringBreakdownItemSchema = z.object({
+  id: text(60).optional(),
+  name: text(80).min(1),
+  score: z.number().int().min(0).max(100),
+  maxPoints: z.number().int().min(0).max(100),
+  note: text(300),
+});
+
 export const leadScoreSchema = z.object({
   rating: scoreRatingSchema,
   points: z.number().int().min(0).max(100),
   why: text(1000).min(1),
   pitch: text(1000).min(1),
+  breakdown: z.array(scoringBreakdownItemSchema).max(12).optional(),
 });
 
 /**
@@ -47,6 +58,7 @@ const leadFields = z.strictObject({
   scorePoints: z.number().int().min(0).max(100).nullable().optional(),
   scoreWhy: text(1000).nullable().optional(),
   scorePitch: text(1000).nullable().optional(),
+  scoreBreakdown: z.array(scoringBreakdownItemSchema).max(12).nullable().optional(),
   scoreProfileHash: text(64).nullable().optional(),
 });
 
@@ -70,22 +82,92 @@ export const googleSignInSchema = z.strictObject({ credential: z.string().min(1)
 
 export const paidPlanSchema = z.strictObject({ plan: z.enum(["pro", "team"] satisfies PaidPlan[]) });
 
+export const hexColorSchema = z
+  .string()
+  .trim()
+  .regex(/^#[0-9a-fA-F]{6}$/, "Use a 6-digit hex colour like #ff6a00");
+
+const optionalBrandColorSchema = z
+  .union([z.literal(""), hexColorSchema])
+  .transform((value) => (value ? value.toLowerCase() : undefined))
+  .optional();
+
 export const companyProfileSchema = z.strictObject({
   company: text(200).min(1),
   offering: text(2000).min(1),
   idealCustomer: text(2000),
+  brandColor: optionalBrandColorSchema,
+});
+
+export const scoringCriterionSchema = z.strictObject({
+  id: text(60).min(1).regex(/^[a-zA-Z0-9_-]+$/, "Use letters, digits, hyphens or underscores"),
+  name: text(80).min(1, "Enter a criterion name"),
+  guidance: text(400),
+  points: z.number().int("Use a whole number").min(0, "Must be 0 or more").max(100, "Must be 100 or less"),
+});
+
+export const scoringCriteriaConfigSchema = z
+  .strictObject({
+    criteria: z
+      .array(scoringCriterionSchema)
+      .min(1, "Keep at least one criterion")
+      .max(12, "Use at most 12 criteria"),
+    mode: z.enum(["default", "custom", "ai"]),
+  })
+  .superRefine((config, ctx) => {
+    const total = config.criteria.reduce((sum, item) => sum + item.points, 0);
+    if (total !== 100) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["criteria"],
+        message: `Total points must equal 100 (currently ${total}).`,
+      });
+    }
+    const seen = new Set<string>();
+    config.criteria.forEach((item, index) => {
+      const key = item.name.trim().toLowerCase();
+      if (seen.has(key)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["criteria", index, "name"],
+          message: "Criterion names must be unique.",
+        });
+      }
+      seen.add(key);
+    });
+  });
+
+export const messageTemplateSchema = z.strictObject({
+  subject: text(240),
+  body: text(4000).min(1, "Enter a message body"),
+});
+
+export const messageMatrixSchema = z.strictObject({
+  hot: z.strictObject({ email: messageTemplateSchema, whatsapp: messageTemplateSchema }),
+  warm: z.strictObject({ email: messageTemplateSchema, whatsapp: messageTemplateSchema }),
+  cold: z.strictObject({ email: messageTemplateSchema, whatsapp: messageTemplateSchema }),
 });
 
 /**
- * Deterministic fingerprint of a company profile's trimmed contents so scored leads can tell
- * whether they were rated against the current profile or an older one.
+ * Deterministic fingerprint of a company profile's trimmed contents (and optional non-default
+ * scoring criteria) so scored leads can tell whether they were rated against the current setup.
  */
-export function companyProfileFingerprint(profile: CompanyProfile): string {
-  const canonical = JSON.stringify([
+export function companyProfileFingerprint(
+  profile: CompanyProfile,
+  scoring?: ScoringCriteriaConfig | null,
+): string {
+  const parts: unknown[] = [
     profile.company.trim(),
     profile.offering.trim(),
     profile.idealCustomer.trim(),
-  ]);
+  ];
+  if (scoring && scoring.mode !== "default") {
+    parts.push(
+      scoring.mode,
+      scoring.criteria.map((c) => [c.name.trim(), c.guidance.trim(), c.points]),
+    );
+  }
+  const canonical = JSON.stringify(parts);
   let h1 = 0x811c9dc5;
   let h2 = 0x050c5d1f;
   for (let i = 0; i < canonical.length; i++) {
@@ -181,7 +263,36 @@ const website = text(500).regex(
 );
 const email = z.union([z.literal(""), z.email("Enter a full email address").max(320)]);
 
-const HIDEABLE = ["title", "company", "phone", "email", "website", "location", "bio"] as const;
+const HIDEABLE = ["title", "company", "phone", "email", "website", "location", "bio", "linkedin"] as const;
+
+const SAFE_LOGO_DATA_URL = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+
+/** "" or a safe https:// URL or small base64 raster data URL (no SVG/script). */
+const logoUrlSchema = z
+  .string()
+  .trim()
+  .max(140_000, "Logo image is too large (max ~100 KB)")
+  .refine(
+    (value) => value === "" || isHttpsWebsiteUrl(value) || SAFE_LOGO_DATA_URL.test(value),
+    "Use an https:// image URL or upload a PNG/JPEG/WebP logo",
+  )
+  .transform((value) => (value ? value : undefined))
+  .optional();
+
+const linkedinSchema = z
+  .string()
+  .trim()
+  .max(240, "Use at most 240 characters")
+  .refine(
+    (value) =>
+      value === "" ||
+      /^((https?:\/\/)?(www\.)?linkedin\.com\/[a-zA-Z0-9._~:/?#[\]@!$&'()*+,;=-]+|[a-zA-Z0-9._%-]+)$/i.test(
+        value,
+      ),
+    "Enter a LinkedIn profile URL or handle",
+  )
+  .transform((value) => (value ? value : undefined))
+  .optional();
 
 export const cardSchema = z.strictObject({
   slug: slugSchema,
@@ -196,6 +307,9 @@ export const cardSchema = z.strictObject({
   website,
   location: text(160),
   bio: text(400),
+  linkedin: linkedinSchema,
+  brandColor: optionalBrandColorSchema,
+  logoUrl: logoUrlSchema,
 });
 
 /** What a visitor leaves on somebody's card. Also checked in the browser, so messages are shown. */
@@ -282,3 +396,5 @@ true satisfies Same<z.output<typeof statusSchema>, LeadStatus>;
 true satisfies Same<z.output<typeof companyProfileSchema>, CompanyProfile>;
 true satisfies Same<z.output<typeof companyProfileDraftSchema>, CompanyProfileDraft>;
 true satisfies Same<z.output<typeof cardSchema>, Card>;
+true satisfies Same<z.output<typeof scoringCriteriaConfigSchema>, ScoringCriteriaConfig>;
+true satisfies Same<z.output<typeof messageMatrixSchema>, MessageMatrix>;
