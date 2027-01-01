@@ -17,7 +17,7 @@ import { getScanQuota } from "./scan-quota";
 import { fetchCompanyWebsite, parseAndCheckWebsiteUrl } from "./website-fetch";
 
 const HOUR_MS = 3_600_000;
-/** Limits repeated lookups per signed-in user without touching the monthly scan counter. */
+/** Limits repeated AI requests per signed-in user that do not touch the monthly scan counter, for each kind. */
 export const MAX_COMPANY_PROFILE_LOOKUPS_PER_HOUR = 10;
 
 const LOW_CONFIDENCE_FALLBACK_NOTE =
@@ -85,7 +85,7 @@ export async function fetchCompanyProfile(
     );
   }
 
-  await reserveLookup(env.DB, user.id);
+  await reserveLookup(env.DB, user.id, "profile");
 
   let context: CompanyProfileContext | undefined;
   let fallbackNote: string | null = null;
@@ -124,26 +124,26 @@ function withWebsiteFallbackNote(draft: CompanyProfileDraft, fallbackNote: strin
 }
 
 /** Atomic sliding-window check and insert so parallel requests cannot exceed the limit. */
-async function reserveLookup(db: D1Database, userId: string): Promise<void> {
+export async function reserveLookup(db: D1Database, userId: string, kind: "profile" | "allocation"): Promise<void> {
   const nowMs = Date.now();
   const nowIso = new Date(nowMs).toISOString();
   const windowStartIso = new Date(nowMs - HOUR_MS).toISOString();
   const [added, window] = await db.batch<{ count: number; oldest: string | null }>([
     db
       .prepare(
-        `INSERT INTO company_profile_lookups (id, user_id, created_at)
-         SELECT ?1, ?2, ?3
-         WHERE (SELECT COUNT(*) FROM company_profile_lookups WHERE user_id = ?2 AND created_at > ?4) < ?5
+        `INSERT INTO company_profile_lookups (id, user_id, created_at, kind)
+         SELECT ?1, ?2, ?3, ?6
+         WHERE (SELECT COUNT(*) FROM company_profile_lookups WHERE user_id = ?2 AND created_at > ?4 AND kind = ?6) < ?5
          RETURNING id`,
       )
-      .bind(crypto.randomUUID(), userId, nowIso, windowStartIso, MAX_COMPANY_PROFILE_LOOKUPS_PER_HOUR),
+      .bind(crypto.randomUUID(), userId, nowIso, windowStartIso, MAX_COMPANY_PROFILE_LOOKUPS_PER_HOUR, kind),
     db
       .prepare(
         `SELECT COUNT(*) AS count, MIN(created_at) AS oldest
          FROM company_profile_lookups
-         WHERE user_id = ?1 AND created_at > ?2`,
+         WHERE user_id = ?1 AND created_at > ?2 AND kind = ?3`,
       )
-      .bind(userId, windowStartIso),
+      .bind(userId, windowStartIso, kind),
   ]);
   if (added!.results.length > 0) return;
   const oldestMs = window!.results[0]?.oldest ? Date.parse(window!.results[0].oldest) : nowMs;
@@ -151,7 +151,7 @@ async function reserveLookup(db: D1Database, userId: string): Promise<void> {
   throw new HttpError(
     429,
     "rate_limited",
-    "Too many AI company profile lookups. Wait a bit and try again.",
+    `Too many AI ${kind === "profile" ? "company profile lookups" : "weight allocations"}. Wait a bit and try again.`,
     {},
     { "Retry-After": String(retryAfter) },
   );

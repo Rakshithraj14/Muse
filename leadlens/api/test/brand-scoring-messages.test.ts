@@ -209,6 +209,31 @@ describe("scoring criteria API (Roadmap #5)", () => {
     expect((await owner.send("POST", "/ai/allocate-criteria")).body.error.code).toBe("plan_required");
   });
 
+  it("limits AI allocations per hour, also in parallel, apart from company lookups", async () => {
+    await owner.send("PUT", "/company-profile", {
+      company: "GPU.NET",
+      offering: "GPU clusters",
+      idealCustomer: "AI startups and ML teams",
+    });
+    gpunet.mockImplementation(async () =>
+      says({ criteria: DEFAULT_SCORING_CRITERIA.map(({ id, name, points }) => ({ id, name, points })) }),
+    );
+    const replies = await Promise.all(Array.from({ length: 15 }, () => owner.send("POST", "/ai/allocate-criteria")));
+    expect(replies.filter(({ status }) => status === 200)).toHaveLength(10);
+    const refused = replies.filter(({ status }) => status === 429);
+    expect(refused).toHaveLength(5);
+    expect(refused[0]!.body.error.code).toBe("rate_limited");
+    expect(Number(refused[0]!.headers.get("Retry-After"))).toBeGreaterThan(0);
+    expect(gpunet).toHaveBeenCalledTimes(10);
+
+    // The limit of the other feature is its own.
+    const lookup = await owner.send("POST", "/ai/company-profile", { company: "Acme" });
+    expect(lookup.status).not.toBe(429);
+
+    api.db.sqlite.exec("UPDATE company_profile_lookups SET created_at = '2020-01-01T00:00:00.000Z'");
+    expect((await owner.send("POST", "/ai/allocate-criteria")).status).toBe(200);
+  });
+
   it("returns 502 on unusable AI allocation output and rejects mismatched data", () => {
     expect(checkAllocatedCriteria("not json", DEFAULT_SCORING_CRITERIA)).toBeNull();
     expect(checkAllocatedCriteria({ criteria: [{ id: "unknown", name: "X", points: 50 }] }, DEFAULT_SCORING_CRITERIA)).toBeNull();

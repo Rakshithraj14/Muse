@@ -4,6 +4,7 @@ import { defaultScoringConfig, normalizePointsTo100 } from "@leadlens/shared/sco
 import { HttpError } from "../http";
 import type { Env } from "../router";
 import { findProfile } from "./company-profile";
+import { reserveLookup } from "./company-profile-ai";
 import { TIMEOUT_MS } from "./gpunet";
 import { criteriaAllocator, ProviderError, type CriteriaAllocator } from "./provider";
 import { getScanQuota } from "./scan-quota";
@@ -113,7 +114,8 @@ export function checkAllocatedCriteria(
 
 /**
  * Asks the AI scoring model to allocate 100 points across the user's scoring criteria based on
- * their saved company profile. Does not auto-save and does not consume monthly AI scan quota.
+ * their saved company profile. Does not auto-save and does not consume monthly AI scan quota, so
+ * it has an hourly limit of its own.
  */
 export async function allocateScoringCriteria(
   env: Env,
@@ -153,6 +155,7 @@ export async function allocateScoringCriteria(
       ? requestedCriteria
       : (await findScoringCriteria(env.DB, userId)).criteria;
 
+  await reserveLookup(env.DB, userId, "allocation");
   const deadline = Date.now() + TIMEOUT_MS;
   const answer = await ask(allocate, profile, base, deadline);
   const criteria = checkAllocatedCriteria(answer, base);
