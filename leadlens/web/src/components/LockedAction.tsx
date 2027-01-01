@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Icon } from "./Icon";
+import { Icon, type IconName } from "./Icon";
 import { Sheet } from "./Sheet";
 
 interface LockedActionProps {
@@ -8,25 +8,36 @@ interface LockedActionProps {
   /** The lead's name, for screen readers. */
   title: string;
   className: string;
-  /** Without the label, where there is only room for an icon. */
-  iconOnly?: boolean;
+  /** In place of the label where there is little room, with a small lock on it. */
+  icon?: IconName;
 }
 
 /** In place of an action that the plan does not include. Says what it would do, and how to get it. */
-export function LockedAction({ label, title, className, iconOnly = false }: LockedActionProps) {
+export function LockedAction({ label, title, className, icon }: LockedActionProps) {
   const [open, setOpen] = useState(false);
   return (
     <>
       <button
         type="button"
-        className={`${className} ${iconOnly ? "" : "text-muted"}`}
+        className={`${className} ${icon ? "" : "text-muted"}`}
         aria-haspopup="dialog"
         aria-label={`${label} ${title}, needs a paid plan`}
         title={`${label}: needs a paid plan`}
         onClick={() => setOpen(true)}
       >
-        <Icon name="lock" className={iconOnly ? "size-4.5" : undefined} strokeWidth={2} />
-        {!iconOnly && label}
+        {icon ? (
+          <span className="relative">
+            <Icon name={icon} className="size-4.5 opacity-60" strokeWidth={2} />
+            <span className="absolute -right-1.5 -bottom-1.5 flex size-3.5 items-center justify-center rounded-full bg-panel">
+              <Icon name="lock" className="size-2.5" strokeWidth={2.8} />
+            </span>
+          </span>
+        ) : (
+          <>
+            <Icon name="lock" className="size-5 text-muted!" strokeWidth={2} />
+            {label}
+          </>
+        )}
       </button>
       {open && (
         <Sheet

@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { isCardPlanBlocked, resolvePlansViewState } from "./live-plan";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { isCardPlanBlocked, resolvePlansViewState, waitForPlan } from "./live-plan";
 
 describe("isCardPlanBlocked", () => {
   it("blocks card editing only when live /subscription confirms free", () => {
@@ -58,5 +58,34 @@ describe("resolvePlansViewState", () => {
       isLoading: false,
       isUnavailable: true,
     });
+  });
+});
+
+describe("waitForPlan", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+  const run = async (read: () => Promise<"free" | "pro" | null>) => {
+    vi.useFakeTimers();
+    const done = waitForPlan("pro", read);
+    await vi.runAllTimersAsync();
+    return done;
+  };
+
+  it("goes on until the payment has arrived, also over a lost connection", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const read = vi.fn().mockResolvedValueOnce("free").mockRejectedValueOnce(new Error("offline")).mockResolvedValue("pro");
+    expect(await run(read)).toBe(true);
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+
+  it("gives up if it never arrives, and at once when the user has signed out", async () => {
+    const never = vi.fn().mockResolvedValue("free");
+    expect(await run(never)).toBe(false);
+    expect(never).toHaveBeenCalledTimes(7);
+    const signedOut = vi.fn().mockResolvedValue(null);
+    expect(await run(signedOut)).toBe(false);
+    expect(signedOut).toHaveBeenCalledTimes(1);
   });
 });

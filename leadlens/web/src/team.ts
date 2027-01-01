@@ -4,6 +4,9 @@ import { leadStore } from "./leads";
 import { browserStorage } from "./storage";
 import { sync } from "./sync";
 
+/** A little less than the time between two syncs, so that every one of them asks. */
+export const RECHECK_MS = 4 * 60_000;
+
 /** Null while accounts are switched off. */
 export const team = sync ? startTeam(sync) : null;
 
@@ -30,6 +33,7 @@ function startTeam(client: NonNullable<typeof sync>): TeamStore {
     lastSyncedAt = syncedAt;
     // A lead can only be shared once it is in the account.
     void store.drain();
+    store.refreshAfter(RECHECK_MS);
   });
   const reload = () => void store.reload();
   window.addEventListener("online", reload);

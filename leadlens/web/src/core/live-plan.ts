@@ -61,3 +61,24 @@ export function resolvePlansViewState({
     isUnavailable: false,
   };
 }
+
+/** About a minute and a half in all. */
+const ACTIVATION_WAITS_MS = [0, 2_000, 3_000, 5_000, 10_000, 20_000, 45_000];
+
+/**
+ * Asks until the plan that was paid for is active, as Razorpay tells the API a little after the
+ * checkout has closed. `read` gives the plan, or null to stop asking. False if it took too long.
+ */
+export async function waitForPlan(plan: Plan, read: () => Promise<Plan | null>): Promise<boolean> {
+  for (const wait of ACTIVATION_WAITS_MS) {
+    await new Promise((resolve) => setTimeout(resolve, wait));
+    try {
+      const current = await read();
+      if (current === plan) return true;
+      if (current === null) return false;
+    } catch (error) {
+      console.warn("The plan could not be checked after the payment.", error);
+    }
+  }
+  return false;
+}

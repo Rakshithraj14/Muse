@@ -122,9 +122,10 @@ function Member({ member, canRemove, isYou, leadCount }: MemberProps) {
           </p>
         </div>
         <div className="ml-auto flex items-center gap-1">
-          <span className={`chip ${role === "owner" ? "border-accent-text/45 bg-accent-soft text-accent-text" : "border-hairline text-muted"}`}>
-            {ROLE_LABELS[role]}
-          </span>
+          {/* Everybody else is a member, so only this one says something. */}
+          {role === "owner" && (
+            <span className="chip border-accent-text/45 bg-accent-soft text-accent-text">{ROLE_LABELS.owner}</span>
+          )}
           {canRemove && (
             <button
               type="button"

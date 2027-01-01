@@ -76,6 +76,8 @@ export function ScanView() {
     adjustable: Photo | null;
   } | null>(null);
   const [fromScan, setFromScan] = useState(false);
+  /** The print of the card was not read, as no scans were left. */
+  const [isCodeOnly, setIsCodeOnly] = useState(false);
   const [cardText, setCardText] = useState("");
   const [pickerError, setPickerError] = useState("");
   const [status, setStatus] = useState("");
@@ -216,7 +218,14 @@ export function ScanView() {
     setInterrupted(null);
   }
 
-  function reviewReading(reading: CardReading | null, code: QrContact | null) {
+  /** Once no scans are left. The photo stays with the lead, but cropping it is of no use. */
+  function typeFromPhoto() {
+    if (interrupted) return leaveReading();
+    setAdjustable(null);
+    enterByHand();
+  }
+
+  function reviewReading(reading: CardReading | null, code: QrContact | null, isOverLimit = false) {
     // The card that was cut out had no text, so the whole photo was read instead.
     if (reading && photo?.card && !reading.located) {
       const whole = withoutCard(photo);
@@ -225,6 +234,7 @@ export function ScanView() {
     }
     if (reading) reviewFields(code ? fillBlanks(reading.fields, code.fields) : reading.fields, code?.notes);
     else if (code) reviewCode(code);
+    setIsCodeOnly(isOverLimit);
   }
 
   function reviewCode({ fields, notes }: QrContact, kept = typed) {
@@ -248,6 +258,7 @@ export function ScanView() {
     setPickerError("");
     setHint("");
     setFromScan(false);
+    setIsCodeOnly(false);
     setDraft({ ...EMPTY_FIELDS, eventId: suggestedEventId() });
   }
 
@@ -258,6 +269,7 @@ export function ScanView() {
     setInterrupted(null);
     setStatus("");
     setFromScan(true);
+    setIsCodeOnly(false);
     setHint(
       hasContactField(next)
         ? "Check each captured field and fix anything that was misread."
@@ -340,6 +352,12 @@ export function ScanView() {
             </div>
           )}
 
+          {isCodeOnly && (
+            <UpgradeNotice isAlert>
+              Only the QR code was read, as your free card scans of this month are used. Type in the rest from the card.
+            </UpgradeNotice>
+          )}
+
           {adjustable && (
             <div className="flex items-center justify-between gap-3 text-[0.875rem] text-muted">
               <p>The card edges were not clear.</p>
@@ -403,7 +421,7 @@ export function ScanView() {
         onAdjust={adjustable ? () => setAdjusting(true) : undefined}
         onRetake={openCamera}
         onPick={showPhoto}
-        onByHand={enterByHand}
+        onByHand={typeFromPhoto}
         onCancel={leaveReading}
       />
     );
@@ -412,25 +430,24 @@ export function ScanView() {
   return (
     <div key="start" className="fade space-y-4 sm:space-y-5">
       <SpaceSwitcher prefix="Saving to" stays />
-      <div className="flex items-end justify-between gap-3">
-        <div>
+      <div>
+        <div className="flex items-center justify-between gap-3">
           <h1>Scan</h1>
-          <p className="mt-1.5 text-[0.9375rem] text-muted">
-            Cards, badges and QR codes are read on this device. Only AI review, when you use it,
-            sends the card photo away.
-          </p>
+          <ScansLeftChip />
+          {quota && quota.limit > 0 && (
+            <a
+              href="#/settings?tab=ai"
+              className="chip shrink-0 border-accent/45 bg-accent-soft text-accent-text"
+              title="AI scans left this month"
+            >
+              <Icon name="sparkles" className="size-3.5" strokeWidth={2.2} />
+              {Math.max(0, quota.limit - quota.used)} AI left
+            </a>
+          )}
         </div>
-        <ScansLeftChip />
-        {quota && quota.limit > 0 && (
-          <a
-            href="#/settings?tab=ai"
-            className="chip shrink-0 border-accent/45 bg-accent-soft text-accent-text"
-            title="AI scans left this month"
-          >
-            <Icon name="sparkles" className="size-3.5" strokeWidth={2.2} />
-            {Math.max(0, quota.limit - quota.used)} AI left
-          </a>
-        )}
+        <p className="mt-1.5 text-[0.9375rem] text-muted">
+          Cards, badges and QR codes are read on this device. Only AI review, when you use it, sends the card photo away.
+        </p>
       </div>
 
       {status && (

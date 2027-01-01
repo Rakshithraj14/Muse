@@ -25,7 +25,7 @@ export function TeamOffer({ workspace, expiresAt }: { workspace: WorkspaceDetail
         </h2>
         <p className="text-[0.9375rem] text-body">
           You become the owner: the team then runs on your Team plan, and only you can invite and remove people. {owner} stays
-          as a member. Open invites and the invite link end. {ends(expiresAt)}.
+          as a member. Open invites and the invite link end. This offer {ends(expiresAt).toLowerCase()}.
         </p>
       </div>
       {accept.needsPlan ? (
@@ -64,7 +64,7 @@ export function HandOver({ workspace }: { workspace: WorkspaceDetail }) {
                 <strong className="font-bold text-text">
                   Waiting for {nameOf(members.find(({ userId }) => userId === transfer.toUserId))} to accept.
                 </strong>{" "}
-                You are the owner until then. {ends(transfer.expiresAt)}.
+                You are the owner until then. The offer {ends(transfer.expiresAt).toLowerCase()}.
               </>
             ) : (
               "You own this team. To leave it, hand it over to a member first."

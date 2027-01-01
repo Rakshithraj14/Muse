@@ -2,10 +2,7 @@ import { useSyncExternalStore } from "react";
 import { PlanStore, type PlanStatus } from "./core/plan-store";
 import { browserStorage } from "./storage";
 import { sync } from "./sync";
-import { team } from "./team";
-
-/** A little less than the time between two syncs, so that every one of them asks. */
-const RECHECK_MS = 4 * 60_000;
+import { RECHECK_MS, team } from "./team";
 
 export const planStore = startPlan();
 

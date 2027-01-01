@@ -10,7 +10,7 @@ import {
   invalidateAccountCache,
   setAccountCache,
 } from "../core/account-cache";
-import { resolvePlansViewState, type SubscriptionLoadPhase } from "../core/live-plan";
+import { resolvePlansViewState, waitForPlan, type SubscriptionLoadPhase } from "../core/live-plan";
 import { FREE_SCANS } from "../core/plan-store";
 import { formatPaise, openRazorpayCheckout, paymentsEnabled } from "../core/razorpay-checkout";
 import { ApiError } from "../core/sync/api-client";
@@ -180,19 +180,23 @@ export function PlansPanel() {
             setBusyPlan(null);
           }
           if (sync?.getToken() !== currentToken) return;
-          const refreshSeq = beginAccountRead();
-          sync
-            ?.getApi()
-            .getSubscription(currentToken)
-            .then((sub) => {
-              if (sync?.getToken() !== currentToken) return;
-              const committed = commitAccountRead(currentKey, "subscription", sub, refreshSeq);
-              if (mountedRef.current && committed) {
-                setSubscription(sub);
-                setSubPhase("ready");
-              }
-            })
-            .catch(() => {});
+          void waitForPlan(plan.id, async () => {
+            if (!sync || sync.getToken() !== currentToken) return null;
+            const refreshSeq = beginAccountRead();
+            const sub = await sync.getApi().getSubscription(currentToken);
+            if (sync.getToken() !== currentToken) return null;
+            const committed = commitAccountRead(currentKey, "subscription", sub, refreshSeq);
+            if (mountedRef.current && committed) {
+              setSubscription(sub);
+              setSubPhase("ready");
+            }
+            return sub.plan;
+          }).then((isActive) => {
+            if (!isActive) return;
+            // Also when the user has gone on to another page.
+            void planStore.refresh();
+            if (mountedRef.current) setMessage(`Payment received. ${plan.name} is active.`);
+          });
         },
         onDismiss: () => {
           if (mountedRef.current) setBusyPlan(null);
@@ -367,7 +371,7 @@ export function PlansPanel() {
                     {plan.scansPerMonth > 0 && `, ${plan.scansPerMonth.toLocaleString("en-IN")} with AI`}
                   </p>
                 </div>
-                <p className="font-heading text-[1.375rem] font-extrabold text-text tabular-nums">
+                <p className="font-heading text-[1.375rem] font-extrabold whitespace-nowrap text-text tabular-nums">
                   {plan.id === "free" ? "₹0" : formatPaise(plan.pricePaise)}
                 </p>
               </div>

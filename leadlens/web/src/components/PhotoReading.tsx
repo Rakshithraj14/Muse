@@ -17,9 +17,10 @@ interface PhotoReadingProps {
   scanId: string;
   /**
    * Called with what was printed, what a QR code held, or both. The print is null when the
-   * code was enough, or when only the code could be read.
+   * code was enough, or when only the code could be read. `isOverLimit` says that the print was
+   * left out because no scans are left.
    */
-  onRead: (reading: CardReading | null, code: QrContact | null) => void;
+  onRead: (reading: CardReading | null, code: QrContact | null, isOverLimit?: boolean) => void;
   /** Given only when the card was not found, so cropping by hand may help. */
   onAdjust?: () => void;
   onRetake: () => void;
@@ -59,7 +60,7 @@ export function PhotoReading(props: PhotoReadingProps) {
     if (code && isFullContact(code)) return onRead(null, code);
     /** What the code holds is still shown, as codes are not counted. */
     const stopAtLimit = () => {
-      if (code) return onRead(null, code);
+      if (code) return onRead(null, code, true);
       setProgress(null);
       setIsOverLimit(true);
     };
@@ -99,7 +100,9 @@ export function PhotoReading(props: PhotoReadingProps) {
       <div>
         <h1>{progress ? "Reading the card" : isOverLimit ? "No scans left" : "Read this photo?"}</h1>
         <p className="mt-1.5 text-[0.9375rem] text-muted">
-          {photo.card
+          {isOverLimit
+            ? "This photo was not read."
+            : photo.card
             ? "The card was found and cropped for you."
             : "No clear card edges, so everything here is read."}
         </p>

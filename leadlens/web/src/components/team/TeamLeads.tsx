@@ -355,7 +355,7 @@ function TeamLeadCard({ lead, isMine, canRemove }: TeamLeadCardProps) {
               <Icon name="phone" className="size-4.5" strokeWidth={2} />
             </a>
           )}
-          {links.whatsapp && !hasPaidAccess && <LockedAction label="WhatsApp" title={title} className="icon-btn" iconOnly />}
+          {links.whatsapp && !hasPaidAccess && <LockedAction label="WhatsApp" title={title} className="icon-btn" icon="message" />}
           {links.whatsapp && hasPaidAccess && (
             <a
               href={links.whatsapp}
@@ -378,7 +378,7 @@ function TeamLeadCard({ lead, isMine, canRemove }: TeamLeadCardProps) {
               <Icon name="mail" className="size-4.5" strokeWidth={2} />
             </EmailAction>
           ) : (
-            lead.email && <LockedAction label="Email" title={title} className="icon-btn" iconOnly />
+            lead.email && <LockedAction label="Email" title={title} className="icon-btn" icon="mail" />
           )}
           <button
             type="button"

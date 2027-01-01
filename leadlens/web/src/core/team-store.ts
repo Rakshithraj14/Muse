@@ -92,6 +92,7 @@ export class TeamStore {
   #token: string | null = null;
   /** The session that workspaces were asked for. */
   #refreshedFor: string | null = null;
+  #refreshedAt = 0;
   #loaded = emptyState();
   #status: TeamStatus | null = null;
   #refreshes = 0;
@@ -154,6 +155,7 @@ export class TeamStore {
     this.#followSession();
     if (!this.#token) return;
     this.#refreshedFor = this.#token;
+    this.#refreshedAt = Date.now();
     const load = ++this.#refreshes;
     const before = this.#mine();
     const known = new Set([before?.active?.id, ...(before?.outbox ?? []).map(({ workspaceId }) => workspaceId)]);
@@ -173,6 +175,11 @@ export class TeamStore {
       }
       this.#set({ phase: phaseOf(error) });
     }
+  }
+
+  /** So that a page that stays open hears that its team is read-only, or runs again. */
+  refreshAfter(ms: number): void {
+    if (Date.now() - this.#refreshedAt >= ms) void this.refresh();
   }
 
   /** The leads of the workspace in use. Never throws. */

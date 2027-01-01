@@ -289,6 +289,16 @@ describe("a team whose plan has ended", () => {
     expect(rep.store.getStatus()).toMatchObject({ waiting: [], isPaused: false });
   });
 
+  it("is noticed by a page that stays open, without asking all the time", async () => {
+    const { owner, rep } = await pair();
+    requests = [];
+    rep.store.refreshAfter(60_000);
+    expect(requests).toEqual([]);
+    setPlan(owner, "free");
+    rep.store.refreshAfter(0);
+    await vi.waitFor(() => expect(rep.store.getStatus().isPaused).toBe(true));
+  });
+
   it("is not paused just because the API has a problem", async () => {
     const { rep } = await pair();
     api.db.outage = new Error("D1_ERROR: Network connection lost.");
