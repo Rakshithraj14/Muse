@@ -2,6 +2,7 @@ import type { Checkout } from "@leadlens/shared";
 import { paidPlanSchema } from "@leadlens/shared/schemas";
 import { signedIn } from "../auth/session";
 import { listPlans } from "../billing/entitlement";
+import { listBillingHistory } from "../billing/history";
 import { createOrder, isSignedByRazorpay, paymentEventSchema, razorpayKeyId, refundEventSchema } from "../billing/razorpay";
 import {
   applyPayment, applyRefund, changeSubscription, describeSubscription, findSubscription, saveOrder,
@@ -21,6 +22,11 @@ export const billingRoutes: Route[] = [
     method: "GET",
     path: "/subscription",
     handler: signedIn(async ({ env }, user) => json(await describeSubscription(env.DB, user.id))),
+  },
+  {
+    method: "GET",
+    path: "/billing/history",
+    handler: signedIn(async ({ env }, user) => json(await listBillingHistory(env.DB, user.id))),
   },
   {
     // Makes an order for one month. The plan starts when Razorpay reports the payment.

@@ -245,6 +245,86 @@ export interface Checkout {
   keyId: string;
 }
 
+/** Money that went back to the user. */
+export interface BillingRefund {
+  id: string;
+  amountPaise: number;
+  currency: string;
+  /** When the refund was reported to the API. */
+  createdAt: IsoDateTime;
+}
+
+/** What happened to an order, and to the money of the payment it relies on. */
+export type BillingOrderState =
+  /** No payment was applied: the user left the checkout, or the payment is not reported yet. */
+  | "checkout_incomplete"
+  /** Paid, and nothing was refunded. */
+  | "paid"
+  /** A part was refunded. The order keeps its month. */
+  | "partially_refunded"
+  /** The whole amount was refunded. The month is gone only once `refundedAt` is set, a moment later. */
+  | "refunded";
+
+/**
+ * What happened to the money of a payment that bought nothing. This is about that payment alone: the
+ * order's own payment may have been refunded already, so look at the order's state too.
+ */
+export type BillingExtraPaymentState =
+  /** Charged again, and nothing of this payment was refunded yet. */
+  | "duplicate_kept"
+  /** Charged again, and only a part was refunded so far. */
+  | "duplicate_partially_refunded"
+  /** Charged again, and the whole amount was refunded. */
+  | "duplicate_refunded";
+
+/** Another payment for an order that was paid already. It bought nothing. */
+export interface BillingExtraPayment {
+  paymentId: string;
+  /** As charged, which may differ from the price of the order. */
+  amountPaise: number;
+  currency: string;
+  state: BillingExtraPaymentState;
+  createdAt: IsoDateTime;
+  /** Sum of the refunds in the currency of the payment. */
+  refundedPaise: number;
+  /** Newest first. */
+  refunds: BillingRefund[];
+}
+
+/** One order for one month of a plan. */
+export interface BillingOrder {
+  orderId: string;
+  plan: PaidPlan;
+  amountPaise: number;
+  currency: string;
+  status: "created" | "paid";
+  /** Worked out from the payment and its refunds, so the app does no sums. */
+  state: BillingOrderState;
+  /** The payment the order relies on. Null until it is paid. */
+  paymentId: string | null;
+  createdAt: IsoDateTime;
+  /** When the order was first paid. */
+  paidAt: IsoDateTime | null;
+  /** When `paymentId` was charged. Later than `paidAt` if the first payment was refunded and another took its place. */
+  chargedAt: IsoDateTime | null;
+  /** When the month this order bought ends, or would have ended if it was taken back. */
+  monthEnd: IsoDateTime | null;
+  /** When the month was taken back after a full refund. */
+  refundedAt: IsoDateTime | null;
+  /** Sum of the refunds of `paymentId` in the currency of the order. Extra payments have their own. */
+  refundedPaise: number;
+  /** Newest first. */
+  refunds: BillingRefund[];
+  /** Newest first. Empty unless the user was charged more than once. */
+  extraPayments: BillingExtraPayment[];
+}
+
+/** The answer of `GET /billing/history`. */
+export interface BillingHistory {
+  /** Newest first, at most 100. Unpaid orders are left out before paid ones. */
+  orders: BillingOrder[];
+}
+
 /** What the user sells and to whom. AI scans score leads against it. */
 export interface CompanyProfile {
   company: string;
