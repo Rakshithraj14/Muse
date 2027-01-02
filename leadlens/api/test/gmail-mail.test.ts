@@ -793,6 +793,114 @@ describe("Queue failure paths and cron handler", () => {
     expect(sendCalls).toBe(1);
   });
 
+  describe("an email that Gmail has sent, or may have sent", () => {
+    const at = (minutes: number) => ({ now: new Date(NOW.getTime() + minutes * 60 * 1000) });
+    let recipients: string[];
+
+    /** Gmail sends every email it is asked to. `answer` is what the API gets to see of that. */
+    function gmail(answer: (count: number) => Response | Promise<Response>) {
+      setGmailTransport({
+        fetcher: async (url, init) => {
+          if (String(url).includes("/token")) return Response.json({ access_token: "ya29.ok" });
+          const { raw } = JSON.parse(String(init?.body));
+          recipients.push(/^To: (.*)$/m.exec(atob(raw.replace(/-/g, "+").replace(/_/g, "/")))![1]!.trim());
+          return answer(recipients.length);
+        },
+      });
+    }
+    const ok = (count: number) => Response.json({ id: `m-${count}`, threadId: `t-${count}` });
+    const rows = () => sqlAll("SELECT status, last_error_code AS code FROM mail_queue ORDER BY status");
+
+    beforeEach(async () => {
+      recipients = [];
+      await connectViaOAuth(asha);
+      await confirmAndEnable(asha);
+      await seedLead(asha, idOf(61), { email: "one@example.com", scoreRating: "hot" });
+      await asha.send("POST", "/mail/queue", { leadIds: [idOf(61)], sendNow: true });
+    });
+
+    it("is not sent again when the database fails once, right after the send", async () => {
+      gmail((count) => {
+        api.db.before("UPDATE mail_queue", () => {
+          throw new Error("D1_ERROR: Network connection lost.");
+        });
+        return ok(count);
+      });
+      expect(await processMailQueue(api.env, at(0))).toMatchObject({ sent: 1, retried: 0 });
+      expect(rows()).toEqual([{ status: "sent", code: null }]);
+      await processMailQueue(api.env, at(6));
+      expect(recipients).toEqual(["one@example.com"]);
+    });
+
+    it("is left to the user when the database stays down after the send", async () => {
+      gmail((count) => {
+        api.db.outage = new Error("D1_ERROR: Network connection lost.");
+        return ok(count);
+      });
+      await expect(processMailQueue(api.env, at(0))).rejects.toThrow("Network connection lost");
+      api.db.outage = null;
+      await processMailQueue(api.env, at(15));
+      expect(rows()).toEqual([{ status: "sending", code: null }]);
+      await processMailQueue(api.env, at(75));
+      expect(rows()).toEqual([{ status: "failed", code: "interrupted" }]);
+      expect(recipients).toEqual(["one@example.com"]);
+    });
+
+    it("is not sent by a later run that gives up on it while the send is still going", async () => {
+      gmail(async (count) => {
+        if (count === 1) await processMailQueue(api.env, at(75));
+        return ok(count);
+      });
+      await processMailQueue(api.env, at(0));
+      expect(recipients).toEqual(["one@example.com"]);
+      expect(rows()).toEqual([{ status: "sent", code: null }]);
+    });
+
+    it.each<[string, () => Response]>([
+      ["the connection is lost", () => { throw new TypeError("socket closed"); }],
+      ["the request times out", () => { throw new DOMException("Aborted", "AbortError"); }],
+      ["the answer cannot be read", () => new Response("{\"id\": \"m-", { status: 200 })],
+      ["a gateway answers 502", () => new Response("Bad gateway", { status: 502 })],
+      ["a gateway answers 504", () => new Response("Gateway timeout", { status: 504 })],
+    ])("is not retried without the user when %s", async (_case, lose) => {
+      await seedLead(asha, idOf(62), { email: "two@example.com", scoreRating: "hot" });
+      await asha.send("POST", "/mail/queue", { leadIds: [idOf(62)], sendNow: true });
+      gmail((count) => (count === 1 ? lose() : ok(count)));
+
+      // The other email waits for the next run.
+      expect(await processMailQueue(api.env, at(0))).toMatchObject({ sent: 0, retried: 0, failed: 1 });
+      expect(rows()).toEqual([{ status: "failed", code: "interrupted" }, { status: "pending", code: null }]);
+      expect((await processMailQueue(api.env, at(6))).sent).toBe(1);
+      expect([...recipients].sort()).toEqual(["one@example.com", "two@example.com"]);
+
+      // Queueing everybody again is not a decision about this one email, but "Retry" is.
+      const again = await asha.send("POST", "/mail/queue", { sendNow: true });
+      expect(again.body).toMatchObject({ queued: [], skipped: [{}, {}] });
+      const [lost] = sqlAll<{ id: string }>("SELECT id FROM mail_queue WHERE status = 'failed'");
+      expect((await asha.send("POST", `/mail/queue/${lost!.id}/retry`)).status).toBe(200);
+      expect((await processMailQueue(api.env, at(12))).sent).toBe(1);
+      expect(recipients).toHaveLength(3);
+    });
+
+    it("is not queued again with all rated leads, unless its template was changed", async () => {
+      gmail(ok);
+      await processMailQueue(api.env, at(0));
+      const queueAll = () => asha.send("POST", "/mail/queue", { sendNow: true });
+      for (const reply of await Promise.all([queueAll(), queueAll()])) {
+        expect(reply.body).toMatchObject({ queued: [], skipped: [{ leadId: idOf(61), reason: "Already queued or sent" }] });
+      }
+      await processMailQueue(api.env, at(15));
+      expect(recipients).toEqual(["one@example.com"]);
+
+      const { templates } = (await asha.send("GET", "/mail/overview")).body;
+      templates.hot.subject = "Our new catalogue";
+      expect((await asha.send("PUT", "/mail/templates", templates)).status).toBe(200);
+      expect((await queueAll()).body.queued).toHaveLength(1);
+      await processMailQueue(api.env, at(30));
+      expect(recipients).toHaveLength(2);
+    });
+  });
+
   it("keeps to the daily cap when runs overlap, and frees the slot of a send that failed", async () => {
     await connectViaOAuth(asha);
     await confirmAndEnable(asha, { dailyCap: 2 });

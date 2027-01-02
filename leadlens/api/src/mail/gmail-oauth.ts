@@ -18,6 +18,8 @@ export type GmailErrorKind =
   | "token_revoked"
   | "quota_exceeded"
   | "bounce"
+  /** Gmail may or may not have sent the email. It knows no idempotency key, so a retry could send it twice. */
+  | "unconfirmed"
   | "transient";
 
 export class GmailApiError extends Error {
@@ -365,6 +367,15 @@ const BOUNCE_PATTERN =
 const QUOTA_PATTERN =
   /rateLimitExceeded|userRateLimitExceeded|dailyLimitExceeded|quotaExceeded|quota exceeded|too many requests|sending limit|429\b/i;
 
+function unconfirmedSend(status?: number): GmailApiError {
+  return new GmailApiError(
+    "unconfirmed",
+    "Gmail did not confirm this email. Check your Gmail Sent folder before you retry.",
+    false,
+    status,
+  );
+}
+
 export async function sendViaGmailApi(
   accessToken: string,
   message: GmailSendRequest,
@@ -377,6 +388,9 @@ export async function sendViaGmailApi(
       "Content-Type": "application/json",
     },
     body: JSON.stringify({ raw }),
+  }).catch(() => {
+    // A timeout or a lost connection: the request may have arrived.
+    throw unconfirmedSend();
   });
   const data = await safeJson(response);
   if (response.ok && typeof data.id === "string" && data.id) {
@@ -385,6 +399,8 @@ export async function sendViaGmailApi(
       threadId: typeof data.threadId === "string" ? data.threadId : null,
     };
   }
+  // Accepted, but the answer could not be read; or a gateway that lost the answer of Gmail.
+  if (response.ok || response.status === 502 || response.status === 504) throw unconfirmedSend(response.status);
   const text = extractErrorText(data);
   if (response.status === 401 || /invalidCredentials|invalid_grant|authError|unauthenticated/i.test(text)) {
     throw new GmailApiError(

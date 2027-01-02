@@ -33,6 +33,7 @@ import {
   refreshGmailAccessToken,
   revokeGmailToken,
   sendViaGmailApi,
+  type GmailSendResult,
 } from "./gmail-oauth";
 import { isWithinScheduleWindow, localDayKey, nextScheduledAt, retryBackoffMs } from "./scheduler";
 
@@ -713,13 +714,20 @@ export async function enqueueMail(
       unsubscribeUrlFor(env, unsubToken),
     );
 
+    // Queueing all rated leads again must not repeat an email that a lead already got, or may have got
+    // ('interrupted'). An edited template makes another email. The token is the only part that always differs.
     const inserted = await env.DB.prepare(
       `INSERT INTO mail_queue (
          user_id, id, lead_id, lead_name, to_email, rating, subject, body, unsubscribe_token,
          status, attempts, max_attempts, scheduled_for, next_attempt_at,
          sent_at, sent_day, last_error, last_error_code, gmail_message_id, gmail_thread_id,
          replied_at, created_at, updated_at
-       ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'pending', 0, 3, ?10, ?10, NULL, NULL, NULL, NULL, NULL, NULL, NULL, ?11, ?11)
+       ) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'pending', 0, 3, ?10, ?10, NULL, NULL, NULL, NULL, NULL, NULL, NULL, ?11, ?11
+       WHERE NOT EXISTS (
+         SELECT 1 FROM mail_queue
+         WHERE user_id = ?1 AND lead_id = ?3 AND to_email = ?5 AND subject = ?7
+           AND replace(body, unsubscribe_token, '') = replace(?8, ?9, '')
+           AND (status IN ('sending', 'sent') OR last_error_code = 'interrupted'))
        ON CONFLICT DO NOTHING
        RETURNING *`,
     )
@@ -739,7 +747,7 @@ export async function enqueueMail(
       .first<QueueRow>();
 
     if (!inserted) {
-      skipped.push({ leadId: lead.id, reason: "Already queued for sending" });
+      skipped.push({ leadId: lead.id, reason: "Already queued or sent" });
       continue;
     }
     queued.push(toQueueItem(inserted));
@@ -1148,8 +1156,9 @@ export async function processMailQueue(
         }
       }
 
+      let sent: GmailSendResult;
       try {
-        const sent = await sendViaGmailApi(accessToken, {
+        sent = await sendViaGmailApi(accessToken, {
           from: conn.gmail_email,
           to: claimed.to_email,
           subject: claimed.subject,
@@ -1157,19 +1166,22 @@ export async function processMailQueue(
           unsubscribeUrl: unsubscribeUrlFor(env, claimed.unsubscribe_token),
           unsubscribeMailto: conn.gmail_email,
         });
-
-        await env.DB.prepare(
-          `UPDATE mail_queue
-           SET status = 'sent', sent_at = ?3, sent_day = ?4, gmail_message_id = ?5, gmail_thread_id = ?6,
-               last_error = NULL, last_error_code = NULL, updated_at = ?3
-           WHERE user_id = ?1 AND id = ?2`,
-        )
-          .bind(sRow.user_id, claimed.id, nowIso, today, sent.id, sent.threadId)
-          .run();
-        sentToday++;
-        summary.sent++;
       } catch (error) {
         if (error instanceof GmailApiError) {
+          if (error.kind === "unconfirmed") {
+            // As for a run that was cut off: only the user can decide to send it again. The rest of the
+            // batch waits for the next run, so that an outage leaves one such email and not all of them.
+            await env.DB.prepare(
+              `UPDATE mail_queue
+               SET status = 'failed', last_error = ?3, last_error_code = 'interrupted', updated_at = ?4
+               WHERE user_id = ?1 AND id = ?2`,
+            )
+              .bind(sRow.user_id, claimed.id, error.message, nowIso)
+              .run();
+            summary.failed++;
+            break;
+          }
+
           if (error.kind === "token_revoked") {
             // Do not burn retry attempts when the token itself is revoked.
             await env.DB.batch([
@@ -1263,7 +1275,23 @@ export async function processMailQueue(
           .run();
         if (status === "retry") summary.retried++;
         else summary.failed++;
+        continue;
       }
+
+      // Not in the try above: the email is out, so a database error here must never lead to a retry of it.
+      const markSent = env.DB.prepare(
+        `UPDATE mail_queue
+         SET status = 'sent', sent_at = ?3, sent_day = ?4, gmail_message_id = ?5, gmail_thread_id = ?6,
+             last_error = NULL, last_error_code = NULL, updated_at = ?3
+         WHERE user_id = ?1 AND id = ?2`,
+      ).bind(sRow.user_id, claimed.id, nowIso, today, sent.id, sent.threadId);
+      await markSent.run().catch(async (error: unknown) => {
+        console.error(`Email ${claimed.id} was sent as ${sent.id}, but not saved as sent. Trying once more.`, error);
+        // If this fails too, the run ends and the email stays in 'sending' until it is given up as interrupted.
+        await markSent.run();
+      });
+      sentToday++;
+      summary.sent++;
     }
   }
 

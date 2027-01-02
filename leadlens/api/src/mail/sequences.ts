@@ -4,7 +4,7 @@ import { findProfile } from "../ai/company-profile";
 import { HttpError } from "../http";
 import type { Env } from "../router";
 import { readVoiceNotes } from "../routes/leads";
-import { MailError, mailProvider } from "./provider";
+import { MailError, mailProvider, type MailSendResult } from "./provider";
 import { buildFollowUpDrafts } from "./templates";
 
 interface SequenceRow {
@@ -257,34 +257,15 @@ export async function sendSequenceStep(
     throw new HttpError(409, "sequence_stopped", "This follow-up was stopped.");
   }
 
+  let sent: MailSendResult;
   try {
-    const sent = await provider.send({
+    sent = await provider.send({
       from: env.MAIL_FROM_EMAIL || "noreply@leadlens.example",
       to: seq.lead_email.trim(),
       replyTo: user.email,
       subject: claimed.subject,
       text: claimed.body,
     });
-    const nowIso = new Date().toISOString();
-    await env.DB.batch([
-      env.DB.prepare(
-        `UPDATE followup_steps
-         SET status = 'sent', sent_at = ?4, provider_message_id = ?5
-         WHERE user_id = ?1 AND sequence_id = ?2 AND day = ?3`,
-      ).bind(user.id, sequenceId, day, nowIso, sent.id),
-      env.DB.prepare(
-        `UPDATE followup_sequences
-         SET updated_at = ?3,
-             status = CASE
-               WHEN status = 'active' AND NOT EXISTS (
-                 SELECT 1 FROM followup_steps
-                 WHERE user_id = ?1 AND sequence_id = ?2 AND status IN ('draft', 'sending', 'failed')
-               ) THEN 'completed'
-               ELSE status
-             END
-         WHERE user_id = ?1 AND id = ?2`,
-      ).bind(user.id, sequenceId, nowIso),
-    ]);
   } catch (error) {
     // Only flip back to 'failed' if still in 'sending'; never overwrite a 'stopped' state.
     await env.DB.prepare(
@@ -307,6 +288,37 @@ export async function sendSequenceStep(
     }
     throw error;
   }
+
+  // Not in the try above: the email is out, so a database error here must not make the step sendable again.
+  const nowIso = new Date().toISOString();
+  const markSent = () =>
+    env.DB.batch([
+      env.DB.prepare(
+        `UPDATE followup_steps
+         SET status = 'sent', sent_at = ?4, provider_message_id = ?5
+         WHERE user_id = ?1 AND sequence_id = ?2 AND day = ?3`,
+      ).bind(user.id, sequenceId, day, nowIso, sent.id),
+      env.DB.prepare(
+        `UPDATE followup_sequences
+         SET updated_at = ?3,
+             status = CASE
+               WHEN status = 'active' AND NOT EXISTS (
+                 SELECT 1 FROM followup_steps
+                 WHERE user_id = ?1 AND sequence_id = ?2 AND status IN ('draft', 'sending', 'failed')
+               ) THEN 'completed'
+               ELSE status
+             END
+         WHERE user_id = ?1 AND id = ?2`,
+      ).bind(user.id, sequenceId, nowIso),
+    ]);
+  await markSent().catch(async (error: unknown) => {
+    console.error(
+      `Step ${day} of sequence ${sequenceId} was sent as ${sent.id}, but not saved as sent. Trying once more.`,
+      error,
+    );
+    // If this fails too, the step stays in 'sending', which refuses to send it again.
+    await markSent();
+  });
 
   return (await findSequence(env.DB, user.id, sequenceId))!;
 }

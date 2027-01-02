@@ -163,6 +163,38 @@ describe("follow-up sequences and mail service", () => {
     expect(mock.sent).toHaveLength(1);
   });
 
+  it.each([
+    // The database is back at once, so the step is saved as sent.
+    { failure: "one failed write", isOutage: false, first: 200, again: "already_sent" },
+    // It stays down: nobody can tell that the step was sent, so it must not become sendable again.
+    { failure: "an outage", isOutage: true, first: 503, again: "send_in_progress" },
+  ])("never sends a step again when $failure follows the send", async ({ isOutage, first, again }) => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const mock = new MockMailProvider();
+    const send = mock.send.bind(mock);
+    const api = createApi();
+    mock.send = async (message) => {
+      const result = await send(message);
+      const lost = new Error("D1_ERROR: Network connection lost.");
+      if (isOutage) api.db.outage = lost;
+      else api.db.before("UPDATE followup_steps", () => { throw lost; });
+      return result;
+    };
+    setMailProviderFactory(() => mock);
+    const user = await api.signIn("uma");
+    api.db.sqlite.exec("UPDATE users SET plan = 'pro'");
+    const leadId = idOf(18);
+    await user.send("POST", "/leads", leadInput(leadId));
+    const seq = (await user.send("POST", `/leads/${leadId}/sequence`)).body.sequence;
+
+    expect((await user.send("POST", `/sequences/${seq.id}/steps/0/send`)).status).toBe(first);
+    api.db.outage = null;
+    const retried = await user.send("POST", `/sequences/${seq.id}/steps/0/send`);
+    expect(retried).toMatchObject({ status: 409, body: { error: { code: again } } });
+    expect(mock.sent).toHaveLength(1);
+    consoleError.mockRestore();
+  });
+
   it("isolates sequences across users and handles D1 errors", async () => {
     const api = createApi();
     const alice = await api.signIn("alice");
