@@ -84,6 +84,71 @@ describe("leads", () => {
     expect(replies.map((reply) => reply.status).sort()).toEqual([200, 422]);
   });
 
+  describe("with an edit of an older copy", () => {
+    const refusal = { status: 422, body: { error: { code: "contact_required" } } };
+    const edit = (changes: Record<string, unknown>, updatedAt: string, version = 1) =>
+      asha("PATCH", `/leads/${LEAD}`, { ...changes, version, updatedAt });
+
+    beforeEach(async () => {
+      await asha("POST", "/leads", leadInput(LEAD, { name: "Asha", phone: "123", email: "", company: "" }));
+    });
+
+    it.each([
+      ["earlier", at(1)],
+      ["later", at(3)],
+      ["from a clock that is ahead", "2099-01-01T00:00:00.000Z"],
+    ])("refuses to clear the last contact detail if the edit is %s", async (_case, time) => {
+      const first = await edit({ phone: "" }, at(2));
+      expect(first.status).toBe(200);
+      expect(await edit({ name: " " }, time)).toMatchObject(refusal);
+      expect((await asha("GET", `/leads/${LEAD}`)).body).toEqual(first.body);
+    });
+
+    it.each([
+      ["earlier", at(1)],
+      ["later", at(3)],
+    ])("refuses it if the other edit lands between its read and its write, and it is %s", async (_case, time) => {
+      api.db.before("UPDATE", () =>
+        api.db.sqlite.exec(`UPDATE leads SET phone = '', version = 2, updated_at = '${at(2)}'`),
+      );
+      expect(await edit({ name: "" }, time)).toMatchObject(refusal);
+      expect((await asha("GET", `/leads/${LEAD}`)).body).toMatchObject({ name: "Asha", phone: "", version: 2 });
+    });
+
+    it("is a conflict if a contact detail stays", async () => {
+      const first = await edit({ notes: "met" }, at(2));
+      expect(await edit({ name: "" }, at(1))).toMatchObject({ status: 409, body: { current: first.body } });
+    });
+
+    it("is a conflict, whatever else is wrong with it", async () => {
+      const first = await edit({ notes: "met" }, at(2));
+      for (const changes of [{ scoreWhy: "Good fit" }, { eventId: EVENT }]) {
+        expect(await edit(changes, at(1))).toMatchObject({ status: 409, body: { current: first.body } });
+        expect((await edit(changes, at(1), 2)).status).toBe(422);
+      }
+    });
+
+    it("accepts a repeated edit that cleared a detail", async () => {
+      const first = await edit({ name: "" }, at(2));
+      expect(await edit({ name: "" }, at(2))).toMatchObject({ status: 200, body: first.body });
+    });
+
+    it("says that the lead is deleted rather than what is wrong with the edit", async () => {
+      await asha("DELETE", `/leads/${LEAD}?version=1`);
+      expect(await edit({ name: "", phone: "" }, at(1))).toMatchObject({ status: 410, body: { current: { id: LEAD } } });
+    });
+
+    it("tells another user nothing", async () => {
+      await edit({ phone: "" }, at(2));
+      for (const version of [1, 2]) {
+        const body = { name: "", phone: "", version, updatedAt: at(1) };
+        const reply = await ravi("PATCH", `/leads/${LEAD}`, body);
+        expect(reply.status).toBe(404);
+        expect(reply.body).toEqual((await ravi("PATCH", `/leads/${idOf(404)}`, body)).body);
+      }
+    });
+  });
+
   it("needs the version and time of an edit, and the version of a deletion", async () => {
     await asha("POST", "/leads", leadInput(LEAD));
     expect((await asha("PATCH", `/leads/${LEAD}`, { name: "X", updatedAt: at(1) })).status).toBe(400);

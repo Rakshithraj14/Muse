@@ -30,6 +30,11 @@ export interface SyncTable<Item> {
   /** Throws an HttpError if a record may not be saved like this. */
   check?: (fields: Fields) => void;
   /**
+   * The part of `check` that also refuses an edit that loses to a newer copy, so that the answer
+   * does not depend on which of two edits arrives first. Everything else is a conflict then.
+   */
+  checkBeforeConflict?: (fields: Fields) => void;
+  /**
    * Runs in the same transaction as a deletion, just before it. Must change nothing unless
    * the record still has this version and is not deleted.
    */
@@ -151,9 +156,10 @@ export class SyncStore<Item> {
       if (keys.length === 0 || (this.#matches(saved, changes) && !(wins && isLater))) {
         return this.table.toItem(saved);
       }
+      const next = { ...this.#fields(saved), ...changes };
+      this.table.checkBeforeConflict?.(next);
       if (!wins) throw this.#conflict(saved);
 
-      const next = { ...this.#fields(saved), ...changes };
       this.table.check?.(next);
       const row = await this.db
         .prepare(

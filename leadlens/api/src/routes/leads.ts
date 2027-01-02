@@ -67,6 +67,12 @@ export function readVoiceNotes(raw: string | null | undefined, leadId: string): 
   return notes;
 }
 
+function requireContact(fields: Record<string, unknown>): void {
+  if (!CONTACT_FIELDS.some((field) => fields[field])) {
+    throw new HttpError(422, "contact_required", "A lead needs at least one contact detail.");
+  }
+}
+
 export const leads: SyncTable<SyncedLead> = {
   name: "leads",
   // A device sends its whole list, which may lack a note that another device just added. The API
@@ -102,10 +108,9 @@ export const leads: SyncTable<SyncedLead> = {
     archivedAt: "archived_at",
   },
   defaults: { isFavorite: false },
+  checkBeforeConflict: requireContact,
   check: (fields) => {
-    if (!CONTACT_FIELDS.some((field) => fields[field])) {
-      throw new HttpError(422, "contact_required", "A lead needs at least one contact detail.");
-    }
+    requireContact(fields);
     const presentScoreFields = SCORE_FIELDS.filter((field) => fields[field] !== null && fields[field] !== undefined);
     if (presentScoreFields.length > 0 && presentScoreFields.length < SCORE_FIELDS.length) {
       throw new HttpError(422, "score_incomplete", "Lead score requires rating, points, reason, and pitch together.");
