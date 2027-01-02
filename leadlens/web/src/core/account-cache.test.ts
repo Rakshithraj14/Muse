@@ -1,5 +1,6 @@
 import type {
   AnalyticsSummary,
+  BillingHistory,
   Card,
   CompanyProfile,
   PlanInfo,
@@ -111,6 +112,7 @@ describe("AccountCache", () => {
     const cache = new AccountCache();
     const key = accountCacheKey("u1", "t1");
     expect(cache.get(key, "subscription")).toBeUndefined();
+    expect(cache.get(key, "billingHistory")).toBeUndefined();
     expect(cache.get(key, "companyProfile")).toBeUndefined();
     expect(cache.get(key, "quota")).toBeUndefined();
     expect(cache.get(key, "card")).toBeUndefined();
@@ -135,13 +137,18 @@ describe("AccountCache", () => {
     const keyB = accountCacheKey("u2", "t1");
 
     cache.set(keyA, "subscription", proSub);
+    const history: BillingHistory = { orders: [] };
+    cache.set(keyA, "billingHistory", history);
     cache.set(keyA, "card", card);
     cache.set(keyA, "companyProfile", profile);
     cache.set(keyA, "quota", quota);
     cache.set(keyA, "analytics", analytics);
 
     expect(cache.get(keyA, "subscription")).toEqual(proSub);
+    expect(cache.get(keyA, "billingHistory")).toEqual(history);
     expect(cache.get(keyARenewed, "subscription")).toBeUndefined();
+    expect(cache.get(keyARenewed, "billingHistory")).toBeUndefined();
+    expect(cache.get(keyB, "billingHistory")).toBeUndefined();
     expect(cache.get(keyB, "card")).toBeUndefined();
     expect(cache.get(keyB, "analytics")).toBeUndefined();
   });

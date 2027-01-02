@@ -191,4 +191,24 @@ describe("ApiClient", () => {
     const bad = clientFor(() => answer({ id, score: { points: 999 }, profileHash: "abc", quota }));
     await expect(bad.client.scoreLead("t", id, contact)).rejects.toBeInstanceOf(NetworkError);
   });
+
+  it("fetches GET /billing/history and rejects malformed or unauthorized answers", async () => {
+    const history = { orders: [] };
+    const ok = clientFor(() => answer(history));
+    expect(await ok.client.getBillingHistory("secret")).toEqual(history);
+    expect(ok.fetcher.mock.calls[0]?.[0]).toBe("https://api.example.com/billing/history");
+    expect(ok.fetcher.mock.calls[0]?.[1]).toMatchObject({
+      method: "GET",
+      headers: { Authorization: "Bearer secret" },
+    });
+
+    const bad = clientFor(() => answer({ hello: "world" }));
+    await expect(bad.client.getBillingHistory("secret")).rejects.toBeInstanceOf(NetworkError);
+
+    const unauthorized = clientFor(() => answer({ error: { code: "unauthorized", message: "Sign in." } }, 401));
+    await expect(unauthorized.client.getBillingHistory("secret")).rejects.toMatchObject({
+      status: 401,
+      code: "unauthorized",
+    });
+  });
 });

@@ -1,4 +1,12 @@
-import type { PaidPlan, PlanInfo, SubscriptionInfo } from "@leadlens/shared";
+import type {
+  BillingExtraPayment,
+  BillingHistory,
+  BillingOrder,
+  BillingRefund,
+  PaidPlan,
+  PlanInfo,
+  SubscriptionInfo,
+} from "@leadlens/shared";
 import { useEffect, useRef, useState } from "react";
 import {
   accountCacheKey,
@@ -10,6 +18,18 @@ import {
   invalidateAccountCache,
   setAccountCache,
 } from "../core/account-cache";
+import {
+  describeExtraPaymentState,
+  describeOrderState,
+  describeRefund,
+  formatBillingAmount,
+  formatBillingDate,
+  formatBillingPlanName,
+  orderDateInfo,
+  splitBillingOrders,
+  type BillingHistoryLoadPhase,
+  type BillingTone,
+} from "../core/billing-history";
 import { resolvePlansViewState, waitForPlan, type SubscriptionLoadPhase } from "../core/live-plan";
 import { FREE_SCANS } from "../core/plan-store";
 import { formatPaise, openRazorpayCheckout, paymentsEnabled } from "../core/razorpay-checkout";
@@ -67,6 +87,15 @@ export function PlansPanel() {
     return getCachedAccount(cacheKey, "subscription") !== undefined ? "ready" : "loading";
   });
   const [subAttempt, setSubAttempt] = useState(0);
+  const [billingHistory, setBillingHistory] = useState<BillingHistory | null>(
+    () => getCachedAccount(cacheKey, "billingHistory") ?? null,
+  );
+  const [historyPhase, setHistoryPhase] = useState<BillingHistoryLoadPhase>(() => {
+    if (!user || !sync) return "idle";
+    if (!token) return "error";
+    return getCachedAccount(cacheKey, "billingHistory") !== undefined ? "ready" : "loading";
+  });
+  const [historyAttempt, setHistoryAttempt] = useState(0);
   const [busyPlan, setBusyPlan] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -146,6 +175,54 @@ export function PlansPanel() {
     if (subscription) void planStore.refresh();
   }, [subscription?.plan, subscription?.status]);
 
+  useEffect(() => {
+    if (!sync || !user) {
+      setBillingHistory(null);
+      setHistoryPhase("idle");
+      return;
+    }
+    if (!token) {
+      setBillingHistory(null);
+      setHistoryPhase("error");
+      return;
+    }
+    let active = true;
+    const cachedHistory = getCachedAccount(cacheKey, "billingHistory");
+    if (cachedHistory !== undefined) {
+      setBillingHistory(cachedHistory);
+      setHistoryPhase("ready");
+    } else {
+      setBillingHistory(null);
+      setHistoryPhase("loading");
+    }
+    const historySeq = beginAccountRead();
+    sync
+      .getApi()
+      .getBillingHistory(token)
+      .then((loaded) => {
+        const committed = commitAccountRead(cacheKey, "billingHistory", loaded, historySeq);
+        if (!active || !committed) return;
+        setBillingHistory(loaded);
+        setHistoryPhase("ready");
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        if (err instanceof ApiError && err.status === 401) {
+          invalidateAccountCache(cacheKey, "billingHistory");
+          setBillingHistory(null);
+          setHistoryPhase("error");
+          return;
+        }
+        if (getCachedAccount(cacheKey, "billingHistory") === undefined) {
+          setBillingHistory(null);
+          setHistoryPhase("error");
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [user?.id, token, cacheKey, historyAttempt]);
+
   const planState = resolvePlansViewState({
     signedIn: Boolean(user && sync),
     subscriptionPlan: subscription?.plan ?? null,
@@ -175,6 +252,7 @@ export function PlansPanel() {
           if (sync?.getToken() === currentToken) {
             invalidateAccountCache(currentKey, "subscription");
             invalidateAccountCache(currentKey, "quota");
+            invalidateAccountCache(currentKey, "billingHistory");
           }
           if (mountedRef.current) {
             setMessage("Payment received. Your plan activates as soon as Razorpay confirms it.");
@@ -196,7 +274,10 @@ export function PlansPanel() {
             if (!isActive) return;
             // Also when the user has gone on to another page.
             void planStore.refresh();
-            if (mountedRef.current) setMessage(`Payment received. ${plan.name} is active.`);
+            if (mountedRef.current) {
+              setMessage(`Payment received. ${plan.name} is active.`);
+              setHistoryAttempt((n) => n + 1);
+            }
           });
         },
         onDismiss: () => {
@@ -437,6 +518,231 @@ export function PlansPanel() {
           );
         })}
       </div>
+
+      {Boolean(user && sync) && (
+        <BillingHistorySection
+          history={billingHistory}
+          phase={historyPhase}
+          onRetry={() => setHistoryAttempt((n) => n + 1)}
+        />
+      )}
     </div>
+  );
+}
+
+const CHIP_TONE_CLASS: Record<BillingTone, string> = {
+  success: "border-success/35 bg-success/10 text-success",
+  warning: "border-warning/45 bg-warning/12 text-warning",
+  danger: "border-danger/35 bg-danger/10 text-danger",
+  muted: "border-hairline bg-panel-subtle text-muted",
+};
+
+const EXTRA_TONE_CLASS: Record<BillingTone, string> = {
+  success: "border-success/35 bg-success/10",
+  warning: "border-warning/35 bg-warning/8",
+  danger: "border-danger/35 bg-danger/10",
+  muted: "border-hairline bg-panel-subtle",
+};
+
+/** Payment history for the signed-in account, including refunds and duplicate charges. */
+export function BillingHistorySection({
+  history,
+  phase,
+  onRetry,
+}: {
+  history: BillingHistory | null;
+  phase: BillingHistoryLoadPhase;
+  onRetry: () => void;
+}) {
+  const { charges, incomplete } = splitBillingOrders(history?.orders ?? []);
+
+  return (
+    <section aria-labelledby="billing-history-heading" className="panel space-y-4">
+      <div className="space-y-1">
+        <h2 id="billing-history-heading" className="text-[1.25rem]">
+          Billing history
+        </h2>
+        <p className="text-[0.875rem] font-medium text-muted">
+          Past plan payments, refunds and duplicate charges.
+        </p>
+      </div>
+
+      {phase === "loading" && (
+        <div role="status" aria-busy="true" aria-label="Loading billing history" className="space-y-3">
+          {[0, 1].map((row) => (
+            <div key={row} className="space-y-2 rounded-[18px] border border-hairline bg-panel-subtle/60 p-4">
+              <div className="flex items-center justify-between gap-3">
+                <div className="h-4 w-28 animate-pulse rounded-xl bg-pill" />
+                <div className="h-5 w-16 animate-pulse rounded-xl bg-pill" />
+              </div>
+              <div className="h-3.5 w-48 animate-pulse rounded-xl bg-pill" />
+            </div>
+          ))}
+        </div>
+      )}
+
+      {phase === "error" && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-[18px] border border-danger/35 bg-danger/10 px-4 py-3"
+        >
+          <p className="text-sm font-semibold text-danger">
+            Could not load billing history.
+          </p>
+          <button
+            type="button"
+            className="btn min-h-11 px-4 text-xs"
+            onClick={onRetry}
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {phase === "ready" && (
+        <>
+          {charges.length === 0 ? (
+            <p className="text-[0.875rem] font-medium text-muted">
+              No payments yet.
+            </p>
+          ) : (
+            <ul aria-label="Completed charges" className="divide-y divide-hairline">
+              {charges.map((order) => (
+                <BillingOrderRow key={order.orderId} order={order} />
+              ))}
+            </ul>
+          )}
+
+          {incomplete.length > 0 && (
+            <details className="group border-t border-hairline pt-3">
+              <summary className="-mx-2 flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 rounded-full px-2 text-[0.875rem] font-semibold text-muted transition-colors hover:bg-pill/60 hover:text-text [&::-webkit-details-marker]:hidden">
+                <span>
+                  {incomplete.length === 1
+                    ? "1 incomplete checkout (not charged)"
+                    : `${incomplete.length} incomplete checkouts (not charged)`}
+                </span>
+                <Icon
+                  name="chevronDown"
+                  className="size-4 text-muted transition-transform duration-150 group-open:rotate-180"
+                  strokeWidth={2}
+                />
+              </summary>
+              <ul aria-label="Incomplete checkouts" className="mt-2 divide-y divide-hairline">
+                {incomplete.map((order) => (
+                  <BillingOrderRow key={order.orderId} order={order} />
+                ))}
+              </ul>
+            </details>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+function BillingOrderRow({ order }: { order: BillingOrder }) {
+  const state = describeOrderState(order, dateFormat);
+  const dateInfo = orderDateInfo(order, dateFormat);
+  const amount = formatBillingAmount(order.amountPaise, order.currency);
+
+  return (
+    <li className="space-y-2.5 py-3.5 first:pt-1 last:pb-1">
+      <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+        <div className="min-w-0 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className={`font-bold ${state.isDeemphasized ? "text-[0.9375rem] text-muted" : "text-base text-text"}`}>
+              {formatBillingPlanName(order.plan)}
+            </p>
+            <span className={`chip ${CHIP_TONE_CLASS[state.tone]}`}>{state.badge}</span>
+          </div>
+          {dateInfo.date && (
+            <p className="text-[0.8125rem] text-muted">
+              {dateInfo.label}{" "}
+              <time dateTime={dateInfo.iso}>{dateInfo.date}</time>
+            </p>
+          )}
+        </div>
+        <p
+          className={`whitespace-nowrap tabular-nums ${
+            state.isDeemphasized
+              ? "text-[0.9375rem] font-semibold text-muted"
+              : "font-heading text-[1.125rem] font-extrabold text-text"
+          }`}
+        >
+          {amount}
+        </p>
+      </div>
+
+      <p className={`text-[0.875rem] ${state.isDeemphasized ? "text-muted" : "text-body"}`}>
+        {state.text}
+      </p>
+
+      {order.refunds.length > 0 && (
+        <RefundsList refunds={order.refunds} paymentCurrency={order.currency} />
+      )}
+
+      {order.extraPayments.length > 0 && (
+        <ul aria-label="Duplicate charges" className="space-y-2 pt-0.5">
+          {order.extraPayments.map((extra) => (
+            <ExtraPaymentRow key={extra.paymentId} extra={extra} />
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+function ExtraPaymentRow({ extra }: { extra: BillingExtraPayment }) {
+  const info = describeExtraPaymentState(extra);
+  const chargedDate = formatBillingDate(extra.createdAt, dateFormat);
+
+  return (
+    <li className={`space-y-2 rounded-[18px] border p-3 ${EXTRA_TONE_CLASS[info.tone]}`}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className={`chip ${CHIP_TONE_CLASS[info.tone]}`}>{info.badge}</span>
+        {chargedDate && (
+          <time dateTime={extra.createdAt} className="text-[0.75rem] text-muted">
+            {chargedDate}
+          </time>
+        )}
+      </div>
+      <p className="text-[0.875rem] font-medium text-text">{info.text}</p>
+      {extra.refunds.length > 0 && (
+        <RefundsList refunds={extra.refunds} paymentCurrency={extra.currency} />
+      )}
+    </li>
+  );
+}
+
+function RefundsList({
+  refunds,
+  paymentCurrency,
+}: {
+  refunds: BillingRefund[];
+  paymentCurrency: string;
+}) {
+  return (
+    <ul aria-label="Refunds" className="space-y-1 border-l-2 border-hairline pl-3 text-[0.8125rem] text-muted">
+      {refunds.map((refund) => {
+        const line = describeRefund(refund, paymentCurrency, dateFormat);
+        return (
+          <li key={line.id} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+            <span>
+              Refund
+              {line.date ? (
+                <>
+                  {" "}
+                  on <time dateTime={line.iso}>{line.date}</time>
+                </>
+              ) : null}
+              {line.otherCurrencyNote ? ` (${line.otherCurrencyNote})` : null}
+            </span>
+            <span className="font-semibold whitespace-nowrap text-body tabular-nums">
+              {line.amount}
+            </span>
+          </li>
+        );
+      })}
+    </ul>
   );
 }

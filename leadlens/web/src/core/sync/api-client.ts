@@ -4,6 +4,7 @@ import type {
   AiScan,
   AiScoreLead,
   AnalyticsSummary,
+  BillingHistory,
   Card,
   Checkout,
   CompanyProfile,
@@ -149,6 +150,12 @@ export class ApiClient {
 
   async getSubscription(token: string): Promise<SubscriptionInfo> {
     return (await this.#send("GET", "/subscription", { token })) as SubscriptionInfo;
+  }
+
+  async getBillingHistory(token: string): Promise<BillingHistory> {
+    const data = (await this.#send("GET", "/billing/history", { token })) as BillingHistory | null;
+    if (!Array.isArray(data?.orders)) throw new NetworkError("Not a billing history.");
+    return data;
   }
 
   async startCheckout(token: string, plan: PaidPlan): Promise<Checkout> {

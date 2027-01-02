@@ -1,5 +1,6 @@
 import type {
   AnalyticsSummary,
+  BillingHistory,
   Card,
   CompanyProfile,
   PlanInfo,
@@ -10,6 +11,7 @@ import type {
 export interface AccountResources {
   /** Only populated from live /subscription or subscription mutation API responses. */
   subscription: SubscriptionInfo;
+  billingHistory: BillingHistory;
   companyProfile: CompanyProfile | null;
   quota: ScanQuota;
   card: Card | null;
