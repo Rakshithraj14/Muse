@@ -156,12 +156,13 @@ function SignedIn({ status }: { status: SyncStatus }) {
         <div className="space-y-1 rounded-[18px] border border-warning/40 bg-warning/8 px-4 py-3 text-[0.875rem]">
           <p className="font-bold text-text">Saved on this device only</p>
           <p className="text-body">
-            The account does not accept these as they are. Usually a field is too long. Edit them to try again.
+            The account does not accept these as they are. Edit them to try again.
           </p>
-          <ul className="font-semibold text-text">
+          <ul className="space-y-1">
             {rejected.map((item) => (
-              <li key={item.id} className="truncate">
-                {nameOf(item)}
+              <li key={item.id}>
+                <span className="font-semibold text-text">{nameOf(item)}</span>
+                {item.message && <span className="text-body">: {item.message}</span>}
               </li>
             ))}
           </ul>
