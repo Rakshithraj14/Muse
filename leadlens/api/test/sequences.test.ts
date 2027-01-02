@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MailError, MockMailProvider, setMailProviderFactory } from "../src/mail/provider";
 import { createApi, eventInput, idOf, leadInput } from "./helpers";
 
@@ -193,6 +193,130 @@ describe("follow-up sequences and mail service", () => {
     expect(retried).toMatchObject({ status: 409, body: { error: { code: again } } });
     expect(mock.sent).toHaveLength(1);
     consoleError.mockRestore();
+  });
+
+  describe("a step whose send was cut off", () => {
+    const HOUR = 60 * 60 * 1000;
+    const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+    let mock: MockMailProvider;
+    let api: ReturnType<typeof createApi>;
+    let user: Awaited<ReturnType<typeof api.signIn>>;
+    let id: string;
+
+    beforeEach(async () => {
+      mock = new MockMailProvider();
+      setMailProviderFactory(() => mock);
+      api = createApi();
+      user = await api.signIn("vera");
+      api.db.sqlite.exec("UPDATE users SET plan = 'pro'");
+      await user.send("POST", "/leads", leadInput(idOf(19)));
+      id = (await user.send("POST", `/leads/${idOf(19)}/sequence`)).body.sequence.id;
+
+      // The mail goes out, and the database is gone before that can be saved.
+      const send = mock.send.bind(mock);
+      mock.send = async (message) => {
+        const result = await send(message);
+        api.db.outage = new Error("D1_ERROR: Network connection lost.");
+        return result;
+      };
+      const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+      expect((await sendStep()).status).toBe(503);
+      consoleError.mockRestore();
+      api.db.outage = null;
+      mock.send = send;
+    });
+
+    const sendStep = (day = 0) => user.send("POST", `/sequences/${id}/steps/${day}/send`);
+    const steps = async () => (await user.send("GET", "/sequences")).body.sequences[0].steps;
+    const age = (ms: number) => {
+      api.db.sqlite.prepare("UPDATE followup_steps SET sent_at = ? WHERE status = 'sending'").run(ago(ms));
+    };
+
+    it("stays locked while it may still be going out", async () => {
+      age(HOUR - 60_000);
+      expect((await steps())[0].status).toBe("sending");
+      expect(await sendStep()).toMatchObject({ status: 409, body: { error: { code: "send_in_progress" } } });
+    });
+
+    it("is listed as failed after an hour, with the time it may have been sent, and only the user sends it again", async () => {
+      age(HOUR);
+      const [step, next] = await steps();
+      expect(step).toMatchObject({ status: "failed", sentAt: expect.any(String), providerMessageId: null });
+      expect(next).toMatchObject({ status: "draft", sentAt: null });
+      expect(mock.sent).toHaveLength(1);
+      expect((await sendStep()).body.sequence.steps[0]).toMatchObject({ status: "sent", providerMessageId: "mock-mail-2" });
+      expect(mock.sent).toHaveLength(2);
+    });
+
+    it("refuses every send after an hour with a warning, until the sequence is loaded again", async () => {
+      age(2 * HOUR);
+      const replies = await Promise.all([sendStep(), sendStep()]);
+      expect(replies.map(({ body }) => body.error?.code)).toEqual(["send_interrupted", "send_interrupted"]);
+      expect(await sendStep()).toMatchObject({ status: 409, body: { error: { code: "send_interrupted" } } });
+      expect(mock.sent).toHaveLength(1);
+
+      expect((await steps())[0].status).toBe("failed");
+      const again = await Promise.all([sendStep(), sendStep()]);
+      expect(again.map(({ status }) => status).sort()).toEqual([200, 409]);
+      expect(mock.sent).toHaveLength(2);
+    });
+
+    it("keeps the time it may have been sent when sending it again is refused", async () => {
+      age(HOUR);
+      const { sentAt } = (await steps())[0];
+      mock.failure = new MailError("unavailable", "Down");
+      expect((await sendStep()).status).toBe(503);
+      expect((await steps())[0]).toMatchObject({ status: "failed", sentAt });
+    });
+
+    it("does not hold back the other steps", async () => {
+      age(2 * HOUR);
+      expect((await sendStep(3)).status).toBe(200);
+      expect((await steps()).map((s: any) => s.status)).toEqual(["failed", "sent", "draft"]);
+    });
+
+    it("recovers one from before the time of sending was saved", async () => {
+      api.db.sqlite.prepare("UPDATE followup_steps SET sent_at = NULL").run();
+      expect((await steps())[0].status).toBe("sending");
+      api.db.sqlite.prepare("UPDATE followup_sequences SET updated_at = ?").run(ago(HOUR));
+      expect((await steps())[0]).toMatchObject({ status: "failed" });
+    });
+
+    it("ends as stopped when its sequence was stopped, and cannot be sent", async () => {
+      age(2 * HOUR);
+      await user.send("POST", `/sequences/${id}/reply`);
+      expect((await steps()).map((s: any) => s.status)).toEqual(["stopped", "stopped", "stopped"]);
+      expect((await sendStep()).status).toBe(409);
+      expect(mock.sent).toHaveLength(1);
+    });
+
+    it("is not touched by another user, nor while the database is down", async () => {
+      age(2 * HOUR);
+      const other = await api.signIn("wim");
+      expect((await other.send("GET", "/sequences")).body.sequences).toEqual([]);
+      const stored = () => api.db.sqlite.prepare("SELECT status FROM followup_steps WHERE day = 0").get();
+      expect(stored()).toEqual({ status: "sending" });
+      const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+      api.db.outage = new Error("D1_ERROR: Network connection lost.");
+      expect((await sendStep()).status).toBe(503);
+      api.db.outage = null;
+      consoleError.mockRestore();
+      expect((await steps())[0].status).toBe("failed");
+    });
+  });
+
+  it("does not claim a time of sending for a step that the provider refused", async () => {
+    const mock = new MockMailProvider();
+    mock.failure = new MailError("rejected", "No such mailbox");
+    setMailProviderFactory(() => mock);
+    const api = createApi();
+    const user = await api.signIn("xena");
+    api.db.sqlite.exec("UPDATE users SET plan = 'pro'");
+    await user.send("POST", "/leads", leadInput(idOf(20)));
+    const { id } = (await user.send("POST", `/leads/${idOf(20)}/sequence`)).body.sequence;
+    expect((await user.send("POST", `/sequences/${id}/steps/0/send`)).status).toBe(422);
+    const [step] = (await user.send("GET", "/sequences")).body.sequences[0].steps;
+    expect(step).toMatchObject({ status: "failed", sentAt: null });
   });
 
   it("isolates sequences across users and handles D1 errors", async () => {

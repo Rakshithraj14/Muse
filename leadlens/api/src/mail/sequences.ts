@@ -5,6 +5,7 @@ import { HttpError } from "../http";
 import type { Env } from "../router";
 import { readVoiceNotes } from "../routes/leads";
 import { MailError, mailProvider, type MailSendResult } from "./provider";
+import { INTERRUPTED_AFTER_MS } from "./queue";
 import { buildFollowUpDrafts } from "./templates";
 
 interface SequenceRow {
@@ -25,6 +26,7 @@ interface StepRow {
   body: string;
   status: FollowUpStep["status"];
   scheduled_for: string;
+  /** Set when sending starts. Without 'sent', the email may have gone out then, but nobody can tell. */
   sent_at: string | null;
   provider_message_id: string | null;
 }
@@ -53,11 +55,40 @@ function toSequence(row: SequenceRow, steps: StepRow[]): FollowUpSequence {
   };
 }
 
+/** A step that is being sent since this time or longer was cut off. */
+function interruptedBefore(): string {
+  return new Date(Date.now() - INTERRUPTED_AFTER_MS).toISOString();
+}
+
+/**
+ * Gives up steps whose send was cut off, which would stay in 'sending' forever. They may have been sent, so
+ * only the user can decide to send them again. Steps from before `sent_at` was set at the start of a send
+ * go by the last change of their sequence.
+ */
+async function failInterruptedSteps(db: D1Database, userId: string): Promise<void> {
+  await db
+    .prepare(
+      `UPDATE followup_steps
+       SET status = CASE
+             WHEN EXISTS (SELECT 1 FROM followup_sequences q
+                          WHERE q.user_id = ?1 AND q.id = followup_steps.sequence_id AND q.status = 'active')
+             THEN 'failed' ELSE 'stopped' END,
+           sent_at = COALESCE(sent_at, (SELECT q.updated_at FROM followup_sequences q
+                                        WHERE q.user_id = ?1 AND q.id = followup_steps.sequence_id))
+       WHERE user_id = ?1 AND status = 'sending'
+         AND COALESCE(sent_at, (SELECT q.updated_at FROM followup_sequences q
+                                WHERE q.user_id = ?1 AND q.id = followup_steps.sequence_id)) <= ?2`,
+    )
+    .bind(userId, interruptedBefore())
+    .run();
+}
+
 export async function listSequences(
   db: D1Database,
   userId: string,
   leadId: string | null,
 ): Promise<FollowUpSequence[]> {
+  await failInterruptedSteps(db, userId);
   const query = leadId
     ? db
         .prepare("SELECT * FROM followup_sequences WHERE user_id = ?1 AND lead_id = ?2 ORDER BY created_at DESC")
@@ -214,13 +245,20 @@ export async function sendSequenceStep(
   }
 
   const seq = await env.DB.prepare(
-    `SELECT q.id, q.status, l.email AS lead_email, l.deleted_at AS lead_deleted_at
+    `SELECT q.id, q.status, l.email AS lead_email, l.deleted_at AS lead_deleted_at, s.sent_at AS maybe_sent_at
      FROM followup_sequences q
      JOIN leads l ON l.user_id = q.user_id AND l.id = q.lead_id
+     LEFT JOIN followup_steps s ON s.user_id = q.user_id AND s.sequence_id = q.id AND s.day = ?3
      WHERE q.user_id = ?1 AND q.id = ?2`,
   )
-    .bind(user.id, sequenceId)
-    .first<{ id: string; status: FollowUpSequence["status"]; lead_email: string; lead_deleted_at: string | null }>();
+    .bind(user.id, sequenceId, day)
+    .first<{
+      id: string;
+      status: FollowUpSequence["status"];
+      lead_email: string;
+      lead_deleted_at: string | null;
+      maybe_sent_at: string | null;
+    }>();
   if (!seq || seq.lead_deleted_at) throw new HttpError(404, "not_found", "Sequence not found.");
   if (seq.status !== "active") {
     throw new HttpError(409, "sequence_stopped", "This sequence has stopped (for example, after a reply).");
@@ -232,24 +270,36 @@ export async function sendSequenceStep(
   // Atomically claim the step so concurrent clicks never send the same email twice.
   const claimed = await env.DB.prepare(
     `UPDATE followup_steps
-     SET status = 'sending'
+     SET status = 'sending', sent_at = ?4
      WHERE user_id = ?1 AND sequence_id = ?2 AND day = ?3
        AND status IN ('draft', 'failed')
        AND EXISTS (SELECT 1 FROM followup_sequences WHERE user_id = ?1 AND id = ?2 AND status = 'active')
      RETURNING *`,
   )
-    .bind(user.id, sequenceId, day)
+    .bind(user.id, sequenceId, day, new Date().toISOString())
     .first<StepRow>();
 
   if (!claimed) {
     const current = await env.DB.prepare(
-      "SELECT status FROM followup_steps WHERE user_id = ?1 AND sequence_id = ?2 AND day = ?3",
+      `SELECT s.status, COALESCE(s.sent_at, q.updated_at) AS sending_since
+       FROM followup_steps s
+       JOIN followup_sequences q ON q.user_id = s.user_id AND q.id = s.sequence_id
+       WHERE s.user_id = ?1 AND s.sequence_id = ?2 AND s.day = ?3`,
     )
       .bind(user.id, sequenceId, day)
-      .first<{ status: FollowUpStep["status"] }>();
+      .first<{ status: FollowUpStep["status"]; sending_since: string }>();
     if (!current) throw new HttpError(404, "not_found", "Sequence step not found.");
     if (current.status === "sent") {
       throw new HttpError(409, "already_sent", "This follow-up was already sent.");
+    }
+    if (current.status === "sending" && current.sending_since <= interruptedBefore()) {
+      // Loading the sequences makes it sendable again, and not this, or the second of two clicks would
+      // send it before anybody has read the warning.
+      throw new HttpError(
+        409,
+        "send_interrupted",
+        "Sending was interrupted, so this follow-up may have been sent already. Check that, then reload to send it again.",
+      );
     }
     if (current.status === "sending") {
       throw new HttpError(409, "send_in_progress", "This follow-up is already being sent.");
@@ -268,14 +318,16 @@ export async function sendSequenceStep(
     });
   } catch (error) {
     // Only flip back to 'failed' if still in 'sending'; never overwrite a 'stopped' state.
+    // This attempt sent nothing, but one before it that was cut off may have.
     await env.DB.prepare(
       `UPDATE followup_steps
        SET status = CASE
          WHEN EXISTS (SELECT 1 FROM followup_sequences WHERE user_id = ?1 AND id = ?2 AND status = 'active')
-         THEN 'failed' ELSE 'stopped' END
+         THEN 'failed' ELSE 'stopped' END,
+         sent_at = ?4
        WHERE user_id = ?1 AND sequence_id = ?2 AND day = ?3 AND status = 'sending'`,
     )
-      .bind(user.id, sequenceId, day)
+      .bind(user.id, sequenceId, day, seq.maybe_sent_at)
       .run()
       .catch((cleanupErr: unknown) => console.error("Failed to reset follow-up step status.", cleanupErr));
 
@@ -316,7 +368,7 @@ export async function sendSequenceStep(
       `Step ${day} of sequence ${sequenceId} was sent as ${sent.id}, but not saved as sent. Trying once more.`,
       error,
     );
-    // If this fails too, the step stays in 'sending', which refuses to send it again.
+    // If this fails too, the step stays in 'sending' until it is given up as interrupted.
     await markSent();
   });
 
