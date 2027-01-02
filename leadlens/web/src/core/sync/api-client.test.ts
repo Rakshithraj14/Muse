@@ -48,6 +48,16 @@ describe("ApiClient", () => {
     });
   });
 
+  it("passes on the AI quota of a failure, unless it is malformed", async () => {
+    const quota = { used: 3, limit: 5, resetsAt: "2027-02-01T00:00:00.000Z" };
+    const error = { code: "card_refused", message: "No." };
+    const image = { mimeType: "image/jpeg", data: "/9j/" } as const;
+    const withQuota = clientFor(() => answer({ error, quota }, 422));
+    await expect(withQuota.client.aiScan("secret", "1", image)).rejects.toMatchObject({ quota });
+    const malformed = clientFor(() => answer({ error, quota: { used: "3" } }, 422));
+    await expect(malformed.client.aiScan("secret", "1", image)).rejects.toMatchObject({ quota: null });
+  });
+
   it("copes with an error page that is not JSON", async () => {
     const { client } = clientFor(() => answer("<h1>Bad gateway</h1>", 502));
     await expect(client.create("secret", "leads", {})).rejects.toBeInstanceOf(ApiError);

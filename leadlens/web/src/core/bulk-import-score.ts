@@ -136,6 +136,11 @@ export async function scoreImportedLeads(options: BatchScoreOptions): Promise<Ba
       progress.scored++;
       progress[result.score.rating]++;
     } catch (error) {
+      if (error instanceof ApiError && error.quota && isSameSession()) {
+        quota = error.quota;
+        progress.quota = quota;
+        onQuota(quota);
+      }
       if (isLeadSpecificError(error)) {
         progress.failed++;
         continue;

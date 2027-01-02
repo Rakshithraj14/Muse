@@ -137,9 +137,11 @@ export function ScanView() {
     setAiBusy(true);
     setAiError("");
     const outcome = await aiReview.run((id) => sync!.getApi().aiScan(currentToken, id, encoded));
-    if ("result" in outcome && sync.getToken() === currentToken) {
-      setAccountCache(currentKey, "quota", outcome.result.quota);
-      setQuota(outcome.result.quota);
+    const latestQuota =
+      "result" in outcome ? outcome.result.quota : outcome.error instanceof ApiError ? outcome.error.quota : null;
+    if (latestQuota && sync.getToken() === currentToken) {
+      setAccountCache(currentKey, "quota", latestQuota);
+      setQuota(latestQuota);
     }
     // The user went on to another card, whose form must not get this one's details.
     if (!outcome.isCurrent) return;

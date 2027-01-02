@@ -114,7 +114,8 @@ export async function computeAnalytics(
       db
         .prepare(
           `SELECT COUNT(*) AS count FROM scans
-           WHERE user_id = ?1 AND period = ?2 AND status = 'done'`,
+           WHERE user_id = ?1 AND period = ?2
+             AND (status = 'done' OR (status = 'failed' AND result IS NOT NULL))`,
         )
         .bind(userId, monthPrefix)
         .first<{ count: number }>(),

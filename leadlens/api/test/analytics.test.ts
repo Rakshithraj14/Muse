@@ -54,6 +54,12 @@ describe("analytics and quota endpoints", () => {
     api.db.sqlite
       .prepare("INSERT INTO scans (user_id, id, period, status, started_at) VALUES (?, ?, ?, 'done', ?)")
       .run(user.id, idOf(76), month, now);
+    // A failed one counts only if it kept its failure, as in the quota.
+    const addFailed = api.db.sqlite.prepare(
+      "INSERT INTO scans (user_id, id, period, status, started_at, result) VALUES (?, ?, ?, 'failed', ?, ?)",
+    );
+    addFailed.run(user.id, idOf(77), month, now, '{"kind":"failure"}');
+    addFailed.run(user.id, idOf(78), month, now, null);
 
     const res = await user.send("GET", "/analytics");
     expect(res.status).toBe(200);
@@ -63,7 +69,7 @@ describe("analytics and quota endpoints", () => {
     expect(a.withBoth).toBe(2);
     expect(a.missingContact).toBe(1);
     expect(a.byEvent.find((e: any) => e.eventName === "Tech Expo")?.count).toBe(1);
-    expect(a.aiScansThisMonth).toBe(1);
+    expect(a.aiScansThisMonth).toBe(2);
     expect(a.sequencesActive).toBe(1);
     expect(a.sequencesReplied).toBe(1);
     expect(a.responseRate).toBe(50);

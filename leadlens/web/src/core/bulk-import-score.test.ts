@@ -103,6 +103,27 @@ describe("scoreImportedLeads", () => {
     expect(result.message).toMatch(/could not be reached/i);
   });
 
+  it("takes the quota from a failure that counted", async () => {
+    const { store, leads } = setup(["One", "Two"]);
+    const onQuota = vi.fn();
+    const request = vi.fn(async () => {
+      throw new ApiError(422, "lead_refused", "No.", null, 0, [], quotaOf(1, 1));
+    });
+    const result = await scoreImportedLeads({
+      store,
+      leads,
+      quota: quotaOf(0, 1),
+      request,
+      isSameSession: () => true,
+      shouldStop: () => false,
+      onProgress: () => {},
+      onQuota,
+    });
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(onQuota).toHaveBeenCalledWith(quotaOf(1, 1));
+    expect(result).toMatchObject({ failed: 1, quota: { used: 1 }, message: "Monthly AI limit reached." });
+  });
+
   it("stops cleanly when storage throws while saving scores", async () => {
     const { store, leads } = setup(["One", "Two"]);
     vi.spyOn(store, "setScore").mockImplementation(() => {

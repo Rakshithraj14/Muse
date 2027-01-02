@@ -28,7 +28,8 @@ export function unmarkLeadScoringInFlight(id: string): void {
 
 /**
  * Scores the leads without a score, one at a time, while the leads are on screen. Each lead is
- * tried once per visit. Failures stay silent: the next visit tries again.
+ * tried once per visit. Failures stay silent: the next visit tries again, and gets the same answer
+ * without a new scan if the failure counted.
  */
 export class AutoScoreVisit {
   readonly #options: VisitOptions;
@@ -86,7 +87,9 @@ export class AutoScoreVisit {
     } catch (error) {
       console.warn("A lead could not be scored. The next visit tries again.", error);
       if (!isAboutThisLead(error)) this.#isOver = true;
-      return null;
+      if (!(error instanceof ApiError) || !error.quota || !isSameSession()) return null;
+      onQuota(error.quota);
+      return error.quota;
     } finally {
       inFlight.delete(id);
     }

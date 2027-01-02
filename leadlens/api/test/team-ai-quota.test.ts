@@ -121,6 +121,17 @@ describe("team AI quota shared pool", () => {
     expect((await quotaOf(owner)).used).toBe(2);
   });
 
+  it("charges a member's refused scan to the owner's pool, also after they leave the team", async () => {
+    setTeamLimit(1);
+    vi.stubGlobal("fetch", async () =>
+      Response.json({ choices: [{ message: { content: "" }, finish_reason: "content_filter" }] }),
+    );
+    expect(await scanAs(member, 15)).toMatchObject({ status: 422, body: { quota: { used: 1, limit: 1, shared: true } } });
+    api.db.sqlite.prepare("DELETE FROM workspace_members WHERE user_id = ?").run(member.id);
+    expect(await quotaOf(owner)).toMatchObject({ used: 1, limit: 1 });
+    expect((await scanAs(secondMember, 16)).status).toBe(402);
+  });
+
   it("returns 402 scan_limit_reached (not plan_required) when the shared pool is exhausted", async () => {
     setTeamLimit(1);
     expect((await scanAs(owner, 20)).status).toBe(200);

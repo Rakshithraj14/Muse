@@ -68,6 +68,8 @@ export class ApiError extends Error {
     readonly retryAfterMs = 0,
     /** Owned teams blocking account deletion on 409 `owns_teams`. */
     readonly teams: OwnedTeam[] = [],
+    /** The AI quota after this request. Sent when it is used up, or when the failure counted. */
+    readonly quota: ScanQuota | null = null,
   ) {
     super(message);
   }
@@ -786,7 +788,7 @@ export class ApiClient {
       clearTimeout(timer);
     }
     const answer = parseJson(text) as
-      | { error?: { code?: string; message?: string }; current?: unknown; teams?: unknown }
+      | { error?: { code?: string; message?: string }; current?: unknown; teams?: unknown; quota?: Partial<ScanQuota> }
       | undefined;
     if (response.ok) {
       if (answer === undefined) throw new NetworkError("Not an answer of the API.");
@@ -808,6 +810,9 @@ export class ApiClient {
       isRecord(answer?.current) ? answer.current : null,
       (Number(response.headers.get("Retry-After")) || 0) * 1000,
       teams,
+      typeof answer?.quota?.used === "number" && typeof answer.quota.limit === "number"
+        ? (answer.quota as ScanQuota)
+        : null,
     );
   }
 }

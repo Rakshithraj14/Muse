@@ -8,6 +8,7 @@ import { findScoringCriteria } from "./scoring-criteria";
 import { TIMEOUT_MS } from "./gpunet";
 import { leadScorer, ProviderError, type LeadScorer } from "./provider";
 import {
+  CountedFailure,
   getScanQuota,
   isStoredLeadScore,
   reserveScan,
@@ -16,6 +17,7 @@ import {
 } from "./scan-quota";
 
 const FALLBACK = "This request was not counted.";
+const COUNTED = "This request counts toward your monthly AI limit.";
 
 function newScanId(): string {
   const bytes = new Uint8Array(16);
@@ -25,7 +27,7 @@ function newScanId(): string {
 
 /**
  * Scores an existing lead against the user's saved company profile using the GPUNET scoring model.
- * Shares the monthly AI scan quota with `POST /ai/scan`; only a usable score counts as 1 scan.
+ * Shares the monthly AI scan quota with `POST /ai/scan`; a score, a refusal or an unusable answer counts as 1 scan.
  */
 export async function scoreLead(
   env: Env,
@@ -68,7 +70,7 @@ export async function scoreLead(
     };
   }
 
-  const settle = async (result: StoredLeadScore | null) => {
+  const settle = async (result: StoredLeadScore | CountedFailure | null) => {
     try {
       await settleScan(env.DB, user.id, id, reservation.startedAt, result);
     } catch (error) {
@@ -92,16 +94,27 @@ export async function scoreLead(
     const deadline = Date.now() + TIMEOUT_MS;
     const tryOnce = async () => checkLeadScore(await ask(scoreWithAi, contact, profile, deadline, scoring));
     // If the second try gets no answer at all, the first one still decides: an unusable answer,
-    // not an outage, so the app goes on with the next lead. `ask` has logged the reason.
-    const score = (await tryOnce()) ?? (await tryOnce().catch(() => null));
+    // not an outage, so the app goes on with the next lead. `ask` has logged the reason. It is not
+    // counted then, because the AI going away took the second try from the user.
+    let wasCutShort = false;
+    const score =
+      (await tryOnce()) ??
+      (await tryOnce().catch((error: unknown) => {
+        wasCutShort = !(error instanceof CountedFailure);
+        return null;
+      }));
     if (!score) {
-      throw new HttpError(502, "ai_bad_answer", `The AI's answer could not be used. ${FALLBACK}`);
+      const message = "The AI's answer could not be used.";
+      throw wasCutShort
+        ? new HttpError(502, "ai_bad_answer", `${message} ${FALLBACK}`)
+        : new CountedFailure(502, "ai_bad_answer", `${message} ${COUNTED}`);
     }
     await settle({ kind: "score_lead", score, profileHash });
     return { id, score, profileHash, quota: reservation.quota };
   } catch (error) {
-    await settle(null);
-    throw error;
+    const failure = error instanceof CountedFailure ? error.withQuota(reservation.quota) : null;
+    await settle(failure);
+    throw failure ?? error;
   }
 }
 
@@ -118,7 +131,7 @@ async function ask(
     if (!(error instanceof ProviderError)) throw error;
     console.error(`AI lead scoring failed (${error.kind}).`, error);
     if (error.kind === "refused") {
-      throw new HttpError(422, "lead_refused", `The AI could not score this lead. ${FALLBACK}`);
+      throw new CountedFailure(422, "lead_refused", `The AI could not score this lead. ${COUNTED}`);
     }
     if (error.kind === "auth") {
       throw new HttpError(503, "ai_unavailable", `AI scoring is not available right now. ${FALLBACK}`);

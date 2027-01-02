@@ -126,6 +126,10 @@ export function EventDialog({ event, onSaved, onCancel }: EventDialogProps) {
     setExtracting(false);
     if ("error" in outcome) {
       const err = outcome.error;
+      if (err instanceof ApiError && err.quota) {
+        setQuota(err.quota);
+        setAccountCache(cacheKey, "quota", err.quota);
+      }
       setExtractError(
         err instanceof ApiError
           ? err.message

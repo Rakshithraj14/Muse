@@ -304,6 +304,8 @@ function stripCodeFences(text: string): string {
 
 function contentOf(answer: ChatCompletionAnswer | null, stage: GpunetStage): unknown {
   const choice = answer?.choices?.[0];
+  // Gateways also report their own errors with status 200. The model said nothing, good or bad.
+  if (!choice) throw new ProviderError("unavailable", `GPUNET sent no ${stage} answer.`);
   const reason = choice?.finish_reason ?? "";
   if (reason === "content_filter") {
     throw new ProviderError("refused", `GPUNET refused the ${stage} request: ${reason}`);

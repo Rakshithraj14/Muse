@@ -5,6 +5,7 @@ import { checkEventPoster, checkEventSummary } from "./answer";
 import { TIMEOUT_MS } from "./gpunet";
 import { eventPosterReader, eventSummaryWriter, ProviderError, type CardImage } from "./provider";
 import {
+  CountedFailure,
   getScanQuota,
   isStoredEventPoster,
   isStoredEventSummary,
@@ -15,6 +16,7 @@ import {
 } from "./scan-quota";
 
 const FALLBACK = "This request was not counted.";
+const COUNTED = "This request counts toward your monthly AI limit.";
 const MAX_LEADS_IN_PROMPT = 100;
 
 interface EventRow {
@@ -59,7 +61,7 @@ export async function extractEventPoster(
     return { id, event: reservation.reading.event, unclear: reservation.reading.unclear, quota: reservation.quota };
   }
 
-  const settle = async (result: StoredEventPoster | null) => {
+  const settle = async (result: StoredEventPoster | CountedFailure | null) => {
     try {
       await settleScan(env.DB, user.id, id, reservation.startedAt, result);
     } catch (error) {
@@ -71,13 +73,14 @@ export async function extractEventPoster(
     const raw = await ask(() => read(image), "poster");
     const checked = checkEventPoster(raw);
     if (!checked) {
-      throw new HttpError(502, "ai_bad_answer", `The AI's answer could not be used. ${FALLBACK}`);
+      throw new CountedFailure(502, "ai_bad_answer", `The AI's answer could not be used. ${COUNTED}`);
     }
     await settle({ kind: "event_poster", event: checked.event, unclear: checked.unclear });
     return { id, event: checked.event, unclear: checked.unclear, quota: reservation.quota };
   } catch (error) {
-    await settle(null);
-    throw error;
+    const failure = error instanceof CountedFailure ? error.withQuota(reservation.quota) : null;
+    await settle(failure);
+    throw failure ?? error;
   }
 }
 
@@ -137,7 +140,7 @@ export async function summarizeEvent(
     return { id, summary: reservation.reading.summary, quota: reservation.quota };
   }
 
-  const settle = async (result: StoredEventSummary | null) => {
+  const settle = async (result: StoredEventSummary | CountedFailure | null) => {
     try {
       await settleScan(env.DB, user.id, id, reservation.startedAt, result);
     } catch (error) {
@@ -194,13 +197,14 @@ export async function summarizeEvent(
       new Date().toISOString(),
     );
     if (!summary) {
-      throw new HttpError(502, "ai_bad_answer", `The AI's answer could not be used. ${FALLBACK}`);
+      throw new CountedFailure(502, "ai_bad_answer", `The AI's answer could not be used. ${COUNTED}`);
     }
     await settle({ kind: "event_summary", summary });
     return { id, summary, quota: reservation.quota };
   } catch (error) {
-    await settle(null);
-    throw error;
+    const failure = error instanceof CountedFailure ? error.withQuota(reservation.quota) : null;
+    await settle(failure);
+    throw failure ?? error;
   }
 }
 
@@ -212,10 +216,10 @@ async function ask(run: () => Promise<unknown>, kind: "poster" | "summary"): Pro
     if (!(error instanceof ProviderError)) throw error;
     console.error(`${label} failed (${error.kind}).`, error);
     if (error.kind === "refused") {
-      throw new HttpError(
+      throw new CountedFailure(
         422,
         kind === "poster" ? "poster_refused" : "summary_refused",
-        `The AI could not process this ${kind}. ${FALLBACK}`,
+        `The AI could not process this ${kind}. ${COUNTED}`,
       );
     }
     if (error.kind === "too_large") {

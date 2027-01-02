@@ -121,10 +121,12 @@ a score against `/company-profile` (`GET`, `PUT`) and the quota. Without a profi
 score, once: the request `id` is the lead's id, so other tabs and devices get the same result. It uses
 the same quota. A score is never renewed, also not when the company profile changes.
 
-- **Limit:** per calendar month (UTC) and plan, `402` when used up. Only usable results count.
-- **Repeats:** use a new `id` per photo. The same one returns the same result and counts once.
+- **Limit:** per calendar month (UTC) and plan, `402` when used up. A scan counts once the AI
+  answered, also if it refused or its answer was unusable. An AI that is down, slow or throttled does not count.
+- **Repeats:** use a new `id` per photo. The same one returns the same result, or the same counted
+  failure, and counts once. A counted failure can be tried again with a new `id`, or the same one next month.
 - **AI down or slow** is `503`, a refused photo `422`, an unusable answer `502`. Each comes with a
-  message for the user and does not count.
+  message that says whether it counted, and the `quota` if it did.
 - The provider is chosen in `api/src/ai/provider.ts`. Gemini is the only one so far.
 
 ### Visiting card

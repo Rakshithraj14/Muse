@@ -48,6 +48,7 @@ let nextId = 1;
 const scan = (id = idOf(nextId++), image: unknown = IMAGE) => user.send("POST", "/ai/scan", { id, image });
 const setLimit = (limit: number) =>
   api.db.sqlite.prepare("UPDATE plans SET scans_per_month = ? WHERE id = 'pro'").run(limit);
+const used = async () => (await user.send("GET", "/ai/quota")).body.quota.used;
 const rows = () => api.db.sqlite.prepare("SELECT status FROM scans").all().map((row) => row.status);
 
 beforeEach(async () => {
@@ -211,7 +212,8 @@ describe("GPUNET failure paths", () => {
     ["503 upstream down", async () => new Response("overloaded", { status: 503 }), 503, "ai_unavailable", "30"],
     ["network failure", async () => { throw new TypeError("fetch failed"); }, 503, "ai_unavailable", "30"],
     ["non-JSON envelope", async () => new Response("<html>502</html>"), 503, "ai_unavailable", "30"],
-    ["content_filter refusal", async () => says("", "content_filter"), 422, "card_refused", null],
+    ["error envelope with status 200", async () => Response.json({ error: { message: "payload too large" } }), 503, "ai_unavailable", "30"],
+    ["empty choices", async () => Response.json({ choices: [] }), 503, "ai_unavailable", "30"],
   ])("handles %s without counting the scan or leaking upstream secrets", async (_name, reply, status, code, retryAfter) => {
     setLimit(1);
     gpunet.mockImplementationOnce(reply as never);
@@ -230,6 +232,13 @@ describe("GPUNET failure paths", () => {
     expect(rows()).toEqual(["done"]);
   });
 
+  it.each(["vision", "scoring"])("counts a content_filter refusal of the %s step", async (step) => {
+    if (step === "scoring") gpunet.mockResolvedValueOnce(says({ contact: CONTACT }));
+    gpunet.mockResolvedValueOnce(says("", "content_filter"));
+    expect(await scan()).toMatchObject({ status: 422, body: { error: { code: "card_refused" }, quota: { used: 1 } } });
+    expect(await used()).toBe(1);
+  });
+
   it("handles failures on the scoring step without counting the scan", async () => {
     setLimit(1);
     gpunet
@@ -246,20 +255,17 @@ describe("GPUNET failure paths", () => {
     ["empty code fence", "```json\n```"],
     ["truncated JSON", '{"contact":{"name":"Me'],
     ["empty string", ""],
-    ["empty choices", null],
     ["null JSON", "null"],
     ["array JSON", "[]"],
     ["missing contact field", JSON.stringify({ contact: { name: "Meera" } })],
     ["wrong field type", JSON.stringify({ contact: { ...CONTACT, name: 7 } })],
     ["overlong name", JSON.stringify({ contact: { ...CONTACT, name: "x".repeat(501) } })],
-  ])("rejects malformed vision output (%s) with 502 and does not call scoring", async (_name, payload) => {
-    gpunet.mockResolvedValueOnce(
-      payload === null ? Response.json({ choices: [] }) : says(payload),
-    );
+  ])("rejects malformed vision output (%s) with 502, counts it and does not call scoring", async (_name, payload) => {
+    gpunet.mockResolvedValueOnce(says(payload));
     const result = await scan();
     expect(result).toMatchObject({ status: 502, body: { error: { code: "ai_bad_answer" } } });
     expect(gpunet).toHaveBeenCalledTimes(1);
-    expect(rows()).toEqual(["failed"]);
+    expect(await used()).toBe(1);
   });
 
   it.each([
@@ -268,13 +274,13 @@ describe("GPUNET failure paths", () => {
     ["null score", JSON.stringify({ score: null })],
     ["out of range points", JSON.stringify({ score: { ...SCORE, points: 140 } })],
     ["points as string", JSON.stringify({ score: { ...SCORE, points: "82" } })],
-  ])("rejects malformed scoring output (%s) with 502 and does not count", async (_name, payload) => {
+  ])("rejects malformed scoring output (%s) with 502 and counts it", async (_name, payload) => {
     gpunet
       .mockResolvedValueOnce(says({ contact: CONTACT }))
       .mockResolvedValueOnce(says(payload));
     const result = await scan();
     expect(result).toMatchObject({ status: 502, body: { error: { code: "ai_bad_answer" } } });
-    expect(rows()).toEqual(["failed"]);
+    expect(await used()).toBe(1);
   });
 
   it("refuses oversized images locally before calling GPUNET or consuming quota", async () => {

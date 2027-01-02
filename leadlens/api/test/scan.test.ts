@@ -113,8 +113,7 @@ describe("when the AI does not answer", () => {
     ["refuses the key", async () => new Response("bad key", { status: 400 }), 503, "ai_unavailable"],
     ["answers with a web page", async () => new Response("<html>"), 503, "ai_unavailable"],
     ["takes too long", async () => { throw new DOMException("", "TimeoutError"); }, 503, "ai_timeout"],
-    ["blocks the photo", async () => Response.json({ promptFeedback: { blockReason: "SAFETY" } }), 422, "card_refused"],
-    ["stops for safety", async () => says("", "SAFETY"), 422, "card_refused"],
+    ["sends no answer at all", async () => Response.json({ candidates: [] }), 503, "ai_unavailable"],
   ])("explains it and does not count the scan when it %s", async (_name, reply, status, code) => {
     setLimit(1);
     gemini.mockImplementationOnce(reply as never);
@@ -133,6 +132,69 @@ describe("when the AI does not answer", () => {
   });
 });
 
+describe("when the AI refuses the photo", () => {
+  const refusals = [
+    ["blocks it", async () => Response.json({ promptFeedback: { blockReason: "SAFETY" } })],
+    ["stops for safety", async () => says("", "SAFETY")],
+  ] as const;
+
+  it.each(refusals)("counts the scan and says so: %s", async (_name, reply) => {
+    setLimit(1);
+    gemini.mockImplementationOnce(reply as never);
+    const failed = await scan(idOf(1));
+    expect(failed).toMatchObject({
+      status: 422,
+      body: { error: { code: "card_refused" }, quota: { used: 1, limit: 1 } },
+    });
+    expect(failed.body.error.message).toContain("counts toward");
+    expect(failed.body.error.message).not.toContain("not counted");
+    expect((await user.send("GET", "/ai/quota")).body.quota).toMatchObject({ used: 1, limit: 1 });
+    expect(await scan(idOf(2))).toMatchObject({ status: 402, body: { error: { code: "scan_limit_reached" } } });
+    expect(gemini).toHaveBeenCalledTimes(1);
+  });
+
+  it("repeats the refusal for the same scan without asking again or counting twice, also at the limit", async () => {
+    setLimit(1);
+    gemini.mockImplementation(refusals[1][1]);
+    const first = await scan(idOf(1));
+    const again = await Promise.all([scan(idOf(1)), scan(idOf(1))]);
+    for (const { status, body } of again) expect({ status, body }).toEqual({ status: first.status, body: first.body });
+    expect(gemini).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets the same scan try again in the next month, which then counts there", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-31T23:00:00.000Z"), toFake: ["Date"] });
+    gemini.mockImplementationOnce(refusals[1][1]);
+    expect((await scan(idOf(1))).status).toBe(422);
+    vi.setSystemTime(new Date("2027-01-01T00:00:00.000Z"));
+    // An outage gives the new month's scan back, and the old refusal is gone.
+    gemini.mockImplementationOnce(async () => new Response("", { status: 503 }));
+    expect((await scan(idOf(1))).status).toBe(503);
+    expect((await user.send("GET", "/ai/quota")).body.quota.used).toBe(0);
+    expect((await scan(idOf(1))).body.quota.used).toBe(1);
+  });
+
+  it("is never passed by parallel refusals", async () => {
+    setLimit(3);
+    gemini.mockImplementation(refusals[1][1]);
+    const replies = await Promise.all(Array.from({ length: 12 }, () => scan()));
+    expect(replies.filter(({ status }) => status === 422)).toHaveLength(3);
+    expect(replies.filter(({ status }) => status === 402)).toHaveLength(9);
+    expect(gemini).toHaveBeenCalledTimes(3);
+  });
+
+  it("still explains the refusal when the database goes down before it is saved", async () => {
+    gemini.mockImplementationOnce(async () => {
+      api.db.outage = new Error("D1_ERROR: Network connection lost.");
+      return says("", "SAFETY");
+    });
+    expect(await scan(idOf(1))).toMatchObject({ status: 422, body: { error: { code: "card_refused" } } });
+    expect(console.error).toHaveBeenCalled();
+    api.db.outage = null;
+    expect((await scan(idOf(1))).status).toBe(409);
+  });
+});
+
 describe("a malformed AI answer", () => {
   it.each([
     ["not JSON", "Sure! Here is the card:"],
@@ -147,10 +209,13 @@ describe("a malformed AI answer", () => {
     ["with 140 points", JSON.stringify({ contact: CONTACT, score: { ...SCORE, points: 140 } })],
     ["with points as text", JSON.stringify({ contact: CONTACT, score: { ...SCORE, points: "82" } })],
     ["without the score", JSON.stringify({ contact: CONTACT, score: null })],
-  ])("is refused and not counted: %s", async (_name, text) => {
+  ])("is refused and counted: %s", async (_name, text) => {
     gemini.mockImplementationOnce(async () => says(text));
-    expect(await scan()).toMatchObject({ status: 502, body: { error: { code: "ai_bad_answer" } } });
-    expect(rows()).toEqual(["failed"]);
+    expect(await scan()).toMatchObject({
+      status: 502,
+      body: { error: { code: "ai_bad_answer", message: expect.stringContaining("counts toward") }, quota: { used: 1 } },
+    });
+    expect((await user.send("GET", "/ai/quota")).body.quota.used).toBe(1);
   });
 
   it("leaves out single details that make no sense, and says which", async () => {

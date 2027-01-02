@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CardReview } from "./card-review";
+import { ApiError } from "./sync/api-client";
 
 /** A request that is answered by hand. */
 function pending() {
@@ -48,5 +49,22 @@ describe("an AI review", () => {
     await review.run(lose);
     await review.run(lose);
     expect(ids[0]).toBe(ids[1]);
+  });
+
+  const quota = { used: 1, limit: 5, resetsAt: "2027-02-01T00:00:00.000Z" };
+  it.each([
+    ["a new id after a failure that counted", new ApiError(422, "card_refused", "No.", null, 0, [], quota), false],
+    ["the same id after an outage", new ApiError(503, "ai_unavailable", "Down."), true],
+    ["the same id at the limit", new ApiError(402, "scan_limit_reached", "All used.", null, 0, [], quota), true],
+  ])("uses %s", async (_name, error, isSame) => {
+    const review = new CardReview();
+    const ids: string[] = [];
+    const fail = async (id: string) => {
+      ids.push(id);
+      throw error;
+    };
+    expect(await review.run(fail)).toEqual({ isCurrent: true, error });
+    await review.run(fail);
+    expect(ids[0] === ids[1]).toBe(isSame);
   });
 });

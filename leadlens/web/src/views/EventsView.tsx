@@ -165,6 +165,7 @@ function EventCard({ event, leadCount, onEdit }: EventCardProps) {
     setSummaryBusy(false);
     if ("error" in outcome) {
       const err = outcome.error;
+      if (err instanceof ApiError && err.quota) setAccountCache(cacheKey, "quota", err.quota);
       if (err instanceof ApiError && err.code === "event_not_found") {
         setSummaryError("Sync this event first, then try generating the summary again.");
       } else {

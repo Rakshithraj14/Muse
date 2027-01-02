@@ -128,7 +128,7 @@ describe("Roadmap #7: Event poster AI extraction", () => {
     expect(globalThis.fetch).toHaveBeenCalledTimes(1);
   });
 
-  it("refunds quota on provider outage, 429, malformed JSON, and recovers on retry", async () => {
+  it("refunds quota on a provider outage, counts malformed JSON and refusals, and recovers with a new id", async () => {
     globalThis.fetch = vi.fn(async () => new Response("rate limited", { status: 429 })) as unknown as typeof fetch;
     const throttled = await asha("POST", "/ai/event-poster", {
       id: SCAN_ID,
@@ -145,18 +145,24 @@ describe("Roadmap #7: Event poster AI extraction", () => {
       image: { mimeType: "image/jpeg", data: JPEG },
     });
     expect(badJson.status).toBe(502);
-    expect((await asha("GET", "/ai/quota")).body.quota.used).toBe(0);
+    expect(badJson.body.quota.used).toBe(1);
+    expect((await asha("GET", "/ai/quota")).body.quota.used).toBe(1);
+
+    const refusedBody = { choices: [{ message: { content: "" }, finish_reason: "content_filter" }] };
+    globalThis.fetch = vi.fn(async () => Response.json(refusedBody)) as unknown as typeof fetch;
+    const refused = await asha("POST", "/ai/event-poster", { id: idOf(31), image: { mimeType: "image/jpeg", data: JPEG } });
+    expect(refused).toMatchObject({ status: 422, body: { error: { code: "poster_refused" }, quota: { used: 2 } } });
 
     globalThis.fetch = vi.fn(async () =>
       gpunetReply({ event: { name: "Recovered Expo", date: "2027-04-02", location: "Surat" } }),
     ) as unknown as typeof fetch;
     const recovered = await asha("POST", "/ai/event-poster", {
-      id: SCAN_ID,
+      id: idOf(32),
       image: { mimeType: "image/jpeg", data: JPEG },
     });
     expect(recovered.status).toBe(200);
     expect(recovered.body.event.name).toBe("Recovered Expo");
-    expect((await asha("GET", "/ai/quota")).body.quota.used).toBe(1);
+    expect((await asha("GET", "/ai/quota")).body.quota.used).toBe(3);
   });
 
   it("rejects reusing a poster scan ID for an event summary (id_conflict)", async () => {
@@ -297,6 +303,20 @@ describe("Roadmap #7: AI event summary", () => {
     const foreignPro = await raviPro("POST", "/ai/event-summary", { id: idOf(22), eventId: EVENT_ID });
     expect(foreignPro.status).toBe(404);
     expect((await asha("GET", "/ai/quota")).body.quota.used).toBe(0);
+  });
+
+  it.each([
+    ["malformed", { message: { content: "not json" } }, 502, "ai_bad_answer"],
+    ["refused", { message: { content: "" }, finish_reason: "content_filter" }, 422, "summary_refused"],
+  ])("counts a %s answer once", async (_name, choice, status, code) => {
+    await asha("POST", "/events", eventInput(EVENT_ID));
+    await asha("POST", "/leads", leadInput(LEAD_1, { eventId: EVENT_ID }));
+    globalThis.fetch = vi.fn(async () => Response.json({ choices: [choice] })) as unknown as typeof fetch;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const failed = await asha("POST", "/ai/event-summary", { id: SUMMARY_ID, eventId: EVENT_ID });
+      expect(failed).toMatchObject({ status, body: { error: { code }, quota: { used: 1 } } });
+    }
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
   });
 
   it("refunds quota on provider failure and recovers on retry", async () => {

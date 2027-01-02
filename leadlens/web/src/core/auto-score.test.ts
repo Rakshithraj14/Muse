@@ -99,6 +99,14 @@ describe("AutoScoreVisit", () => {
     expect(pointsOf(b)).toBe(82);
   });
 
+  it("stops when a failure that counted used up the quota", async () => {
+    for (const name of ["A", "B"]) add(name);
+    request.mockRejectedValueOnce(new ApiError(422, "lead_refused", "No.", null, 0, [], quotaOf(1, 1)));
+    await visit().run(quotaOf(0, 1));
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(onQuota).toHaveBeenLastCalledWith(quotaOf(1, 1));
+  });
+
   it.each([
     ["offline", new NetworkError("No answer.")],
     ["AI down", new ApiError(503, "ai_unavailable", "Down.")],

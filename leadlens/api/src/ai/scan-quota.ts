@@ -1,5 +1,6 @@
 import type { EventAiSummary, EventPosterExtraction, LeadScore, ScanQuota } from "@leadlens/shared";
 import { planAt, startOfNextMonth, teamRuns } from "../billing/entitlement";
+import { HttpError } from "../http";
 import type { Env } from "../router";
 import type { CardReading } from "./answer";
 
@@ -42,6 +43,24 @@ export function isStoredEventSummary(value: StoredScanResult): value is StoredEv
   return "kind" in value && value.kind === "event_summary";
 }
 
+/**
+ * The AI answered, but refused or gave something unusable. That costs as much as a good answer, so
+ * it counts. An AI that is down, slow or throttled throws a plain HttpError and does not count.
+ */
+export class CountedFailure extends HttpError {
+  withQuota(quota: ScanQuota): CountedFailure {
+    return new CountedFailure(this.status, this.code, this.message, { quota });
+  }
+}
+
+/** What a counted failure keeps in `result`, to answer a repeated request the same way. */
+interface StoredFailure {
+  kind: "failure";
+  status: number;
+  code: string;
+  message: string;
+}
+
 /** Longer than a scan can take. A pending scan older than this was cut off. */
 const PENDING_MS = 90_000;
 
@@ -66,9 +85,17 @@ interface StateRow {
   result: string | null;
 }
 
-/** Counts every active/done scan charged to ?6 in period ?3. */
+/**
+ * True for a row of `scans` that counts: done, still running at `oldest`, or failed with a stored
+ * failure. Failed rows without one were given back.
+ */
+const countsAsUsed = (scans: string, oldest: string) =>
+  `(${scans}.status = 'done' OR (${scans}.status = 'failed' AND ${scans}.result IS NOT NULL)
+    OR (${scans}.status = 'pending' AND ${scans}.started_at > ${oldest}))`;
+
+/** Counts every scan charged to ?6 in period ?3. */
 const USED = `(SELECT COUNT(*) FROM scans WHERE COALESCE(pool_user_id, user_id) = ?6 AND period = ?3
-  AND (status = 'done' OR (status = 'pending' AND started_at > ?5)))`;
+  AND ${countsAsUsed("scans", "?5")})`;
 /** Monthly scan limit of pool owner ?6 at time ?4. */
 const LIMIT = `(SELECT scans_per_month FROM plans WHERE id = ${planAt("?4", "?6")})`;
 /** True when ?6 is the caller ?1, or ?1 belongs to a running team owned by ?6 (with workspaces enabled). */
@@ -105,7 +132,7 @@ export async function resolveAiPool(env: Env, userId: string, now: Date = new Da
        (SELECT scans_per_month FROM plans WHERE id = ${planAt("?2", "w.owner_id")}) AS quota,
        (SELECT COUNT(*) FROM scans s
         WHERE COALESCE(s.pool_user_id, s.user_id) = w.owner_id AND s.period = ?3
-          AND (s.status = 'done' OR (s.status = 'pending' AND s.started_at > ?4))) AS used
+          AND ${countsAsUsed("s", "?4")}) AS used
      FROM workspace_members m
      JOIN workspaces w ON w.id = m.workspace_id
      WHERE m.user_id = ?1 AND w.owner_id != ?1 AND ${teamRuns("w.id", "?2")}
@@ -134,7 +161,8 @@ function toQuota(used: number, limit: number, now: Date, pool: AiPool): ScanQuot
  * Takes one scan from the active quota pool (the user's own, or their running team owner's).
  * Counting, membership verification, and adding happen in one statement so parallel requests
  * cannot go over the limit and a revoked member or lapsed owner plan blocks immediately.
- * The same scan id for the same user never takes two.
+ * The same scan id for the same user never takes two in a month: a counted failure is thrown
+ * again, without asking the AI, until the next month lets the id try once more.
  */
 export async function reserveScan(env: Env, userId: string, id: string): Promise<Reservation> {
   const now = new Date();
@@ -163,6 +191,10 @@ export async function reserveScan(env: Env, userId: string, id: string): Promise
       reading: JSON.parse(row.result!) as StoredScanResult,
     };
   }
+  if (row.status === "failed" && row.result) {
+    const { status, code, message } = JSON.parse(row.result) as StoredFailure;
+    throw new CountedFailure(status, code, message).withQuota(toQuota(row.used, row.quota, now, pool));
+  }
   if (row.status === "pending" && row.started_at! > oldest) return { kind: "pending" };
   if (row.pool_valid === 0) {
     return { kind: "limit", quota: { used: 0, limit: 0, resetsAt: startOfNextMonth(now) } };
@@ -180,30 +212,38 @@ function dbPrepareInsert(db: D1Database, values: Array<string | number>): D1Prep
          SET period = excluded.period,
              status = 'pending',
              started_at = excluded.started_at,
-             pool_user_id = excluded.pool_user_id
-         WHERE scans.status = 'failed' OR (scans.status = 'pending' AND scans.started_at <= ?5)
+             pool_user_id = excluded.pool_user_id,
+             result = NULL
+         WHERE (scans.status = 'failed' AND (scans.result IS NULL OR scans.period <> excluded.period))
+           OR (scans.status = 'pending' AND scans.started_at <= ?5)
        RETURNING id`,
     )
     .bind(...values);
 }
 
 /**
- * Keeps the result, or gives the scan back if there is none. Does nothing if the request was
- * given up on and repeated meanwhile.
+ * Keeps the result or the counted failure, or gives the scan back if there is neither. Does
+ * nothing if the request was given up on and repeated meanwhile.
  */
 export async function settleScan(
   db: D1Database,
   userId: string,
   id: string,
   startedAt: string,
-  reading: StoredScanResult | null,
+  outcome: StoredScanResult | CountedFailure | null,
 ): Promise<void> {
+  const failure: StoredFailure | null =
+    outcome instanceof CountedFailure
+      ? { kind: "failure", status: outcome.status, code: outcome.code, message: outcome.message }
+      : null;
+  const status = outcome && !failure ? "done" : "failed";
+  const result = failure ?? outcome;
   await db
     .prepare(
       `UPDATE scans SET status = ?4, result = ?5
        WHERE user_id = ?1 AND id = ?2 AND started_at = ?3 AND status = 'pending'`,
     )
-    .bind(userId, id, startedAt, reading ? "done" : "failed", reading && JSON.stringify(reading))
+    .bind(userId, id, startedAt, status, result && JSON.stringify(result))
     .run();
 }
 
@@ -215,7 +255,7 @@ export async function getScanQuota(env: Env, userId: string): Promise<ScanQuota>
   const oldest = new Date(now.getTime() - PENDING_MS).toISOString();
   const row = await env.DB.prepare(
     `SELECT (SELECT COUNT(*) FROM scans WHERE COALESCE(pool_user_id, user_id) = ?1 AND period = ?2
-       AND (status = 'done' OR (status = 'pending' AND started_at > ?4))) AS used,
+       AND ${countsAsUsed("scans", "?4")}) AS used,
      (SELECT scans_per_month FROM plans WHERE id = ${planAt("?3", "?1")}) AS quota`,
   )
     .bind(pool.poolUserId, startedAt.slice(0, 7), startedAt, oldest)

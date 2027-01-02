@@ -1,4 +1,5 @@
 import { createId } from "./local-list";
+import { ApiError } from "./sync/api-client";
 
 type Outcome<Result> = { isCurrent: boolean; result: Result } | { isCurrent: boolean; error: unknown };
 
@@ -11,14 +12,24 @@ export class CardReview {
     this.#id = null;
   }
 
-  /** Trying the same card again sends the same id, so that it is not counted twice. */
+  /**
+   * Trying the same card again sends the same id, so that it is not counted twice. Only after a
+   * failure that counted it is a new one, as the old id would just get that failure again.
+   */
   async run<Result>(request: (id: string) => Promise<Result>): Promise<Outcome<Result>> {
     const id = (this.#id ??= createId());
     try {
       const result = await request(id);
       return { isCurrent: this.#id === id, result };
     } catch (error) {
-      return { isCurrent: this.#id === id, error };
+      const isCurrent = this.#id === id;
+      if (isCurrent && isCountedFailure(error)) this.#id = null;
+      return { isCurrent, error };
     }
   }
+}
+
+/** With status 402 the quota is sent too, but nothing was counted. */
+function isCountedFailure(error: unknown): boolean {
+  return error instanceof ApiError && error.quota !== null && error.status !== 402;
 }

@@ -248,7 +248,7 @@ describe("score-lead failure paths", () => {
     ["403 forbidden", async () => new Response("forbidden", { status: 403 }), 503, "ai_unavailable", null],
     ["timeout", async () => { throw new DOMException("", "TimeoutError"); }, 503, "ai_timeout", "30"],
     ["non-JSON HTML", async () => new Response("<html>502</html>"), 503, "ai_unavailable", "30"],
-    ["content filter", async () => says("", "content_filter"), 422, "lead_refused", null],
+    ["empty choices", async () => Response.json({ choices: [] }), 503, "ai_unavailable", "30"],
   ])("handles provider error (%s) honestly without counting quota", async (_name, reply, status, code, retryAfter) => {
     setLimit(1);
     const id = idOf(50);
@@ -270,7 +270,6 @@ describe("score-lead failure paths", () => {
     ["not JSON", "Great fit!"],
     ["truncated JSON", '{"score":{"points":82'],
     ["empty string", ""],
-    ["empty choices", null],
     ["null JSON", "null"],
     ["array JSON", "[]"],
     ["null score", JSON.stringify({ score: null })],
@@ -282,13 +281,32 @@ describe("score-lead failure paths", () => {
     ["empty points", JSON.stringify({ score: { ...SCORE, points: "" } })],
     ["null points", JSON.stringify({ score: { ...SCORE, points: null } })],
     ["rating without points", JSON.stringify({ score: { rating: "hot", why: "Good", pitch: "Hi" } })],
-  ])("rejects malformed scoring output (%s) twice with 502 and does not count", async (_name, payload) => {
-    gpunet.mockImplementation(async () => (payload === null ? Response.json({ choices: [] }) : says(payload)));
+  ])("rejects malformed scoring output (%s) twice with 502 and counts it once", async (_name, payload) => {
+    gpunet.mockImplementation(async () => says(payload));
     const res = await scoreLead();
     expect(gpunet).toHaveBeenCalledTimes(2);
     expect(res).toMatchObject({ status: 502, body: { error: { code: "ai_bad_answer" } } });
-    expect(res.body.error.message).toContain("not counted");
-    expect(scanStatuses()).toEqual(["failed"]);
+    expect(res.body.error.message).toContain("counts toward");
+    expect(res.body.quota.used).toBe(1);
+    expect((await user.send("GET", "/ai/quota")).body.quota.used).toBe(1);
+  });
+
+  it.each([
+    ["at once", () => gpunet.mockImplementation(async () => says("", "content_filter")), 422, "lead_refused", 1],
+    [
+      "after an unusable answer",
+      () => gpunet.mockResolvedValueOnce(says("Great fit!")).mockResolvedValueOnce(says("", "content_filter")),
+      502,
+      "ai_bad_answer",
+      2,
+    ],
+  ])("counts a refusal %s, and the next visits neither ask nor count again", async (_name, mock, status, code, calls) => {
+    mock();
+    const id = idOf(51);
+    for (let visit = 0; visit < 3; visit++) {
+      expect(await scoreLead({ id, ...CONTACT })).toMatchObject({ status, body: { error: { code }, quota: { used: 1 } } });
+    }
+    expect(gpunet).toHaveBeenCalledTimes(calls);
   });
 
   it("asks once more after an unusable answer and counts 1 scan", async () => {
@@ -308,7 +326,11 @@ describe("score-lead failure paths", () => {
 
   it("gives the scan back if the provider goes down before the second try", async () => {
     gpunet.mockResolvedValueOnce(says("Great fit!")).mockResolvedValueOnce(new Response("", { status: 503 }));
-    expect(await scoreLead()).toMatchObject({ status: 502, body: { error: { code: "ai_bad_answer" } } });
+    expect(await scoreLead()).toMatchObject({
+      status: 502,
+      body: { error: { code: "ai_bad_answer", message: expect.stringContaining("not counted") } },
+    });
+    expect((await user.send("GET", "/ai/quota")).body.quota.used).toBe(0);
     expect(scanStatuses()).toEqual(["failed"]);
   });
 
@@ -318,7 +340,11 @@ describe("score-lead failure paths", () => {
       vi.setSystemTime(Date.now() + 61_000);
       return says("Great fit!");
     });
-    expect(await scoreLead()).toMatchObject({ status: 502, body: { error: { code: "ai_bad_answer" } } });
+    expect(await scoreLead()).toMatchObject({
+      status: 502,
+      body: { error: { code: "ai_bad_answer", message: expect.stringContaining("not counted") } },
+    });
+    expect((await user.send("GET", "/ai/quota")).body.quota.used).toBe(0);
     expect(gpunet).toHaveBeenCalledTimes(1);
     expect(scanStatuses()).toEqual(["failed"]);
   });

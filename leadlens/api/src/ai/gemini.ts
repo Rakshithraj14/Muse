@@ -160,7 +160,9 @@ function contentOf(answer: GeminiAnswer | null): unknown {
   if (answer?.promptFeedback?.blockReason || REFUSALS.includes(reason)) {
     throw new ProviderError("refused", `Gemini refused the image: ${reason}`);
   }
-  const text = (candidate?.content?.parts ?? [])
+  // The model said nothing, good or bad.
+  if (!candidate) throw new ProviderError("unavailable", "Gemini sent no answer.");
+  const text = (candidate.content?.parts ?? [])
     .filter((part) => !part.thought)
     .map((part) => part.text ?? "")
     .join("");

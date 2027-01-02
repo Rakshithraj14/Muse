@@ -283,7 +283,6 @@ describe("POST /ai/company-profile failure paths", () => {
     ["unclosed code fence", `\`\`\`json\n${JSON.stringify(KNOWN_DRAFT)}`],
     ["truncated JSON", '{"company":"Stripe","what_they_sell":"Pay'],
     ["empty string", ""],
-    ["empty choices", null],
     ["null JSON", "null"],
     ["array JSON", "[]"],
     ["missing required fields", JSON.stringify({ company: "Stripe" })],
@@ -295,12 +294,15 @@ describe("POST /ai/company-profile failure paths", () => {
     ["overlong what_they_sell", JSON.stringify({ ...KNOWN_DRAFT, what_they_sell: "x".repeat(2001) })],
     ["overlong ideal_customer", JSON.stringify({ ...KNOWN_DRAFT, ideal_customer: "x".repeat(2001) })],
   ])("rejects malformed model output (%s) with 502 ai_bad_answer", async (_name, payload) => {
-    gpunet.mockResolvedValueOnce(
-      payload === null ? Response.json({ choices: [] }) : says(payload),
-    );
+    gpunet.mockResolvedValueOnce(says(payload));
     const res = await lookup("Stripe");
     expect(res.status).toBe(502);
     expect(res.body.error.code).toBe("ai_bad_answer");
+  });
+
+  it("takes an answer without any choice for an outage", async () => {
+    gpunet.mockResolvedValueOnce(Response.json({ choices: [] }));
+    expect(await lookup("Stripe")).toMatchObject({ status: 503, body: { error: { code: "ai_unavailable" } } });
   });
 
   it("answers 503 before calling GPUNET when database is unavailable", async () => {
