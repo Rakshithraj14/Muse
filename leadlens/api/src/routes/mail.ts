@@ -10,7 +10,7 @@ import {
 } from "@leadlens/shared/schemas";
 import { signedIn } from "../auth/session";
 import { requireOutreach } from "../billing/entitlement";
-import { allowedOrigins } from "../cors";
+import { allowedOrigins, FORM_PAGE_POLICY } from "../cors";
 import { HttpError, json, parse, readBody } from "../http";
 import {
   addSuppression,
@@ -19,6 +19,7 @@ import {
   confirmPreview,
   disconnectGmail,
   enqueueMail,
+  findUnsubscribeTarget,
   getMailOverview,
   listQueue,
   listSuppression,
@@ -44,26 +45,52 @@ function escapeHtml(value: string): string {
     .replaceAll("'", "&#39;");
 }
 
-function unsubscribePage(title: string, message: string): Response {
+function unsubscribePage(
+  title: string,
+  message: string,
+  { status = 200, confirm = false }: { status?: number; confirm?: boolean } = {},
+): Response {
+  // Without an action the form posts to the address of the page, also behind a path prefix.
+  const form = confirm ? '<form method="post"><button type="submit">Unsubscribe</button></form>' : "";
   const html = `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
 <title>${escapeHtml(title)}</title>
 <style>
   body { font-family: system-ui, -apple-system, sans-serif; background: #111310; color: #f5f7f0; display: grid; place-items: center; min-height: 100vh; margin: 0; padding: 1.5rem; }
   main { max-width: 28rem; background: #1a1d17; border: 1px solid #2d3228; border-radius: 20px; padding: 2rem; text-align: center; }
   h1 { margin: 0 0 0.75rem; font-size: 1.5rem; }
-  p { margin: 0; color: #c5cbb9; line-height: 1.5; }
+  p { margin: 0; color: #c5cbb9; line-height: 1.5; overflow-wrap: anywhere; }
+  button { width: 100%; min-height: 3.25rem; margin-top: 1.5rem; border: 0; border-radius: 16px; background: #c8f135; color: #111310; font: inherit; font-weight: 700; cursor: pointer; }
+  button:hover { background: #d6f75c; }
+  button:focus-visible { outline: 3px solid #f5f7f0; outline-offset: 3px; }
 </style>
 </head>
-<body><main><h1>${escapeHtml(title)}</h1><p>${escapeHtml(message)}</p></main></body>
+<body><main><h1>${escapeHtml(title)}</h1><p>${escapeHtml(message)}</p>${form}</main></body>
 </html>`;
   return new Response(html, {
-    status: 200,
-    headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
+    status,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+      ...(confirm && { "Content-Security-Policy": FORM_PAGE_POLICY }),
+    },
   });
+}
+
+function unsubscribeLinkNotFound(status: number): Response {
+  return unsubscribePage("Link not found", "This unsubscribe link is no longer valid or has already been removed.", {
+    status,
+  });
+}
+
+function unsubscribeToken(params: Record<string, string>): string {
+  const token = params.token ?? "";
+  if (!token || token.length > 120) throw new HttpError(400, "invalid_token", "Invalid unsubscribe link.");
+  return token;
 }
 
 function requireAllowedRedirectUri(env: { ALLOWED_ORIGINS?: string }, redirectUri: string): string {
@@ -224,33 +251,35 @@ export const mailRoutes: Route[] = [
     }),
   },
   {
+    // Only asks. Mail scanners and link previews open every link, and must not unsubscribe anyone.
     method: "GET",
     path: "/mail/unsubscribe/:token",
     handler: async ({ env, params }) => {
-      const token = params.token ?? "";
-      if (!token || token.length > 120) throw new HttpError(400, "invalid_token", "Invalid unsubscribe link.");
-      const result = await unsubscribeByToken(env.DB, token);
-      if (!result.unsubscribed) {
-        return unsubscribePage(
-          "Link not found",
-          "This unsubscribe link is no longer valid or has already been removed.",
-        );
-      }
+      const target = await findUnsubscribeTarget(env.DB, unsubscribeToken(params));
+      if (!target) return unsubscribeLinkNotFound(200);
       return unsubscribePage(
-        "You are unsubscribed",
-        `${result.email} has been added to the suppression list and will not receive further scheduled follow-ups.`,
+        "Unsubscribe?",
+        `${target.to_email.trim().toLowerCase()} will not receive further scheduled follow-ups from this sender.`,
+        { confirm: true },
       );
     },
   },
   {
+    // The button of the page above, and the one-click request of mail apps (RFC 8058).
     method: "POST",
     path: "/mail/unsubscribe/:token",
-    handler: async ({ env, params }) => {
-      const token = params.token ?? "";
-      if (!token || token.length > 120) throw new HttpError(400, "invalid_token", "Invalid unsubscribe link.");
-      const result = await unsubscribeByToken(env.DB, token);
-      if (!result.unsubscribed) throw new HttpError(404, "not_found", "Unsubscribe link not found.");
-      return json({ unsubscribed: true, email: result.email });
+    handler: async ({ request, env, params }) => {
+      const isBrowser = (request.headers.get("Accept") ?? "").includes("text/html");
+      const result = await unsubscribeByToken(env.DB, unsubscribeToken(params));
+      if (!result.unsubscribed) {
+        if (isBrowser) return unsubscribeLinkNotFound(404);
+        throw new HttpError(404, "not_found", "Unsubscribe link not found.");
+      }
+      if (!isBrowser) return json({ unsubscribed: true, email: result.email });
+      return unsubscribePage(
+        "You are unsubscribed",
+        `${result.email} will not receive further scheduled follow-ups from this sender.`,
+      );
     },
   },
 ];

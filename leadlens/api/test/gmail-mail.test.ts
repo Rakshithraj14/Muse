@@ -491,7 +491,9 @@ describe("Schedule helpers, templates, preview gate, and unsubscribe", () => {
       asha.id,
       idOf(3),
     );
-    const unsubRes = await api.send("GET", `/mail/unsubscribe/${tokenRow!.unsubscribe_token}`);
+    const unsubRes = await api.send("POST", `/mail/unsubscribe/${tokenRow!.unsubscribe_token}`, {
+      headers: { Accept: "text/html,application/xhtml+xml" },
+    });
     expect(unsubRes.status).toBe(200);
     const html = new TextDecoder().decode(unsubRes.body as Uint8Array);
     expect(html).toContain("You are unsubscribed");
@@ -507,6 +509,99 @@ describe("Schedule helpers, templates, preview gate, and unsubscribe", () => {
     const reEnqueue = await asha.send("POST", "/mail/queue", { leadIds: [idOf(3)], sendNow: true });
     expect(reEnqueue.body.queued).toHaveLength(0);
     expect(reEnqueue.body.skipped[0].reason).toContain("suppression");
+  });
+
+  describe("the unsubscribe link", () => {
+    const BROWSER = { Accept: "text/html,application/xhtml+xml,*/*;q=0.8" };
+    const htmlOf = ({ body }: { body: unknown }) => new TextDecoder().decode(body as Uint8Array);
+    const statuses = () => sqlAll<{ status: string }>("SELECT status FROM mail_queue").map(({ status }) => status);
+    const suppressed = () => sqlAll<{ email: string; reason: string }>("SELECT email, reason FROM mail_suppression_list");
+    let link: string;
+
+    beforeEach(async () => {
+      await confirmAndEnable(asha);
+      await seedLead(asha, idOf(1), { email: "good@example.com", scoreRating: "warm" });
+      await asha.send("POST", "/mail/queue", { leadIds: [idOf(1)], sendNow: true });
+      const [row] = sqlAll<{ unsubscribe_token: string }>("SELECT unsubscribe_token FROM mail_queue");
+      link = `/mail/unsubscribe/${row!.unsubscribe_token}`;
+    });
+
+    it("only asks when it is opened, however often", async () => {
+      const replies = await Promise.all(Array.from({ length: 3 }, () => api.send("GET", link, { headers: BROWSER })));
+      for (const reply of replies) {
+        expect(reply.status).toBe(200);
+        const html = htmlOf(reply);
+        expect(html).toContain("good@example.com");
+        expect(html).toMatch(/<form method="post"><button type="submit">/);
+        expect(html).not.toContain("You are unsubscribed");
+        // The policy of every other answer forbids forms, which would leave the button dead.
+        expect(reply.headers.get("Content-Security-Policy")).toContain("form-action 'self'");
+      }
+      expect(statuses()).toEqual(["pending"]);
+      expect(suppressed()).toEqual([]);
+    });
+
+    it("unsubscribes with the button, also when it is pressed twice at once", async () => {
+      const press = () =>
+        api.send("POST", link, {
+          body: "",
+          headers: { ...BROWSER, "Content-Type": "application/x-www-form-urlencoded", Origin: "null" },
+        });
+      for (const reply of await Promise.all([press(), press()])) {
+        expect(reply.status).toBe(200);
+        expect(htmlOf(reply)).toContain("You are unsubscribed");
+        expect(htmlOf(reply)).not.toContain("<form");
+        expect(reply.headers.get("Content-Security-Policy")).toContain("form-action 'none'");
+      }
+      expect(statuses()).toEqual(["suppressed"]);
+      expect(suppressed()).toEqual([{ email: "good@example.com", reason: "unsubscribe" }]);
+    });
+
+    it.each([undefined, "*/*"])("unsubscribes with one RFC 8058 request (Accept: %s)", async (accept) => {
+      const reply = await api.send("POST", link, {
+        body: "List-Unsubscribe=One-Click",
+        headers: { "Content-Type": "application/x-www-form-urlencoded", ...(accept && { Accept: accept }) },
+      });
+      expect(reply).toMatchObject({ status: 200, body: { unsubscribed: true, email: "good@example.com" } });
+      expect(statuses()).toEqual(["suppressed"]);
+      expect(suppressed()).toHaveLength(1);
+    });
+
+    it("says when it is not known, and changes nothing", async () => {
+      const opened = await api.send("GET", "/mail/unsubscribe/nope", { headers: BROWSER });
+      expect(htmlOf(opened)).toContain("Link not found");
+      expect(htmlOf(opened)).not.toContain("<form");
+      const pressed = await api.send("POST", "/mail/unsubscribe/nope", { headers: BROWSER });
+      expect(pressed.status).toBe(404);
+      expect(htmlOf(pressed)).toContain("Link not found");
+      expect(await api.send("POST", "/mail/unsubscribe/nope")).toMatchObject({
+        status: 404,
+        body: { error: { code: "not_found" } },
+      });
+      for (const method of ["GET", "POST"]) {
+        expect((await api.send(method, `/mail/unsubscribe/${"x".repeat(121)}`)).status).toBe(400);
+      }
+      expect(statuses()).toEqual(["pending"]);
+    });
+
+    it("does not claim success while the database is down, and works afterwards", async () => {
+      const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+      api.db.outage = new Error("D1_ERROR: Network connection lost.");
+      expect((await api.send("GET", link)).status).toBe(503);
+      expect((await api.send("POST", link, { headers: BROWSER })).status).toBe(503);
+      api.db.outage = null;
+      expect(suppressed()).toEqual([]);
+      expect((await api.send("POST", link, { headers: BROWSER })).status).toBe(200);
+      expect(suppressed()).toHaveLength(1);
+      consoleError.mockRestore();
+    });
+
+    it("escapes the address", async () => {
+      api.db.sqlite.prepare("UPDATE mail_queue SET to_email = ?").run("<img/src=x>@example.com");
+      const html = htmlOf(await api.send("GET", link));
+      expect(html).not.toContain("<img");
+      expect(html).toContain("&lt;img");
+    });
   });
 
   it("enforces free-tier plan gating on queue/send while keeping settings readable", async () => {

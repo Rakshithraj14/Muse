@@ -880,14 +880,22 @@ export async function removeSuppression(env: Env, user: User, emailRaw: string):
     .run();
 }
 
+/** Who an unsubscribe link is for, or null if it is not known. Changes nothing. */
+export async function findUnsubscribeTarget(
+  db: D1Database,
+  token: string,
+): Promise<{ user_id: string; to_email: string } | null> {
+  return db
+    .prepare("SELECT user_id, to_email FROM mail_queue WHERE unsubscribe_token = ?1 LIMIT 1")
+    .bind(token)
+    .first<{ user_id: string; to_email: string }>();
+}
+
 export async function unsubscribeByToken(
   db: D1Database,
   token: string,
 ): Promise<{ unsubscribed: boolean; email: string | null }> {
-  const item = await db
-    .prepare("SELECT user_id, to_email FROM mail_queue WHERE unsubscribe_token = ?1 LIMIT 1")
-    .bind(token)
-    .first<{ user_id: string; to_email: string }>();
+  const item = await findUnsubscribeTarget(db, token);
   if (!item) return { unsubscribed: false, email: null };
 
   const email = item.to_email.trim().toLowerCase();
