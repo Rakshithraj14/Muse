@@ -309,6 +309,38 @@ describe("score-lead failure paths", () => {
     expect(gpunet).toHaveBeenCalledTimes(calls);
   });
 
+  it("does not charge for an unchanged lead again next month, but tries again once it was edited", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-31T09:00:00.000Z"), toFake: ["Date"] });
+    const id = idOf(52);
+    gpunet.mockResolvedValueOnce(says("", "content_filter"));
+    expect((await scoreLead({ id, ...CONTACT })).status).toBe(422);
+    vi.setSystemTime(new Date("2027-01-02T09:00:00.000Z"));
+    expect(await scoreLead({ id, ...CONTACT })).toMatchObject({ status: 422, body: { quota: { used: 0 } } });
+    expect(gpunet).toHaveBeenCalledTimes(1);
+    expect(await scoreLead({ id, ...CONTACT, name: "Meera N" })).toMatchObject({ status: 200, body: { quota: { used: 1 } } });
+  });
+
+  it("counts every failure of a lead that keeps changing, up to the limit", async () => {
+    setLimit(2);
+    const id = idOf(53);
+    gpunet.mockImplementation(async () => says("", "content_filter"));
+    const ask = async (name: string) => (await scoreLead({ id, ...CONTACT, name })).status;
+    expect([await ask("A"), await ask("B"), await ask("C"), await ask("D")]).toEqual([422, 422, 402, 402]);
+    expect(gpunet).toHaveBeenCalledTimes(2);
+  });
+
+  it("tries a failed lead again after the company profile changed, once for parallel requests", async () => {
+    const id = idOf(54);
+    gpunet.mockResolvedValueOnce(says("", "content_filter"));
+    await scoreLead({ id, ...CONTACT });
+    await user.send("PUT", "/company-profile", { ...PROFILE, offering: "Cotton yarn" });
+    const replies = await Promise.all([1, 2, 3].map(() => scoreLead({ id, ...CONTACT })));
+    expect(replies.filter(({ status }) => status === 200).length).toBeGreaterThanOrEqual(1);
+    expect(replies.every(({ status }) => status === 200 || status === 409)).toBe(true);
+    expect(gpunet).toHaveBeenCalledTimes(2);
+    expect((await user.send("GET", "/ai/quota")).body.quota.used).toBe(2);
+  });
+
   it("asks once more after an unusable answer and counts 1 scan", async () => {
     setLimit(1);
     gpunet.mockResolvedValueOnce(says("Great fit!"));

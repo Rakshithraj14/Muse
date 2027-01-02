@@ -214,7 +214,7 @@ describe("team AI quota shared pool", () => {
   it("blocks atomically if the member is removed between pool resolution and reservation", async () => {
     setTeamLimit(5);
     let fired = false;
-    api.db.before("INSERT", () => {
+    api.db.before("UPDATE scans", () => {
       if (fired) return;
       fired = true;
       api.db.sqlite

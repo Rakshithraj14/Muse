@@ -59,6 +59,8 @@ interface StoredFailure {
   status: number;
   code: string;
   message: string;
+  /** What the AI was asked about, if the same id may ask about something else later. */
+  input?: string;
 }
 
 /** Longer than a scan can take. A pending scan older than this was cut off. */
@@ -161,10 +163,10 @@ function toQuota(used: number, limit: number, now: Date, pool: AiPool): ScanQuot
  * Takes one scan from the active quota pool (the user's own, or their running team owner's).
  * Counting, membership verification, and adding happen in one statement so parallel requests
  * cannot go over the limit and a revoked member or lapsed owner plan blocks immediately.
- * The same scan id for the same user never takes two in a month: a counted failure is thrown
- * again, without asking the AI, until the next month lets the id try once more.
+ * The same scan id for the same user never takes two: a counted failure is thrown again, without
+ * asking the AI. Only if it was about another `input` is the id free for a new scan.
  */
-export async function reserveScan(env: Env, userId: string, id: string): Promise<Reservation> {
+export async function reserveScan(env: Env, userId: string, id: string, input?: string): Promise<Reservation> {
   const now = new Date();
   const pool = await resolveAiPool(env, userId, now);
   const startedAt = now.toISOString();
@@ -172,7 +174,12 @@ export async function reserveScan(env: Env, userId: string, id: string): Promise
   const wsEnabled = env.WORKSPACES_ENABLED === "true" ? 1 : 0;
   const values = [userId, id, startedAt.slice(0, 7), startedAt, oldest, pool.poolUserId, wsEnabled];
 
-  const [added, state] = await env.DB.batch<StateRow>([
+  const [, added, state] = await env.DB.batch<StateRow>([
+    // The old failure stays counted under another id, which no client can send.
+    env.DB.prepare(
+      `UPDATE scans SET id = id || ':' || started_at
+       WHERE user_id = ?1 AND id = ?2 AND status = 'failed' AND json_extract(result, '$.input') <> ?3`,
+    ).bind(userId, id, input ?? null),
     dbPrepareInsert(env.DB, values),
     env.DB.prepare(
       `SELECT ${USED} AS used, ${LIMIT} AS quota, ${POOL_VALID} AS pool_valid,
@@ -212,9 +219,8 @@ function dbPrepareInsert(db: D1Database, values: Array<string | number>): D1Prep
          SET period = excluded.period,
              status = 'pending',
              started_at = excluded.started_at,
-             pool_user_id = excluded.pool_user_id,
-             result = NULL
-         WHERE (scans.status = 'failed' AND (scans.result IS NULL OR scans.period <> excluded.period))
+             pool_user_id = excluded.pool_user_id
+         WHERE (scans.status = 'failed' AND scans.result IS NULL)
            OR (scans.status = 'pending' AND scans.started_at <= ?5)
        RETURNING id`,
     )
@@ -231,10 +237,11 @@ export async function settleScan(
   id: string,
   startedAt: string,
   outcome: StoredScanResult | CountedFailure | null,
+  input?: string,
 ): Promise<void> {
   const failure: StoredFailure | null =
     outcome instanceof CountedFailure
-      ? { kind: "failure", status: outcome.status, code: outcome.code, message: outcome.message }
+      ? { kind: "failure", status: outcome.status, code: outcome.code, message: outcome.message, input }
       : null;
   const status = outcome && !failure ? "done" : "failed";
   const result = failure ?? outcome;

@@ -19,6 +19,14 @@ import {
 const FALLBACK = "This request was not counted.";
 const COUNTED = "This request counts toward your monthly AI limit.";
 
+/** Changes when the lead, the profile or the criteria do. Hashed, as it outlives the lead. */
+async function fingerprint(contact: ContactFields, profileHash: string): Promise<string> {
+  const { name, phone, email, company, website } = contact;
+  const text = JSON.stringify([name, phone, email, company, website, profileHash]);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 function newScanId(): string {
   const bytes = new Uint8Array(16);
   crypto.getRandomValues(bytes);
@@ -53,7 +61,19 @@ export async function scoreLead(
   }
 
   const id = input.id ?? newScanId();
-  const reservation = await reserveScan(env, user.id, id);
+  const contact: ContactFields = {
+    name: input.name,
+    phone: input.phone,
+    email: input.email,
+    company: input.company,
+    website: input.website,
+  };
+  const scoring = await findScoringCriteria(env.DB, user.id);
+  const profileHash = companyProfileFingerprint(profile, scoring);
+  // The app sends the lead's id again on every visit. A lead the AI could not score is only worth
+  // another scan once something about it changed.
+  const asked = await fingerprint(contact, profileHash);
+  const reservation = await reserveScan(env, user.id, id, asked);
   if (reservation.kind === "limit") throw limitReached(reservation.quota);
   if (reservation.kind === "pending") {
     throw new HttpError(409, "scan_running", "This lead is already being scored.", {}, { "Retry-After": "3" });
@@ -72,22 +92,12 @@ export async function scoreLead(
 
   const settle = async (result: StoredLeadScore | CountedFailure | null) => {
     try {
-      await settleScan(env.DB, user.id, id, reservation.startedAt, result);
+      await settleScan(env.DB, user.id, id, reservation.startedAt, result, asked);
     } catch (error) {
       // Return the score to the user even if D1 blips; the pending row expires on its own.
       console.error("A lead score could not be settled.", error);
     }
   };
-
-  const contact: ContactFields = {
-    name: input.name,
-    phone: input.phone,
-    email: input.email,
-    company: input.company,
-    website: input.website,
-  };
-  const scoring = await findScoringCriteria(env.DB, user.id);
-  const profileHash = companyProfileFingerprint(profile, scoring);
 
   try {
     // One deadline for both tries, so the reservation cannot run out while the second is running.

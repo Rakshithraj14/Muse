@@ -162,16 +162,13 @@ describe("when the AI refuses the photo", () => {
     expect(gemini).toHaveBeenCalledTimes(1);
   });
 
-  it("lets the same scan try again in the next month, which then counts there", async () => {
+  it("repeats the refusal in the next month too, without counting there", async () => {
     vi.useFakeTimers({ now: new Date("2026-12-31T23:00:00.000Z"), toFake: ["Date"] });
     gemini.mockImplementationOnce(refusals[1][1]);
     expect((await scan(idOf(1))).status).toBe(422);
     vi.setSystemTime(new Date("2027-01-01T00:00:00.000Z"));
-    // An outage gives the new month's scan back, and the old refusal is gone.
-    gemini.mockImplementationOnce(async () => new Response("", { status: 503 }));
-    expect((await scan(idOf(1))).status).toBe(503);
-    expect((await user.send("GET", "/ai/quota")).body.quota.used).toBe(0);
-    expect((await scan(idOf(1))).body.quota.used).toBe(1);
+    expect(await scan(idOf(1))).toMatchObject({ status: 422, body: { quota: { used: 0 } } });
+    expect(gemini).toHaveBeenCalledTimes(1);
   });
 
   it("is never passed by parallel refusals", async () => {
@@ -206,9 +203,6 @@ describe("a malformed AI answer", () => {
     ["with a field missing", JSON.stringify({ contact: { name: "Meera" }, score: SCORE })],
     ["with a number as name", JSON.stringify({ contact: { ...CONTACT, name: 7 }, score: SCORE })],
     ["with an endless name", JSON.stringify({ contact: { ...CONTACT, name: "x".repeat(501) }, score: SCORE })],
-    ["with 140 points", JSON.stringify({ contact: CONTACT, score: { ...SCORE, points: 140 } })],
-    ["with points as text", JSON.stringify({ contact: CONTACT, score: { ...SCORE, points: "82" } })],
-    ["without the score", JSON.stringify({ contact: CONTACT, score: null })],
   ])("is refused and counted: %s", async (_name, text) => {
     gemini.mockImplementationOnce(async () => says(text));
     expect(await scan()).toMatchObject({
@@ -216,6 +210,15 @@ describe("a malformed AI answer", () => {
       body: { error: { code: "ai_bad_answer", message: expect.stringContaining("counts toward") }, quota: { used: 1 } },
     });
     expect((await user.send("GET", "/ai/quota")).body.quota.used).toBe(1);
+  });
+
+  it.each([
+    ["with 140 points", { contact: CONTACT, score: { ...SCORE, points: 140 } }],
+    ["with points as text", { contact: CONTACT, score: { ...SCORE, points: "82" } }],
+    ["without the score", { contact: CONTACT, score: null }],
+  ])("keeps the contact and counts once when only the score is unusable: %s", async (_name, answer) => {
+    answers(answer);
+    expect(await scan()).toMatchObject({ status: 200, body: { contact: CONTACT, score: null, quota: { used: 1 } } });
   });
 
   it("leaves out single details that make no sense, and says which", async () => {

@@ -29,7 +29,7 @@ export function unmarkLeadScoringInFlight(id: string): void {
 /**
  * Scores the leads without a score, one at a time, while the leads are on screen. Each lead is
  * tried once per visit. Failures stay silent: the next visit tries again, and gets the same answer
- * without a new scan if the failure counted.
+ * without a new scan if the failure counted and the lead is unchanged.
  */
 export class AutoScoreVisit {
   readonly #options: VisitOptions;

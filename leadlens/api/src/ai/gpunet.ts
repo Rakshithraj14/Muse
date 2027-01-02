@@ -33,6 +33,11 @@ export const GPUNET_USER_AGENT =
 
 export const TIMEOUT_MS = 60_000;
 
+/** Finish reasons, of OpenAI-compatible APIs and of z.ai's own, that mean the model will not answer. */
+const REFUSALS = ["content_filter", "sensitive"];
+/** Finish reasons that mean the provider failed halfway, with status 200 all the same. */
+const OUTAGES = ["network_error", "error"];
+
 type GpunetStage = "vision" | "scoring" | "company_profile" | "event_poster" | "event_summary";
 
 interface ChatMessageContentPart {
@@ -162,7 +167,12 @@ export function gpunetReader({
       ],
       deadline,
       "scoring",
-    );
+    ).catch((error: unknown) => {
+      // The card itself was read, which is worth keeping without a score.
+      if (!(error instanceof ProviderError) || error.kind !== "refused") throw error;
+      console.warn("GPUNET read a card but refused to score it.");
+      return undefined;
+    });
 
     const score =
       scoringAnswer && typeof scoringAnswer === "object" && !Array.isArray(scoringAnswer) && "score" in scoringAnswer
@@ -306,11 +316,14 @@ function contentOf(answer: ChatCompletionAnswer | null, stage: GpunetStage): unk
   const choice = answer?.choices?.[0];
   // Gateways also report their own errors with status 200. The model said nothing, good or bad.
   if (!choice) throw new ProviderError("unavailable", `GPUNET sent no ${stage} answer.`);
-  const reason = choice?.finish_reason ?? "";
-  if (reason === "content_filter") {
+  const reason = choice.finish_reason ?? "";
+  if (OUTAGES.includes(reason)) {
+    throw new ProviderError("unavailable", `GPUNET broke off the ${stage} answer: ${reason}`);
+  }
+  if (REFUSALS.includes(reason)) {
     throw new ProviderError("refused", `GPUNET refused the ${stage} request: ${reason}`);
   }
-  const content = choice?.message?.content;
+  const content = choice.message?.content;
   const text =
     typeof content === "string"
       ? content

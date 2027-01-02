@@ -232,11 +232,16 @@ describe("GPUNET failure paths", () => {
     expect(rows()).toEqual(["done"]);
   });
 
-  it.each(["vision", "scoring"])("counts a content_filter refusal of the %s step", async (step) => {
-    if (step === "scoring") gpunet.mockResolvedValueOnce(says({ contact: CONTACT }));
-    gpunet.mockResolvedValueOnce(says("", "content_filter"));
+  it.each(["content_filter", "sensitive"])("counts a %s refusal of the card", async (reason) => {
+    gpunet.mockResolvedValueOnce(says("", reason));
     expect(await scan()).toMatchObject({ status: 422, body: { error: { code: "card_refused" }, quota: { used: 1 } } });
     expect(await used()).toBe(1);
+  });
+
+  it.each(["network_error", "error"])("takes finish reason %s for an outage and does not count it", async (reason) => {
+    gpunet.mockResolvedValueOnce(says("", reason));
+    expect(await scan()).toMatchObject({ status: 503, body: { error: { code: "ai_unavailable" } } });
+    expect(await used()).toBe(0);
   });
 
   it("handles failures on the scoring step without counting the scan", async () => {
@@ -274,13 +279,18 @@ describe("GPUNET failure paths", () => {
     ["null score", JSON.stringify({ score: null })],
     ["out of range points", JSON.stringify({ score: { ...SCORE, points: 140 } })],
     ["points as string", JSON.stringify({ score: { ...SCORE, points: "82" } })],
-  ])("rejects malformed scoring output (%s) with 502 and counts it", async (_name, payload) => {
+  ])("keeps the contact after malformed scoring output (%s) and counts once", async (_name, payload) => {
     gpunet
       .mockResolvedValueOnce(says({ contact: CONTACT }))
       .mockResolvedValueOnce(says(payload));
     const result = await scan();
-    expect(result).toMatchObject({ status: 502, body: { error: { code: "ai_bad_answer" } } });
+    expect(result).toMatchObject({ status: 200, body: { contact: CONTACT, score: null } });
     expect(await used()).toBe(1);
+  });
+
+  it("keeps the contact when only the score is refused", async () => {
+    gpunet.mockResolvedValueOnce(says({ contact: CONTACT })).mockResolvedValueOnce(says("", "content_filter"));
+    expect(await scan()).toMatchObject({ status: 200, body: { contact: CONTACT, score: null, quota: { used: 1 } } });
   });
 
   it("refuses oversized images locally before calling GPUNET or consuming quota", async () => {

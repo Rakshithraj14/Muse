@@ -713,11 +713,11 @@ function AiReviewCard({
           </div>
         ) : (
           <p className="text-[0.875rem] text-muted">
-            Add your company profile in{" "}
+            This card has no score. Scores and pitches need your company profile, which you can check in{" "}
             <a href="#/settings?tab=ai" className="font-semibold text-accent-text hover:underline">
               Settings
-            </a>{" "}
-            to score future scans and draft pitches.
+            </a>
+            .
           </p>
         )}
       </section>

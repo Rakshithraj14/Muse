@@ -12,16 +12,13 @@ export const contactSchema = z.object({
   website: text(2000),
 });
 
-const answerSchema = z.object({
-  contact: contactSchema,
-  score: z
-    .object({
-      points: z.number().min(0).max(100),
-      why: text(1000).min(1),
-      pitch: text(1000).min(1),
-      breakdown: z.unknown().optional(),
-    })
-    .nullish(),
+const answerSchema = z.object({ contact: contactSchema, score: z.unknown() });
+
+const scoreSchema = z.object({
+  points: z.number().min(0).max(100),
+  why: text(1000).min(1),
+  pitch: text(1000).min(1),
+  breakdown: z.unknown().optional(),
 });
 
 /** Cuts instead of refusing: a long answer is still a good one. Never leaves half an emoji behind. */
@@ -80,7 +77,7 @@ export interface CardReading {
   score: LeadScore | null;
 }
 
-/** Null if the answer cannot be used. */
+/** Null if the contact cannot be used. One that can is kept without its score if only that is unusable. */
 export function checkAnswer(answer: unknown, wantsScore: boolean): CardReading | null {
   const result = answerSchema.safeParse(answer);
   if (!result.success) {
@@ -88,7 +85,7 @@ export function checkAnswer(answer: unknown, wantsScore: boolean): CardReading |
     console.warn("AI answer refused:", result.error.issues.map(({ path, code }) => `${path.join(".")} ${code}`).join(", "));
     return null;
   }
-  const { contact, score } = result.data;
+  const { contact } = result.data;
 
   const unclear = (Object.keys(PLAUSIBLE) as Array<keyof typeof PLAUSIBLE>).filter(
     (field) => contact[field] && !PLAUSIBLE[field](contact[field]),
@@ -96,10 +93,12 @@ export function checkAnswer(answer: unknown, wantsScore: boolean): CardReading |
   for (const field of unclear) contact[field] = "";
 
   if (!wantsScore || !Object.values(contact).some(Boolean)) return { contact, unclear, score: null };
-  if (!score) {
-    console.warn("AI answer refused: the score is missing.");
-    return null;
+  const scored = scoreSchema.safeParse(result.data.score);
+  if (!scored.success) {
+    console.warn("AI score left out:", scored.error.issues.map(({ path, code }) => `${path.join(".") || "score"} ${code}`).join(", "));
+    return { contact, unclear, score: null };
   }
+  const score = scored.data;
   const points = Math.round(score.points);
   const breakdown = checkBreakdown(score.breakdown);
   const leadScore: LeadScore = { rating: ratingOf(points), points, why: score.why, pitch: score.pitch };
