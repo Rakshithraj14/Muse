@@ -141,9 +141,11 @@ export function describeExtraPaymentState(
   const amount = formatBillingAmount(extra.amountPaise, extra.currency);
   switch (extra.state) {
     case "duplicate_kept":
+      // Refunds are started by hand, and the API only learns of one once it is processed. So this
+      // must not promise that one is on its way.
       return {
         badge: "Duplicate charge",
-        text: `Charged twice: ${amount}, refund pending`,
+        text: `Charged twice: ${amount}, not refunded`,
         tone: "danger",
       };
     case "duplicate_partially_refunded": {

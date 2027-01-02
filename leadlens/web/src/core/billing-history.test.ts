@@ -222,7 +222,7 @@ describe("describeExtraPaymentState", () => {
   it("describes all duplicate payment states with their own amount and currency", () => {
     expect(describeExtraPaymentState(makeExtra({ state: "duplicate_kept", amountPaise: 49_900 }))).toEqual({
       badge: "Duplicate charge",
-      text: "Charged twice: ₹499, refund pending",
+      text: "Charged twice: ₹499, not refunded",
       tone: "danger",
     });
     expect(
@@ -248,6 +248,16 @@ describe("describeExtraPaymentState", () => {
     );
     expect(usd.text).toContain("12");
     expect(usd.text).not.toContain("₹");
+  });
+
+  it("never says that a refund is pending, as the API only knows processed ones", () => {
+    for (const [state, refundedPaise] of [
+      ["duplicate_kept", 0],
+      ["duplicate_partially_refunded", 20_000],
+      ["duplicate_refunded", 49_900],
+    ] as const) {
+      expect(describeExtraPaymentState(makeExtra({ state, refundedPaise })).text).not.toMatch(/pending|on its way/i);
+    }
   });
 });
 

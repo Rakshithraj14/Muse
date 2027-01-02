@@ -177,7 +177,8 @@ describe("BillingHistorySection", () => {
     expect(html).toContain("Fully refunded, month taken back on");
     expect(html).toContain("Fully refunded, month update pending");
     expect(html).toContain("Not counted in INR total");
-    expect(html).toContain("Charged twice: ₹1,500, refund pending");
+    expect(html).toContain("Charged twice: ₹1,500, not refunded");
+    expect(html).not.toContain("refund pending");
     expect(html).toContain("Charged twice: ₹1,500, ₹400 refunded of ₹1,500");
     expect(html).toContain("Charged twice: ₹1,500, refunded");
     expect(html).toContain("1 incomplete checkout (not charged)");
