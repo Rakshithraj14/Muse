@@ -899,6 +899,242 @@ describe("Queue failure paths and cron handler", () => {
       await processMailQueue(api.env, at(30));
       expect(recipients).toHaveLength(2);
     });
+
+    describe("and another lead with the same address", () => {
+      const DUPLICATE = { status: "stopped", code: "duplicate" };
+      const SENT = { status: "sent", code: null };
+      const queue = (...leads: number[]) =>
+        asha.send("POST", "/mail/queue", { leadIds: leads.map((n) => idOf(n)), sendNow: true });
+      const itemOf = (lead: number) =>
+        sqlAll<{ id: string }>("SELECT id FROM mail_queue WHERE lead_id = ?", idOf(lead))[0]!.id;
+      const retry = (lead: number) => asha.send("POST", `/mail/queue/${itemOf(lead)}/retry`);
+
+      beforeEach(() => seedLead(asha, idOf(63), { email: " One@Example.com ", scoreRating: "hot" }));
+
+      /** Both copies wait in the queue, as they did before the second one was refused there. */
+      async function queueBoth() {
+        await seedLead(asha, idOf(64), { email: "other@example.com", scoreRating: "hot" });
+        expect((await queue(64)).body.queued).toHaveLength(1);
+        sqlRun("UPDATE mail_queue SET to_email = 'one@example.com' WHERE lead_id = ?", idOf(64));
+      }
+
+      it("is queued for one of them, also when both are queued at once", async () => {
+        sqlRun("DELETE FROM mail_queue");
+        const replies = await Promise.all([queue(61), queue(63), queue(61, 63)]);
+        expect(replies.flatMap(({ body }) => body.queued)).toHaveLength(1);
+        expect(replies.flatMap(({ body }) => body.skipped.map((s: { reason: string }) => s.reason))).toEqual(
+          Array(3).fill("Already queued or sent"),
+        );
+        gmail(ok);
+        await processMailQueue(api.env, at(0));
+        expect((await queue(61, 63)).body.queued).toEqual([]);
+        await processMailQueue(api.env, at(15));
+        expect(recipients).toEqual(["one@example.com"]);
+      });
+
+      it("is not queued for the other one when it may have been sent", async () => {
+        gmail(() => { throw new TypeError("socket closed"); });
+        await processMailQueue(api.env, at(0));
+        expect((await queue(63)).body).toMatchObject({ queued: [], skipped: [{ reason: "Already queued or sent" }] });
+      });
+
+      it("is queued for the other one when it was cancelled, and never when only the address is the same", async () => {
+        expect((await asha.send("POST", `/mail/queue/${itemOf(61)}/cancel`)).status).toBe(200);
+        expect((await queue(63)).body.queued).toHaveLength(1);
+        // Another name makes another email, and another user's mail is not ours.
+        await seedLead(asha, idOf(65), { name: "Ravi Shah", email: "one@example.com", scoreRating: "hot" });
+        expect((await queue(65)).body.queued).toHaveLength(1);
+        const ravi = await api.signIn("ravi");
+        upgradeToPro(ravi.id);
+        await confirmAndEnable(ravi);
+        await seedLead(ravi, idOf(61), { email: "one@example.com", scoreRating: "hot" });
+        sqlRun("UPDATE mail_queue SET body = replace(body, 'asha', 'ravi')");
+        expect((await ravi.send("POST", "/mail/queue", { leadIds: [idOf(61)], sendNow: true })).body.queued).toHaveLength(1);
+      });
+
+      it("is sent once when both copies were queued already, also by runs that overlap", async () => {
+        await queueBoth();
+        gmail(async (count) => {
+          await new Promise((r) => setTimeout(r, 10));
+          return ok(count);
+        });
+        await Promise.all([processMailQueue(api.env, at(0)), processMailQueue(api.env, at(0))]);
+        await processMailQueue(api.env, at(15));
+        expect(recipients).toEqual(["one@example.com"]);
+        expect(rows()).toEqual([SENT, DUPLICATE]);
+
+        // A retry of the copy is refused and changes nothing.
+        const copy = sqlAll<{ lead_id: string }>("SELECT lead_id FROM mail_queue WHERE status = 'stopped'")[0]!;
+        expect(await retry(Number(copy.lead_id))).toMatchObject({ status: 409, body: { error: { code: "already_sent" } } });
+        expect(rows()).toEqual([SENT, DUPLICATE]);
+      });
+
+      it("is sent for the other one when Gmail refused the first", async () => {
+        await queueBoth();
+        gmail((count) => (count === 1 ? Response.json({ error: { message: "Down" } }, { status: 503 }) : ok(count)));
+        await processMailQueue(api.env, at(0));
+        await processMailQueue(api.env, at(15));
+        expect(recipients).toHaveLength(2);
+        expect(rows()).toEqual([SENT, DUPLICATE]);
+      });
+
+      it("is left to the user when it may have been sent, and can be retried", async () => {
+        await queueBoth();
+        gmail((count) => {
+          if (count === 1) throw new TypeError("socket closed");
+          return ok(count);
+        });
+        await processMailQueue(api.env, at(0));
+        await processMailQueue(api.env, at(15));
+        expect(recipients).toHaveLength(1);
+        expect(rows()).toEqual([{ status: "failed", code: "interrupted" }, DUPLICATE]);
+        const [lost] = sqlAll<{ id: string }>("SELECT id FROM mail_queue WHERE status = 'failed'");
+        expect((await asha.send("POST", `/mail/queue/${lost!.id}/retry`)).status).toBe(200);
+        expect((await processMailQueue(api.env, at(30))).sent).toBe(1);
+      });
+
+      it("can be retried when both copies may have been sent, and then goes out once", async () => {
+        await queueBoth();
+        sqlRun("UPDATE mail_queue SET status = 'failed', last_error_code = 'interrupted'");
+        gmail(ok);
+        expect((await retry(61)).status).toBe(200);
+        expect((await retry(64)).status).toBe(200);
+        await processMailQueue(api.env, at(0));
+        await processMailQueue(api.env, at(15));
+        expect(recipients).toEqual(["one@example.com"]);
+        expect(rows()).toEqual([SENT, DUPLICATE]);
+      });
+    });
+  });
+
+  describe("retrying an old email of a lead", () => {
+    const retry = (id: string) => asha.send("POST", `/mail/queue/${id}/retry`);
+    const ALREADY_QUEUED = { status: 409, body: { error: { code: "already_queued" } } };
+    let old: string;
+    let current: string;
+
+    beforeEach(async () => {
+      await confirmAndEnable(asha);
+      await seedLead(asha, idOf(66), { email: "again@example.com", scoreRating: "hot" });
+      const queue = async () =>
+        (await asha.send("POST", "/mail/queue", { leadIds: [idOf(66)], sendNow: true })).body.queued[0].id;
+      old = await queue();
+      await asha.send("POST", `/mail/queue/${old}/cancel`);
+      current = await queue();
+    });
+
+    it.each(["pending", "retry", "sending"])("is refused while another one of that lead is %s", async (status) => {
+      sqlRun("UPDATE mail_queue SET status = ? WHERE id = ?", status, current);
+      const before = sqlAll("SELECT * FROM mail_queue ORDER BY id");
+      expect(await retry(old)).toMatchObject(ALREADY_QUEUED);
+      expect(sqlAll("SELECT * FROM mail_queue ORDER BY id")).toEqual(before);
+    });
+
+    it("queues one of them when two are retried at once", async () => {
+      await asha.send("POST", `/mail/queue/${current}/cancel`);
+      const replies = await Promise.all([retry(old), retry(current)]);
+      expect(replies.map(({ status }) => status).sort()).toEqual([200, 409]);
+      expect(sqlAll("SELECT id FROM mail_queue WHERE status = 'pending'")).toHaveLength(1);
+    });
+
+    it("still answers 404 for an unknown email and 503 while the database is down", async () => {
+      expect((await retry(idOf(999))).status).toBe(404);
+      api.db.outage = new Error("D1_ERROR: Network connection lost.");
+      expect((await retry(old)).status).toBe(503);
+      api.db.outage = null;
+      expect(await retry(old)).toMatchObject(ALREADY_QUEUED);
+    });
+  });
+
+  describe("a scheduled run in which the database fails for one user", () => {
+    let recipients: string[];
+    let broken: string;
+    const mailOf = (user: string) => sqlAll("SELECT status FROM mail_queue WHERE user_id = ? ORDER BY id", user);
+
+    beforeEach(async () => {
+      recipients = [];
+      for (const [i, name] of ["asha", "ravi", "tara"].entries()) {
+        const person = name === "asha" ? asha : await api.signIn(name);
+        upgradeToPro(person.id);
+        await connectViaOAuth(person, { email: `${name}@gmail.example` });
+        await confirmAndEnable(person);
+        for (const n of [1, 2]) {
+          const id = idOf(700 + i * 10 + n);
+          await seedLead(person, id, { email: `${name}${n}@example.com`, scoreRating: "hot" });
+          await person.send("POST", "/mail/queue", { leadIds: [id], sendNow: true });
+        }
+      }
+      // The first one that the run gets to, so that the others come after.
+      broken = sqlAll<{ user_id: string }>("SELECT * FROM mail_schedule_settings WHERE enabled = 1")[0]!.user_id;
+      setGmailTransport({
+        fetcher: async (url, init) => {
+          if (String(url).includes("/token")) return Response.json({ access_token: "ya29.ok" });
+          const { raw } = JSON.parse(String(init?.body));
+          recipients.push(/^To: (.*)$/m.exec(atob(raw.replace(/-/g, "+").replace(/_/g, "/")))![1]!.trim());
+          return Response.json({ id: `m-${recipients.length}`, threadId: `t-${recipients.length}` });
+        },
+      });
+    });
+
+    function breakUpdates(status: string) {
+      api.db.sqlite.exec(
+        `CREATE TRIGGER broken BEFORE UPDATE ON mail_queue WHEN NEW.user_id = '${broken}' AND NEW.status = '${status}'
+         BEGIN SELECT RAISE(ABORT, 'disk failure'); END`,
+      );
+    }
+
+    it("mails everyone else, still fails, and mails that user once the database is back", async () => {
+      breakUpdates("sending");
+      await expect(processMailQueue(api.env, { now: NOW })).rejects.toThrow("disk failure");
+      expect(recipients).toHaveLength(4);
+      expect(mailOf(broken)).toEqual([{ status: "pending" }, { status: "pending" }]);
+      const logged = JSON.stringify(vi.mocked(console.error).mock.calls);
+      expect(logged).toContain(broken);
+      expect(logged).not.toMatch(/@example\.com|ya29|refresh-token/);
+
+      api.db.sqlite.exec("DROP TRIGGER broken");
+      expect(await processMailQueue(api.env, { now: NOW })).toMatchObject({ sent: 2, usersChecked: 3 });
+      expect(new Set(recipients).size).toBe(6);
+      expect(recipients).toHaveLength(6);
+    });
+
+    it("sends nothing more for that user when a sent email cannot be saved, and never repeats it", async () => {
+      breakUpdates("sent");
+      await expect(processMailQueue(api.env, { now: NOW })).rejects.toThrow("disk failure");
+      expect(recipients).toHaveLength(5);
+      expect(mailOf(broken).map(({ status }) => status).sort()).toEqual(["pending", "sending"]);
+
+      api.db.sqlite.exec("DROP TRIGGER broken");
+      await processMailQueue(api.env, { now: new Date(NOW.getTime() + 75 * 60 * 1000) });
+      expect(mailOf(broken).map(({ status }) => status).sort()).toEqual(["failed", "sent"]);
+      expect(new Set(recipients).size).toBe(6);
+      expect(recipients).toHaveLength(6);
+    });
+
+    it("reports the failure to the cron trigger, with what was done for the others", async () => {
+      breakUpdates("sending");
+      vi.setSystemTime(NOW);
+      const pending: Promise<unknown>[] = [];
+      await worker.scheduled!(
+        { cron: "*/15 * * * *", scheduledTime: NOW.getTime(), noRetry() {} } as ScheduledController,
+        api.env,
+        { waitUntil: (p: Promise<unknown>) => void pending.push(p), passThroughOnException() {} } as ExecutionContext,
+      );
+      const [outcome] = await Promise.allSettled(pending);
+      expect(outcome!.status).toBe("rejected");
+      expect(vi.mocked(console.error)).toHaveBeenCalledWith(
+        "Mail run failed for 1 of 3 users:",
+        expect.stringContaining('"sent":4'),
+      );
+    });
+
+    it("still answers 503 to a user who started the run", async () => {
+      api.db.before("UPDATE mail_queue", () => {
+        throw new Error("D1_ERROR: Network connection lost.");
+      });
+      expect((await asha.send("POST", "/mail/queue/process")).status).toBe(503);
+      expect((await asha.send("POST", "/mail/queue/process")).body.result.sent).toBe(2);
+    });
   });
 
   it("keeps to the daily cap when runs overlap, and frees the slot of a send that failed", async () => {

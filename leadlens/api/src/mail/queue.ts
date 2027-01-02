@@ -38,7 +38,16 @@ import {
 import { isWithinScheduleWindow, localDayKey, nextScheduledAt, retryBackoffMs } from "./scheduler";
 
 /** Far longer than one run can take, so that no mail still being sent is taken for a lost one. */
-const INTERRUPTED_AFTER_MS = 60 * 60 * 1000;
+export const INTERRUPTED_AFTER_MS = 60 * 60 * 1000;
+
+/**
+ * Another email of this user with the same address and text as the row of mail_queue that is updated, for
+ * any lead. The token is the only part of two such emails that always differs.
+ */
+const SAME_EMAIL = `SELECT 1 FROM mail_queue o
+  WHERE o.user_id = mail_queue.user_id AND o.id <> mail_queue.id
+    AND lower(o.to_email) = lower(mail_queue.to_email) AND o.subject = mail_queue.subject
+    AND replace(o.body, o.unsubscribe_token, '') = replace(mail_queue.body, mail_queue.unsubscribe_token, '')`;
 
 interface ConnectionRow {
   user_id: string;
@@ -714,8 +723,9 @@ export async function enqueueMail(
       unsubscribeUrlFor(env, unsubToken),
     );
 
-    // Queueing all rated leads again must not repeat an email that a lead already got, or may have got
-    // ('interrupted'). An edited template makes another email. The token is the only part that always differs.
+    // Queueing all rated leads again must not repeat an email that this address already got, or may have got
+    // ('interrupted'), or that waits for it, also as another lead. An edited template makes another email, and
+    // so does another name. The token is the only part that always differs.
     const inserted = await env.DB.prepare(
       `INSERT INTO mail_queue (
          user_id, id, lead_id, lead_name, to_email, rating, subject, body, unsubscribe_token,
@@ -725,9 +735,9 @@ export async function enqueueMail(
        ) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'pending', 0, 3, ?10, ?10, NULL, NULL, NULL, NULL, NULL, NULL, NULL, ?11, ?11
        WHERE NOT EXISTS (
          SELECT 1 FROM mail_queue
-         WHERE user_id = ?1 AND lead_id = ?3 AND to_email = ?5 AND subject = ?7
+         WHERE user_id = ?1 AND lower(to_email) = ?5 AND subject = ?7
            AND replace(body, unsubscribe_token, '') = replace(?8, ?9, '')
-           AND (status IN ('sending', 'sent') OR last_error_code = 'interrupted'))
+           AND (status IN ('pending', 'retry', 'sending', 'sent') OR last_error_code = 'interrupted'))
        ON CONFLICT DO NOTHING
        RETURNING *`,
     )
@@ -780,16 +790,44 @@ export async function cancelQueueItem(env: Env, user: User, itemId: string): Pro
 
 export async function retryQueueItem(env: Env, user: User, itemId: string): Promise<MailQueueItem> {
   const nowIso = new Date().toISOString();
-  const row = await env.DB.prepare(
-    `UPDATE mail_queue
-     SET status = 'pending', attempts = 0, next_attempt_at = ?3, last_error = NULL, last_error_code = NULL, updated_at = ?3
-     WHERE user_id = ?1 AND id = ?2 AND status IN ('failed', 'retry', 'stopped')
-     RETURNING *`,
+  let row: QueueRow | null;
+  try {
+    // An interrupted email is the user's to retry, also if a copy of it was interrupted too. That copy then
+    // no longer stands in the way, as this one is sent for both.
+    const [retried] = await env.DB.batch<QueueRow>([
+      env.DB.prepare(
+        `UPDATE mail_queue
+         SET status = 'pending', attempts = 0, next_attempt_at = ?3, last_error = NULL, last_error_code = NULL, updated_at = ?3
+         WHERE user_id = ?1 AND id = ?2 AND status IN ('failed', 'retry', 'stopped')
+           AND NOT EXISTS (${SAME_EMAIL} AND (o.status = 'sent'
+             OR (o.last_error_code = 'interrupted' AND mail_queue.last_error_code IS NOT 'interrupted')))
+         RETURNING *`,
+      ).bind(user.id, itemId, nowIso),
+      env.DB.prepare(
+        `UPDATE mail_queue
+         SET last_error_code = 'duplicate', updated_at = ?3
+         WHERE user_id = ?1 AND last_error_code = 'interrupted'
+           AND EXISTS (${SAME_EMAIL} AND o.id = ?2 AND o.status = 'pending' AND o.updated_at = ?3)`,
+      ).bind(user.id, itemId, nowIso),
+    ]);
+    row = retried!.results[0] ?? null;
+  } catch (error) {
+    if (error instanceof Error && /UNIQUE constraint failed/.test(error.message)) {
+      throw new HttpError(409, "already_queued", "Another email to this lead is already queued.");
+    }
+    throw error;
+  }
+  if (row) return toQueueItem(row);
+
+  const refused = await env.DB.prepare(
+    "SELECT 1 FROM mail_queue WHERE user_id = ?1 AND id = ?2 AND status IN ('failed', 'retry', 'stopped')",
   )
-    .bind(user.id, itemId, nowIso)
-    .first<QueueRow>();
-  if (!row) throw new HttpError(404, "not_found", "Email cannot be retried.");
-  return toQueueItem(row);
+    .bind(user.id, itemId)
+    .first();
+  if (refused) {
+    throw new HttpError(409, "already_sent", "The same email was already sent, or may have been sent, to this address.");
+  }
+  throw new HttpError(404, "not_found", "Email cannot be retried.");
 }
 
 export async function markQueueItemReplied(env: Env, user: User, itemId: string): Promise<MailQueueItem> {
@@ -937,7 +975,6 @@ export async function processMailQueue(
   options: { userId?: string; now?: Date; ignoreSchedule?: boolean; maxPerUser?: number } = {},
 ): Promise<MailProcessResult> {
   const now = options.now ?? new Date();
-  const nowIso = now.toISOString();
   const summary: MailProcessResult = {
     usersChecked: 0,
     sent: 0,
@@ -957,345 +994,383 @@ export async function processMailQueue(
     : env.DB.prepare("SELECT * FROM mail_schedule_settings WHERE enabled = 1");
   const { results: settingsRows } = await settingsQuery.all<SettingsRow>();
 
+  const errors: unknown[] = [];
   for (const sRow of settingsRows) {
     summary.usersChecked++;
-    const { settings } = loadSettingsAndTemplates(sRow);
-
-    if (!settings.previewConfirmedAt) {
-      summary.skippedUnconfirmed++;
-      continue;
-    }
-    if (!options.ignoreSchedule && !isWithinScheduleWindow(settings, now)) {
-      summary.skippedSchedule++;
-      continue;
-    }
-
-    const entitled = await env.DB.prepare(
-      `SELECT
-         ${planAt("?2", "?1")} AS plan,
-         EXISTS (SELECT 1 FROM workspace_members m WHERE m.user_id = ?1 AND ${teamRuns("m.workspace_id", "?2")}) AS in_team`,
-    )
-      .bind(sRow.user_id, nowIso)
-      .first<{ plan: string; in_team: number }>();
-    const hasAccess =
-      entitled &&
-      (entitled.plan !== "free" || (env.WORKSPACES_ENABLED === "true" && entitled.in_team === 1));
-    if (!hasAccess) continue;
-
-    const conn = await env.DB.prepare("SELECT * FROM gmail_connections WHERE user_id = ?1")
-      .bind(sRow.user_id)
-      .first<ConnectionRow>();
-    if (!conn || conn.status !== "connected") continue;
-
-    // A run that was cut off leaves its mail in 'sending', where it takes a place of the daily cap and
-    // cannot be cancelled. It may have been sent, so only the user can decide to send it again.
-    await env.DB.prepare(
-      `UPDATE mail_queue
-       SET status = 'failed', last_error = ?3, last_error_code = 'interrupted', updated_at = ?4
-       WHERE user_id = ?1 AND status = 'sending' AND updated_at <= ?2`,
-    )
-      .bind(
-        sRow.user_id,
-        new Date(now.getTime() - INTERRUPTED_AFTER_MS).toISOString(),
-        "Sending was interrupted. Check your Gmail Sent folder before you retry.",
-        nowIso,
-      )
-      .run();
-
-    const today = localDayKey(settings.timezone, now);
-    const sentRow = await env.DB.prepare(
-      "SELECT COUNT(*) AS count FROM mail_queue WHERE user_id = ?1 AND sent_day = ?2 AND status = 'sent'",
-    )
-      .bind(sRow.user_id, today)
-      .first<{ count: number }>();
-    let sentToday = sentRow?.count ?? 0;
-    if (sentToday >= settings.dailyCap) {
-      summary.skippedDailyCap++;
-      continue;
-    }
-
-    let refreshToken: string;
     try {
-      refreshToken = await decryptRefreshToken(env, conn.encrypted_refresh_token, sRow.user_id);
+      await processUserMail(env, sRow, now, options, summary);
     } catch (error) {
-      console.error(`Could not decrypt Gmail token for user ${sRow.user_id}.`, error);
-      await markConnectionError(
-        env.DB,
-        sRow.user_id,
-        "revoked",
-        "Stored Gmail token could not be decrypted. Please reconnect Gmail.",
-        "decrypt_failed",
-        nowIso,
-      );
-      summary.tokenRevoked++;
-      continue;
+      // Ends the run of this user only. What is left of their batch waits for the next run.
+      console.error(`Mail run failed for user ${sRow.user_id}.`, error);
+      errors.push(error);
     }
-    if (isUnboundToken(conn.encrypted_refresh_token)) {
-      await bindToken(env, conn, refreshToken).catch((error: unknown) => {
-        // The token works as it is, and the next run tries again.
-        console.error(`Could not bind the Gmail token of user ${sRow.user_id}.`, error);
-      });
-    }
-
-    let accessToken: string;
-    try {
-      accessToken = await refreshGmailAccessToken(env, refreshToken);
-    } catch (error) {
-      if (error instanceof GmailApiError && error.kind === "token_revoked") {
-        await markConnectionError(env.DB, sRow.user_id, "revoked", error.message, "token_revoked", nowIso);
-        summary.tokenRevoked++;
-        continue;
-      }
-      if (error instanceof GmailApiError && error.kind === "quota_exceeded") {
-        summary.quotaHit++;
-        continue;
-      }
-      console.error(`Failed refreshing Gmail token for user ${sRow.user_id}.`, error);
-      continue;
-    }
-
-    // Stop on reply where detectable (only if user granted gmail.readonly scope).
-    if (hasOAuthScope(conn.scope, GMAIL_READONLY_SCOPE)) {
-      const replyCheckOk = await checkRepliesForUser(env, conn, accessToken, nowIso, summary);
-      if (!replyCheckOk) continue;
-    }
-
-    const remainingCap = Math.min(options.maxPerUser ?? 25, settings.dailyCap - sentToday);
-    const { results: dueRows } = await env.DB.prepare(
-      `SELECT id FROM mail_queue
-       WHERE user_id = ?1 AND status IN ('pending', 'retry') AND next_attempt_at <= ?2
-       ORDER BY scheduled_for ASC, created_at ASC
-       LIMIT ?3`,
-    )
-      .bind(sRow.user_id, nowIso, remainingCap)
-      .all<{ id: string }>();
-
-    for (const candidate of dueRows) {
-      if (sentToday >= settings.dailyCap) {
-        summary.skippedDailyCap++;
-        break;
-      }
-
-      // Atomically claim the row so parallel cron runs never send the same message twice. The claim
-      // also takes one place of the daily cap, which counts what other runs are sending right now.
-      // A send that fails leaves 'sending', which gives its place back.
-      const claimed = await env.DB.prepare(
-        `UPDATE mail_queue
-         SET status = 'sending', attempts = attempts + 1, sent_day = ?4, updated_at = ?3
-         WHERE user_id = ?1 AND id = ?2 AND status IN ('pending', 'retry') AND next_attempt_at <= ?3
-           AND (SELECT COUNT(*) FROM mail_queue
-                WHERE user_id = ?1 AND sent_day = ?4 AND status IN ('sent', 'sending')) < ?5
-         RETURNING *`,
-      )
-        .bind(sRow.user_id, candidate.id, nowIso, today, settings.dailyCap)
-        .first<QueueRow>();
-      if (!claimed) continue;
-
-      const emailLower = claimed.to_email.trim().toLowerCase();
-
-      // Re-check suppression right before sending (unsubscribe/bounce may arrive after enqueue).
-      const suppressed = await env.DB.prepare(
-        "SELECT reason FROM mail_suppression_list WHERE user_id = ?1 AND email = ?2",
-      )
-        .bind(sRow.user_id, emailLower)
-        .first<{ reason: MailSuppressionReason }>();
-      if (suppressed) {
-        await env.DB.prepare(
-          `UPDATE mail_queue
-           SET status = 'suppressed', last_error = ?3, last_error_code = ?4, updated_at = ?5
-           WHERE user_id = ?1 AND id = ?2`,
-        )
-          .bind(
-            sRow.user_id,
-            claimed.id,
-            `Suppressed (${suppressed.reason})`,
-            suppressed.reason,
-            nowIso,
-          )
-          .run();
-        summary.suppressed++;
-        continue;
-      }
-
-      if (claimed.lead_id) {
-        // Deleting a lead leaves its queued mail, so this is where that mail ends. Merging two leads
-        // deletes one of them too, but then the person is still there as the other lead.
-        const lead = await env.DB.prepare(
-          `SELECT 1 FROM leads
-           WHERE user_id = ?1 AND deleted_at IS NULL AND (id = ?2 OR lower(trim(email)) = ?3) LIMIT 1`,
-        )
-          .bind(sRow.user_id, claimed.lead_id, emailLower)
-          .first();
-        if (!lead) {
-          await env.DB.prepare(
-            `UPDATE mail_queue
-             SET status = 'stopped', last_error = 'Stopped: lead deleted', last_error_code = 'lead_deleted', updated_at = ?3
-             WHERE user_id = ?1 AND id = ?2`,
-          )
-            .bind(sRow.user_id, claimed.id, nowIso)
-            .run();
-          continue;
-        }
-
-        // Re-check follow-up sequence reply state before sending.
-        const repliedSeq = await env.DB.prepare(
-          "SELECT 1 FROM followup_sequences WHERE user_id = ?1 AND lead_id = ?2 AND status = 'replied' LIMIT 1",
-        )
-          .bind(sRow.user_id, claimed.lead_id)
-          .first();
-        if (repliedSeq) {
-          await env.DB.prepare(
-            `UPDATE mail_queue
-             SET status = 'stopped', last_error = 'Stopped: lead replied', last_error_code = 'replied', replied_at = ?3, updated_at = ?3
-             WHERE user_id = ?1 AND id = ?2`,
-          )
-            .bind(sRow.user_id, claimed.id, nowIso)
-            .run();
-          summary.stoppedOnReply++;
-          continue;
-        }
-      }
-
-      let sent: GmailSendResult;
-      try {
-        sent = await sendViaGmailApi(accessToken, {
-          from: conn.gmail_email,
-          to: claimed.to_email,
-          subject: claimed.subject,
-          body: claimed.body,
-          unsubscribeUrl: unsubscribeUrlFor(env, claimed.unsubscribe_token),
-          unsubscribeMailto: conn.gmail_email,
-        });
-      } catch (error) {
-        if (error instanceof GmailApiError) {
-          if (error.kind === "unconfirmed") {
-            // As for a run that was cut off: only the user can decide to send it again. The rest of the
-            // batch waits for the next run, so that an outage leaves one such email and not all of them.
-            await env.DB.prepare(
-              `UPDATE mail_queue
-               SET status = 'failed', last_error = ?3, last_error_code = 'interrupted', updated_at = ?4
-               WHERE user_id = ?1 AND id = ?2`,
-            )
-              .bind(sRow.user_id, claimed.id, error.message, nowIso)
-              .run();
-            summary.failed++;
-            break;
-          }
-
-          if (error.kind === "token_revoked") {
-            // Do not burn retry attempts when the token itself is revoked.
-            await env.DB.batch([
-              env.DB.prepare(
-                `UPDATE mail_queue
-                 SET status = 'retry', attempts = MAX(0, attempts - 1),
-                     next_attempt_at = ?3, last_error = ?4, last_error_code = 'token_revoked', updated_at = ?3
-                 WHERE user_id = ?1 AND id = ?2`,
-              ).bind(sRow.user_id, claimed.id, nowIso, error.message),
-              env.DB.prepare(
-                `UPDATE gmail_connections
-                 SET status = 'revoked', last_error = ?2, last_error_code = 'token_revoked', updated_at = ?3
-                 WHERE user_id = ?1`,
-              ).bind(sRow.user_id, error.message, nowIso),
-            ]);
-            summary.tokenRevoked++;
-            summary.retried++;
-            break;
-          }
-
-          if (error.kind === "quota_exceeded") {
-            const nextAt = new Date(now.getTime() + retryBackoffMs(claimed.attempts, "quota_exceeded")).toISOString();
-            await env.DB.prepare(
-              `UPDATE mail_queue
-               SET status = 'retry', next_attempt_at = ?3, last_error = ?4, last_error_code = 'quota_exceeded', updated_at = ?5
-               WHERE user_id = ?1 AND id = ?2`,
-            )
-              .bind(sRow.user_id, claimed.id, nextAt, error.message, nowIso)
-              .run();
-            summary.quotaHit++;
-            summary.retried++;
-            break;
-          }
-
-          if (error.kind === "bounce") {
-            await env.DB.batch([
-              env.DB.prepare(
-                `UPDATE mail_queue
-                 SET status = 'failed', last_error = ?3, last_error_code = 'bounce', updated_at = ?4
-                 WHERE user_id = ?1 AND id = ?2`,
-              ).bind(sRow.user_id, claimed.id, error.message, nowIso),
-              env.DB.prepare(
-                `INSERT INTO mail_suppression_list (user_id, email, reason, source, created_at)
-                 VALUES (?1, ?2, 'bounce', 'gmail_send', ?3)
-                 ON CONFLICT (user_id, email) DO UPDATE SET reason = 'bounce', source = 'gmail_send'`,
-              ).bind(sRow.user_id, emailLower, nowIso),
-              env.DB.prepare(
-                `UPDATE mail_queue
-                 SET status = 'suppressed', last_error = 'Suppressed after bounce', last_error_code = 'bounce', updated_at = ?3
-                 WHERE user_id = ?1 AND lower(to_email) = ?2 AND status IN ('pending', 'retry')`,
-              ).bind(sRow.user_id, emailLower, nowIso),
-            ]);
-            summary.failed++;
-            continue;
-          }
-
-          // Transient error: retry with backoff until max_attempts.
-          if (claimed.attempts < claimed.max_attempts) {
-            const nextAt = new Date(now.getTime() + retryBackoffMs(claimed.attempts, "transient")).toISOString();
-            await env.DB.prepare(
-              `UPDATE mail_queue
-               SET status = 'retry', next_attempt_at = ?3, last_error = ?4, last_error_code = 'transient', updated_at = ?5
-               WHERE user_id = ?1 AND id = ?2`,
-            )
-              .bind(sRow.user_id, claimed.id, nextAt, error.message, nowIso)
-              .run();
-            summary.retried++;
-          } else {
-            await env.DB.prepare(
-              `UPDATE mail_queue
-               SET status = 'failed', last_error = ?3, last_error_code = 'transient_exhausted', updated_at = ?4
-               WHERE user_id = ?1 AND id = ?2`,
-            )
-              .bind(sRow.user_id, claimed.id, error.message, nowIso)
-              .run();
-            summary.failed++;
-          }
-          continue;
-        }
-
-        // Unexpected runtime error: preserve row as retry or failed.
-        const msg = error instanceof Error ? error.message : "Unexpected send error.";
-        const status = claimed.attempts < claimed.max_attempts ? "retry" : "failed";
-        const nextAt = new Date(now.getTime() + retryBackoffMs(claimed.attempts, "transient")).toISOString();
-        await env.DB.prepare(
-          `UPDATE mail_queue
-           SET status = ?3, next_attempt_at = ?4, last_error = ?5, last_error_code = 'unexpected', updated_at = ?6
-           WHERE user_id = ?1 AND id = ?2`,
-        )
-          .bind(sRow.user_id, claimed.id, status, nextAt, msg, nowIso)
-          .run();
-        if (status === "retry") summary.retried++;
-        else summary.failed++;
-        continue;
-      }
-
-      // Not in the try above: the email is out, so a database error here must never lead to a retry of it.
-      const markSent = env.DB.prepare(
-        `UPDATE mail_queue
-         SET status = 'sent', sent_at = ?3, sent_day = ?4, gmail_message_id = ?5, gmail_thread_id = ?6,
-             last_error = NULL, last_error_code = NULL, updated_at = ?3
-         WHERE user_id = ?1 AND id = ?2`,
-      ).bind(sRow.user_id, claimed.id, nowIso, today, sent.id, sent.threadId);
-      await markSent.run().catch(async (error: unknown) => {
-        console.error(`Email ${claimed.id} was sent as ${sent.id}, but not saved as sent. Trying once more.`, error);
-        // If this fails too, the run ends and the email stays in 'sending' until it is given up as interrupted.
-        await markSent.run();
-      });
-      sentToday++;
-      summary.sent++;
-    }
+  }
+  if (errors.length > 0) {
+    console.error(`Mail run failed for ${errors.length} of ${settingsRows.length} users:`, JSON.stringify(summary));
+    // Everybody had their turn, but the run did not succeed, and the caller must know.
+    throw errors[0];
   }
 
   return summary;
+}
+
+/** The run of one user. Counts in `summary`, and throws when the database fails. */
+async function processUserMail(
+  env: Env,
+  sRow: SettingsRow,
+  now: Date,
+  options: { ignoreSchedule?: boolean; maxPerUser?: number },
+  summary: MailProcessResult,
+): Promise<void> {
+  const nowIso = now.toISOString();
+  const { settings } = loadSettingsAndTemplates(sRow);
+
+  if (!settings.previewConfirmedAt) {
+    summary.skippedUnconfirmed++;
+    return;
+  }
+  if (!options.ignoreSchedule && !isWithinScheduleWindow(settings, now)) {
+    summary.skippedSchedule++;
+    return;
+  }
+
+  const entitled = await env.DB.prepare(
+    `SELECT
+       ${planAt("?2", "?1")} AS plan,
+       EXISTS (SELECT 1 FROM workspace_members m WHERE m.user_id = ?1 AND ${teamRuns("m.workspace_id", "?2")}) AS in_team`,
+  )
+    .bind(sRow.user_id, nowIso)
+    .first<{ plan: string; in_team: number }>();
+  const hasAccess =
+    entitled &&
+    (entitled.plan !== "free" || (env.WORKSPACES_ENABLED === "true" && entitled.in_team === 1));
+  if (!hasAccess) return;
+
+  const conn = await env.DB.prepare("SELECT * FROM gmail_connections WHERE user_id = ?1")
+    .bind(sRow.user_id)
+    .first<ConnectionRow>();
+  if (!conn || conn.status !== "connected") return;
+
+  // A run that was cut off leaves its mail in 'sending', where it takes a place of the daily cap and
+  // cannot be cancelled. It may have been sent, so only the user can decide to send it again.
+  await env.DB.prepare(
+    `UPDATE mail_queue
+     SET status = 'failed', last_error = ?3, last_error_code = 'interrupted', updated_at = ?4
+     WHERE user_id = ?1 AND status = 'sending' AND updated_at <= ?2`,
+  )
+    .bind(
+      sRow.user_id,
+      new Date(now.getTime() - INTERRUPTED_AFTER_MS).toISOString(),
+      "Sending was interrupted. Check your Gmail Sent folder before you retry.",
+      nowIso,
+    )
+    .run();
+
+  const today = localDayKey(settings.timezone, now);
+  const sentRow = await env.DB.prepare(
+    "SELECT COUNT(*) AS count FROM mail_queue WHERE user_id = ?1 AND sent_day = ?2 AND status = 'sent'",
+  )
+    .bind(sRow.user_id, today)
+    .first<{ count: number }>();
+  let sentToday = sentRow?.count ?? 0;
+  if (sentToday >= settings.dailyCap) {
+    summary.skippedDailyCap++;
+    return;
+  }
+
+  let refreshToken: string;
+  try {
+    refreshToken = await decryptRefreshToken(env, conn.encrypted_refresh_token, sRow.user_id);
+  } catch (error) {
+    console.error(`Could not decrypt Gmail token for user ${sRow.user_id}.`, error);
+    await markConnectionError(
+      env.DB,
+      sRow.user_id,
+      "revoked",
+      "Stored Gmail token could not be decrypted. Please reconnect Gmail.",
+      "decrypt_failed",
+      nowIso,
+    );
+    summary.tokenRevoked++;
+    return;
+  }
+  if (isUnboundToken(conn.encrypted_refresh_token)) {
+    await bindToken(env, conn, refreshToken).catch((error: unknown) => {
+      // The token works as it is, and the next run tries again.
+      console.error(`Could not bind the Gmail token of user ${sRow.user_id}.`, error);
+    });
+  }
+
+  let accessToken: string;
+  try {
+    accessToken = await refreshGmailAccessToken(env, refreshToken);
+  } catch (error) {
+    if (error instanceof GmailApiError && error.kind === "token_revoked") {
+      await markConnectionError(env.DB, sRow.user_id, "revoked", error.message, "token_revoked", nowIso);
+      summary.tokenRevoked++;
+      return;
+    }
+    if (error instanceof GmailApiError && error.kind === "quota_exceeded") {
+      summary.quotaHit++;
+      return;
+    }
+    console.error(`Failed refreshing Gmail token for user ${sRow.user_id}.`, error);
+    return;
+  }
+
+  // Stop on reply where detectable (only if user granted gmail.readonly scope).
+  if (hasOAuthScope(conn.scope, GMAIL_READONLY_SCOPE)) {
+    const replyCheckOk = await checkRepliesForUser(env, conn, accessToken, nowIso, summary);
+    if (!replyCheckOk) return;
+  }
+
+  const remainingCap = Math.min(options.maxPerUser ?? 25, settings.dailyCap - sentToday);
+  const { results: dueRows } = await env.DB.prepare(
+    `SELECT id FROM mail_queue
+     WHERE user_id = ?1 AND status IN ('pending', 'retry') AND next_attempt_at <= ?2
+     ORDER BY scheduled_for ASC, created_at ASC
+     LIMIT ?3`,
+  )
+    .bind(sRow.user_id, nowIso, remainingCap)
+    .all<{ id: string }>();
+
+  for (const candidate of dueRows) {
+    if (sentToday >= settings.dailyCap) {
+      summary.skippedDailyCap++;
+      break;
+    }
+
+    // Atomically claim the row so parallel cron runs never send the same message twice. The claim
+    // also takes one place of the daily cap, which counts what other runs are sending right now.
+    // A send that fails leaves 'sending', which gives its place back.
+    const claimed = await env.DB.prepare(
+      `UPDATE mail_queue
+       SET status = 'sending', attempts = attempts + 1, sent_day = ?4, updated_at = ?3
+       WHERE user_id = ?1 AND id = ?2 AND status IN ('pending', 'retry') AND next_attempt_at <= ?3
+         AND (SELECT COUNT(*) FROM mail_queue
+              WHERE user_id = ?1 AND sent_day = ?4 AND status IN ('sent', 'sending')) < ?5
+         AND NOT EXISTS (${SAME_EMAIL} AND (o.status IN ('sent', 'sending') OR o.last_error_code = 'interrupted'))
+       RETURNING *`,
+    )
+      .bind(sRow.user_id, candidate.id, nowIso, today, settings.dailyCap)
+      .first<QueueRow>();
+    if (!claimed) {
+      // While the same email is still being sent for another lead, this one waits for how that ends.
+      await env.DB.prepare(
+        `UPDATE mail_queue
+         SET status = 'stopped', last_error = 'Stopped: the same email already went to this address',
+             last_error_code = 'duplicate', updated_at = ?3
+         WHERE user_id = ?1 AND id = ?2 AND status IN ('pending', 'retry')
+           AND EXISTS (${SAME_EMAIL} AND (o.status = 'sent' OR o.last_error_code = 'interrupted'))`,
+      )
+        .bind(sRow.user_id, candidate.id, nowIso)
+        .run();
+      continue;
+    }
+
+    const emailLower = claimed.to_email.trim().toLowerCase();
+
+    // Re-check suppression right before sending (unsubscribe/bounce may arrive after enqueue).
+    const suppressed = await env.DB.prepare(
+      "SELECT reason FROM mail_suppression_list WHERE user_id = ?1 AND email = ?2",
+    )
+      .bind(sRow.user_id, emailLower)
+      .first<{ reason: MailSuppressionReason }>();
+    if (suppressed) {
+      await env.DB.prepare(
+        `UPDATE mail_queue
+         SET status = 'suppressed', last_error = ?3, last_error_code = ?4, updated_at = ?5
+         WHERE user_id = ?1 AND id = ?2`,
+      )
+        .bind(
+          sRow.user_id,
+          claimed.id,
+          `Suppressed (${suppressed.reason})`,
+          suppressed.reason,
+          nowIso,
+        )
+        .run();
+      summary.suppressed++;
+      continue;
+    }
+
+    if (claimed.lead_id) {
+      // Deleting a lead leaves its queued mail, so this is where that mail ends. Merging two leads
+      // deletes one of them too, but then the person is still there as the other lead.
+      const lead = await env.DB.prepare(
+        `SELECT 1 FROM leads
+         WHERE user_id = ?1 AND deleted_at IS NULL AND (id = ?2 OR lower(trim(email)) = ?3) LIMIT 1`,
+      )
+        .bind(sRow.user_id, claimed.lead_id, emailLower)
+        .first();
+      if (!lead) {
+        await env.DB.prepare(
+          `UPDATE mail_queue
+           SET status = 'stopped', last_error = 'Stopped: lead deleted', last_error_code = 'lead_deleted', updated_at = ?3
+           WHERE user_id = ?1 AND id = ?2`,
+        )
+          .bind(sRow.user_id, claimed.id, nowIso)
+          .run();
+        continue;
+      }
+
+      // Re-check follow-up sequence reply state before sending.
+      const repliedSeq = await env.DB.prepare(
+        "SELECT 1 FROM followup_sequences WHERE user_id = ?1 AND lead_id = ?2 AND status = 'replied' LIMIT 1",
+      )
+        .bind(sRow.user_id, claimed.lead_id)
+        .first();
+      if (repliedSeq) {
+        await env.DB.prepare(
+          `UPDATE mail_queue
+           SET status = 'stopped', last_error = 'Stopped: lead replied', last_error_code = 'replied', replied_at = ?3, updated_at = ?3
+           WHERE user_id = ?1 AND id = ?2`,
+        )
+          .bind(sRow.user_id, claimed.id, nowIso)
+          .run();
+        summary.stoppedOnReply++;
+        continue;
+      }
+    }
+
+    let sent: GmailSendResult;
+    try {
+      sent = await sendViaGmailApi(accessToken, {
+        from: conn.gmail_email,
+        to: claimed.to_email,
+        subject: claimed.subject,
+        body: claimed.body,
+        unsubscribeUrl: unsubscribeUrlFor(env, claimed.unsubscribe_token),
+        unsubscribeMailto: conn.gmail_email,
+      });
+    } catch (error) {
+      if (error instanceof GmailApiError) {
+        if (error.kind === "unconfirmed") {
+          // As for a run that was cut off: only the user can decide to send it again. The rest of the
+          // batch waits for the next run, so that an outage leaves one such email and not all of them.
+          await env.DB.prepare(
+            `UPDATE mail_queue
+             SET status = 'failed', last_error = ?3, last_error_code = 'interrupted', updated_at = ?4
+             WHERE user_id = ?1 AND id = ?2`,
+          )
+            .bind(sRow.user_id, claimed.id, error.message, nowIso)
+            .run();
+          summary.failed++;
+          break;
+        }
+
+        if (error.kind === "token_revoked") {
+          // Do not burn retry attempts when the token itself is revoked.
+          await env.DB.batch([
+            env.DB.prepare(
+              `UPDATE mail_queue
+               SET status = 'retry', attempts = MAX(0, attempts - 1),
+                   next_attempt_at = ?3, last_error = ?4, last_error_code = 'token_revoked', updated_at = ?3
+               WHERE user_id = ?1 AND id = ?2`,
+            ).bind(sRow.user_id, claimed.id, nowIso, error.message),
+            env.DB.prepare(
+              `UPDATE gmail_connections
+               SET status = 'revoked', last_error = ?2, last_error_code = 'token_revoked', updated_at = ?3
+               WHERE user_id = ?1`,
+            ).bind(sRow.user_id, error.message, nowIso),
+          ]);
+          summary.tokenRevoked++;
+          summary.retried++;
+          break;
+        }
+
+        if (error.kind === "quota_exceeded") {
+          const nextAt = new Date(now.getTime() + retryBackoffMs(claimed.attempts, "quota_exceeded")).toISOString();
+          await env.DB.prepare(
+            `UPDATE mail_queue
+             SET status = 'retry', next_attempt_at = ?3, last_error = ?4, last_error_code = 'quota_exceeded', updated_at = ?5
+             WHERE user_id = ?1 AND id = ?2`,
+          )
+            .bind(sRow.user_id, claimed.id, nextAt, error.message, nowIso)
+            .run();
+          summary.quotaHit++;
+          summary.retried++;
+          break;
+        }
+
+        if (error.kind === "bounce") {
+          await env.DB.batch([
+            env.DB.prepare(
+              `UPDATE mail_queue
+               SET status = 'failed', last_error = ?3, last_error_code = 'bounce', updated_at = ?4
+               WHERE user_id = ?1 AND id = ?2`,
+            ).bind(sRow.user_id, claimed.id, error.message, nowIso),
+            env.DB.prepare(
+              `INSERT INTO mail_suppression_list (user_id, email, reason, source, created_at)
+               VALUES (?1, ?2, 'bounce', 'gmail_send', ?3)
+               ON CONFLICT (user_id, email) DO UPDATE SET reason = 'bounce', source = 'gmail_send'`,
+            ).bind(sRow.user_id, emailLower, nowIso),
+            env.DB.prepare(
+              `UPDATE mail_queue
+               SET status = 'suppressed', last_error = 'Suppressed after bounce', last_error_code = 'bounce', updated_at = ?3
+               WHERE user_id = ?1 AND lower(to_email) = ?2 AND status IN ('pending', 'retry')`,
+            ).bind(sRow.user_id, emailLower, nowIso),
+          ]);
+          summary.failed++;
+          continue;
+        }
+
+        // Transient error: retry with backoff until max_attempts.
+        if (claimed.attempts < claimed.max_attempts) {
+          const nextAt = new Date(now.getTime() + retryBackoffMs(claimed.attempts, "transient")).toISOString();
+          await env.DB.prepare(
+            `UPDATE mail_queue
+             SET status = 'retry', next_attempt_at = ?3, last_error = ?4, last_error_code = 'transient', updated_at = ?5
+             WHERE user_id = ?1 AND id = ?2`,
+          )
+            .bind(sRow.user_id, claimed.id, nextAt, error.message, nowIso)
+            .run();
+          summary.retried++;
+        } else {
+          await env.DB.prepare(
+            `UPDATE mail_queue
+             SET status = 'failed', last_error = ?3, last_error_code = 'transient_exhausted', updated_at = ?4
+             WHERE user_id = ?1 AND id = ?2`,
+          )
+            .bind(sRow.user_id, claimed.id, error.message, nowIso)
+            .run();
+          summary.failed++;
+        }
+        continue;
+      }
+
+      // Unexpected runtime error: preserve row as retry or failed.
+      const msg = error instanceof Error ? error.message : "Unexpected send error.";
+      const status = claimed.attempts < claimed.max_attempts ? "retry" : "failed";
+      const nextAt = new Date(now.getTime() + retryBackoffMs(claimed.attempts, "transient")).toISOString();
+      await env.DB.prepare(
+        `UPDATE mail_queue
+         SET status = ?3, next_attempt_at = ?4, last_error = ?5, last_error_code = 'unexpected', updated_at = ?6
+         WHERE user_id = ?1 AND id = ?2`,
+      )
+        .bind(sRow.user_id, claimed.id, status, nextAt, msg, nowIso)
+        .run();
+      if (status === "retry") summary.retried++;
+      else summary.failed++;
+      continue;
+    }
+
+    // Not in the try above: the email is out, so a database error here must never lead to a retry of it.
+    const markSent = env.DB.prepare(
+      `UPDATE mail_queue
+       SET status = 'sent', sent_at = ?3, sent_day = ?4, gmail_message_id = ?5, gmail_thread_id = ?6,
+           last_error = NULL, last_error_code = NULL, updated_at = ?3
+       WHERE user_id = ?1 AND id = ?2`,
+    ).bind(sRow.user_id, claimed.id, nowIso, today, sent.id, sent.threadId);
+    await markSent.run().catch(async (error: unknown) => {
+      console.error(`Email ${claimed.id} was sent as ${sent.id}, but not saved as sent. Trying once more.`, error);
+      // If this fails too, the run of this user ends, and the email stays in 'sending' until it is given up as
+      // interrupted.
+      await markSent.run();
+    });
+    sentToday++;
+    summary.sent++;
+  }
 }
 
 /** Encrypts a token from before tokens were bound to their user again, so that it is. */
